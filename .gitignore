@@ -1,0 +1,33 @@
+# Build directories
+build/
+out/
+cmake-build-*/
+.vs/
+.vscode/.cache/
+.cache/
+
+# Compiled binaries & object files
+*.exe
+*.dll
+*.lib
+*.a
+*.o
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.so
+*.dylib
+
+# Dependency caches & package managers
+vcpkg_installed/
+_deps/
+
+# Editor / OS artifacts
+*.user
+*.suo
+*.sln
+*.vcxproj*
+.DS_Store
+Thumbs.db
+desktop.ini
