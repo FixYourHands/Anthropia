@@ -69,23 +69,24 @@ As the player zooms out, visuals and overlays swap cleanly:
 
 Every simulated individual has five core components:
 
-### A. Biology & Needs
-- **Vitals:** Health, age, biological sex, energy/fatigue, body temperature.
-- **Urgency Drives (`0.0` to `1.0`):** Hunger, thirst, rest, shelter/warmth, safety, social belonging.
+### A. Biology, Needs & Crisis States (`0.0f` to `1.0f`, Hot SoA)
+- **Vitals & Drives:** `health`, `age`, biological sex, `hunger`, `thirst`, `fatigue`, `warmth`, `social_need`.
+- **Emotional / Crisis States:** `fear` (immediate danger response), `stress` (accumulating load driving Inferior Grip), `anger`, `grief`.
 
-### B. Hybrid Personality Model: MBTI Cognitive Spectrum + Primal Drives
-Stored in ~32–48 bytes per person (negligible CPU/RAM overhead), personality combines **MBTI cognitive preferences** with **survival/moral temperament axes**, inherited with variation and plugged directly into Utility AI math:
+### B. Two-Layer Personality Model: Cold Jungian Stack + 16 Hot SoA Traits
+Designed for cache-friendly C++20 SoA iteration while keeping every individual nuanced and readable:
 
-1. **Continuous MBTI / Cognitive Dichotomies (`-1.0` to `+1.0` per axis, or 8 cognitive function floats `Se, Si, Ne, Ni, Te, Ti, Fe, Fi`):**
-   - **Extraversion (`E`) $\leftrightarrow$ Introversion (`I`):** Socializing, diplomacy, broadcasting ideas vs. solo research, crafting, or scouting.
-   - **Intuition (`N`) $\leftrightarrow$ Sensing (`S`):** Abstract pattern-seeking, experimenting, inventing new concepts vs. hands-on observation, practical foraging/crafting efficiency, preserving proven traditions.
-   - **Thinking (`T`) $\leftrightarrow$ Feeling (`F`):** Systematic logic, tool engineering, strategic warfare vs. empathy, social harmony, teaching, morale leadership.
-   - **Judging (`J`) $\leftrightarrow$ Perceiving (`P`):** Schedules, stockpiling, formal laws vs. adaptability, improvisation, wandering/exploring.
-   - *Derived Display Type:* The 4 axes compute a readable **16-type MBTI badge** (e.g., `INTP`, `ENTJ`) for the player inspector while the continuous floats keep every individual nuanced.
-2. **3 Primal Temperament Axes (`-1.0` to `+1.0`):**
-   - **Aggression $\leftrightarrow$ Peacefulness** (violence, raiding, dominance—differentiates a conquering `ENTJ` warlord from a peaceful `ENTJ` city planner)
-   - **Boldness $\leftrightarrow$ Caution** (risk-taking, exploring unknown plants/regions, fleeing predators)
-   - **Altruism $\leftrightarrow$ Self-Interest** (sharing food, teaching freely, hoarding, corruption)
+1. **Layer 1 — Cold Cognitive Identity (`uint8_t cognitive_type[N]`, `0..15`):**
+   - Maps via `constexpr TYPE_STACKS[16][4]` to a 4-function Jungian stack `[Dominant, Auxiliary, Tertiary, Inferior]` drawn from `{Ti, Te, Fi, Fe, Si, Se, Ni, Ne}`, and via `FUNCTION_TRAIT_WEIGHTS[8][16]` (`512 B`) to baseline trait deltas.
+   - *Derived Display Type:* Computes the readable **16-type MBTI badge** (e.g., `INTP`, `ENTJ`) for the player inspector.
+   - *Appraisal Filtering:* Perceiving (`Se/Si` vs. `Ne/Ni`) tunes memory weighting vs. novelty/delayed-payoff bias; Judging (`Te/Ti` vs. `Fe/Fi`) selects the primary morality/witness lens.
+   - *Inferior Grip (Stress Inversion):* Hysteresis latch (`enter stress > 0.85f`, `exit stress < 0.65f`) shifts active multipliers toward the 4th (`Inferior`) function under sustained extreme stress.
+2. **Layer 2 — 16 Hot Behavioral Trait Columns (`-1.0f` to `+1.0f`, SoA):**
+   - Seeded at spawn/maturation from the 4-function stack (`1.0f / 0.6f / 0.3f / 0.1f`) + parent inheritance + jitter:
+     - **Baseline:** `aggression`, `boldness`, `altruism`.
+     - **Social & Group:** `conformity`, `paranoia`, `sociability`, `deference`, `vengefulness`.
+     - **Resource & Risk:** `industriousness`, `frugality`, `patience`, `curiosity`.
+     - **Moral & Cognitive:** `honesty`, `pragmatism`, `empathy`, `ambition`.
 
 ### C. Skills (`0.0` to `100.0`)
 Procedural competencies that improve through practice and decay slowly if unused:
@@ -196,7 +197,7 @@ At any tick, the world is partitioned into two simulation modes:
 
 Before adding Guided Tribe or Possess modes later, **Director Mode** serves as both the core game experience and your ultimate debugging/testing lens:
 - **Time Controls:** Pause, `1x`, `5x`, `20x`, and `"Simulate N Years"` fast-forward.
-- **World Inspector:** Click any tile, Person, Band, Settlement, or Country to inspect live stats, MBTI type + cognitive/temperament bars, needs, Knowledge Mastery levels, relationships, and action reasoning (*"Why is Kael planting wheat? -> Hunger low, Agriculture Lv 1 (14.2 XP), Judging +0.6"*).
+- **World Inspector:** Click any tile, Person, Band, Settlement, or Country to inspect live stats, Jungian/MBTI type + Inferior Grip state + 16 behavioral trait bars, needs/emotions, Knowledge Mastery levels, relationships, and action reasoning (*"Why is Kael planting wheat? -> Hunger low, Agriculture Lv 1 (14.2 XP), Ni + patience +0.6"*).
 - **Director Tools:** Spawn humans/herds, paint terrain/resources, trigger droughts/plagues/boons, spark a war, or plant a "Eureka" inspiration in an agent.
 - **Chronicle Panel:** Filterable historical timeline recording major milestones (first fire, tribe founding, splits, inventions, wars, fallen empires).
 
@@ -209,7 +210,7 @@ To keep complexity manageable and avoid premature optimization, build in vertica
 | Phase | Focus & Deliverable | Verification Milestone |
 | :--- | :--- | :--- |
 | **Phase 0: Skeleton** | CMake + C++20 + Raylib/SDL2 + Dear ImGui + `sim_core` / `game_client` split + isometric tilemap camera + Catch2 tests. | Empty procedural biome world renders in isometric 2D; headless CLI runs 1,000 empty ticks with zero crashes. |
-| **Phase 1: Living Individuals** | `Person` needs, Hybrid MBTI + Temperament vector, utility AI, Basic Instincts preset, foraging, drinking, resting, predator avoidance. | 30 spawned humans survive, forage, flee danger, and die of starvation/age; inspector shows MBTI type & why each person chose their action. |
+| **Phase 1: Living Individuals** | SoA `PersonStorage` (`SlotMap` handles + `32×32` `ChunkGrid`), needs/emotions, 2-layer Jungian + 16-trait personality, Inferior Grip, Utility AI, Basic Instincts preset, foraging, drinking, resting, predator avoidance. | 30 spawned humans survive, forage, flee or defend against danger, and die of starvation/age; inspector shows MBTI badge, traits & why each person chose their action. |
 | **Phase 2: Social & Knowledge** | Pairing, reproduction, family/social graph, Tier 1 `Band` formation & splitting, Mastery XP thresholds (`Firecraft`, `Toolmaking`, `Agriculture Lv 1`), face-to-face teaching. | Bands form, split when overcrowded, gain XP from foraging/experimenting, cross Lv 1 thresholds, and teach children faster as mastery grows. |
 | **Phase 3: Settlements & Conflict** | Tier 2 `Settlement`, huts, stockpiles, farming plots, `Writing` + Books/Libraries, specialized roles, resource scarcity skirmishes & raids. | Primitive bands settle near rivers, farm, author/read books in libraries, and raid neighbors during droughts. |
 | **Phase 4: Hybrid LOD & Director** | Active camera bubble + Macro statistical tick + Dehydrate/Hydrate with Notable Individuals + Map Modes + Chronicle. | Zooming out runs a full multi-continent world at high FPS; zooming back in restores living individuals & named leaders cleanly. |

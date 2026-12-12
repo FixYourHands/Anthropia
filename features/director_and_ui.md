@@ -10,7 +10,7 @@ Delivers the isometric 2D view, **Semantic Zoom**, deep inspection panels, **Dir
   - Meso: Group banners, supply/forage paths, settlement footprints.
   - Macro: Country borders, army tokens, diplomatic arrows, heatmaps (Biome, Population, Knowledge/Tech, Diplomacy).
 - **Deep Inspector (Dear ImGui):**
-  - Click any Person, Band, Settlement, or Country to inspect stats, MBTI badge + cognitive/temperament bars, Mastery XP levels, social links, and AI action reasoning.
+  - Click any Person, Band, Settlement, or Country to inspect stats, Jungian/MBTI badge + Inferior Grip state + 16 behavioral trait bars, Mastery XP levels, social links, and AI action reasoning.
 - **Director Tools:** Time controls (Pause, `1x`–`50x`, Fast-Forward N Years), spawn humans/animals, edit terrain/resources, trigger disasters or "Eureka" inspirations, spark wars.
 - **Chronicle Panel:** Filterable historical timeline of discoveries, births/deaths of notable figures, city foundings, and wars.
 

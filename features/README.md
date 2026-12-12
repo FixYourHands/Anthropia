@@ -7,10 +7,12 @@ Keeping each domain in its own file prevents cluttering [game_design_and_archite
 
 | File | Scope |
 | :--- | :--- |
-| [personality.md](personality.md) | MBTI cognitive spectrum, primal temperament axes, inheritance |
-| [behavior_and_needs.md](behavior_and_needs.md) | Needs/biology, Utility AI decision loop, short-term memory |
+| [personality.md](personality.md) | Two-layer Jungian stack + 16 SoA behavioral traits, Inferior Grip, inheritance |
+| [behavior_and_needs.md](behavior_and_needs.md) | Needs/emotions, Utility AI loop, interrupts, short-term memory |
+| [utility_ai_matrix.md](utility_ai_matrix.md) | Dedicated `17 × 16` action-trait weight matrix, response curves & lens hooks |
 | [knowledge_and_education.md](knowledge_and_education.md) | Mastery XP tiers, Basic Instincts vs. Zero Knowledge, oral $\rightarrow$ internet channels |
 | [social_and_hierarchy.md](social_and_hierarchy.md) | Pairing, relationships, bands $\rightarrow$ cities $\rightarrow$ countries, Hybrid LOD |
+| [culture.md](culture.md) | *(Phase 2–5+)* Values, taboos, rituals, language, religion, military subcultures |
 | [combat_and_warfare.md](combat_and_warfare.md) | Skirmishes, raids, armies, supply, armor/weapons, war & peace treaties |
 | [world_and_ecology.md](world_and_ecology.md) | Biomes, weather/seasons, wildlife, resources, map projection |
 | [director_and_ui.md](director_and_ui.md) | Isometric camera, semantic zoom, inspector, Director tools, Chronicle |

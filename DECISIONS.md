@@ -21,8 +21,8 @@ Summary of the finalized engineering, game design, and workflow decisions establ
 - **Dehydrate / Hydrate:** Preserve **Notable Individuals** (leaders, inventors, generals) and statistical distributions across zoom transitions so history remains consistent.
 
 ## 5. Personality, Behavior & Knowledge Systems
-- **Personality:** **Hybrid MBTI Cognitive Spectrum + 3 Primal Temperament Axes** (`E/I`, `N/S`, `T/F`, `J/P` continuous floats deriving a 16-type badge + `Aggression/Peacefulness`, `Boldness/Caution`, `Altruism/Self-Interest`).
-- **Decision Making:** Utility AI scoring (`NeedUrgency * PersonalityMultiplier * LocalContext * KnowledgeGate`) with short-term memory.
+- **Personality (Two-Layer Hot/Cold SoA):** Cold `CognitiveType` (`uint8_t`, `0..15`) mapping to a 4-function Jungian stack `[Dom, Aux, Tert, Inf]` and `FUNCTION_TRAIT_WEIGHTS[8][16]`, expanding at spawn/maturation into **16 hot SoA behavioral trait columns (`-1.0f..1.0f`)** (`aggression`, `boldness`, `altruism`, `conformity`, `paranoia`, `sociability`, `deference`, `vengefulness`, `industriousness`, `frugality`, `patience`, `curiosity`, `honesty`, `pragmatism`, `empathy`, `ambition`), plus **Inferior Grip** stress inversion (`enter > 0.85f`, `exit < 0.65f` hysteresis).
+- **Decision Making & Storage:** SoA `PersonStorage` backed by typed generational `SlotMap` handles (`PersonId`, `BandId`, etc.) and `32×32` chunk spatial buckets; Utility AI scoring (`NeedOrCrisisUrgency * TraitMultiplier * AppraisalLens * LocalContext * KnowledgeGate`) with `action_lock_ticks`, immediate threat interrupts (`fear` spike), and fixed-size short-term memory.
 - **Starting Preset:** Focus on **Basic Instincts** first (Phase 1–4), while keeping systems data-driven so **Zero Knowledge** (Phase 5) is a clean world-gen preset.
 - **Knowledge & Transmission:** Continuous **Mastery XP (`0.0–100.0`)** with unlock thresholds per domain, spreading via evolving channels: **Observation/Face-to-Face $\rightarrow$ Books/Libraries $\rightarrow$ Mass Media $\rightarrow$ Global Internet**.
 

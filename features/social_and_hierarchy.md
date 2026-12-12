@@ -26,4 +26,5 @@ Governs how individuals bond, reproduce, form groups, settle into cities, unite 
 - [ ] Tier 3 `Polity` borders, governance emergence, and diplomacy
 
 ## Brainstorm Notes
-- *(Add culture, religion/ideology, language divergence, or law/crime ideas here.)*
+- See [culture.md](culture.md) for deferred (Phase 2–5+) culture, language, religion/ideology, and subgroup subculture ideas.
+- *(Add law/crime or governance emergence ideas here.)*

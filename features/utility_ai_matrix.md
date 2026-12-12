@@ -1,0 +1,94 @@
+# Utility AI Action & Multiplier Matrix (`sim_core`)
+
+Reference specification for the Phase 1–2 Utility AI scoring engine, mapping dynamic needs/emotions, the 16 SoA behavioral traits, Jungian appraisal lenses, `MemoryRingBuffer` biases, and `ChunkGrid` context into a single cache-friendly scoring loop.
+
+## 1. Core Scoring Formula
+
+Every candidate `ActionId` is scored uniformly without per-action `if/else` personality branches:
+
+$$\text{Score}(A) = \text{BaseUrgency}(A) \times \text{TraitMult}(A) \times \text{AppraisalLens}(A) \times \text{LocalContext}(A) \times \text{KnowledgeGate}(A) \times \text{Momentum}(A)$$
+
+* **Early Exit:** If `BaseUrgency(A) <= 0.001f`, `LocalContext(A) == 0.0f`, or `KnowledgeGate(A) == 0.0f`, skip remaining terms immediately.
+* **Momentum & Anti-Oscillation:**
+  * Multiply the agent's `current_action` by `1.15f` (`ACTIVE_ACTION_MOMENTUM`) to prevent jitter between near-tied scores.
+  * Hold `action_lock_ticks` for each action's `min_lock_ticks` unless interrupted by nearby threats or combat damage (`fear` spike + lock break).
+
+### Term Definitions
+1. **`BaseUrgency(A)` (`0.0f` to `1.0f+`):**
+   * Uses quadratic response curves (`x * x`) on dynamic states (`0.0f..1.0f`) so low needs stay quiet and critical needs dominate survival, plus low steady baselines (`~0.15f–0.20f`) for proactive tasks when survival needs are calm.
+2. **`TraitMult(A)` (`std::exp2(std::clamp(bias, -2.0f, 2.0f))`, strictly `0.25f..4.0f`):**
+   * Dot product of the agent's 16 effective traits (`-1.0f..1.0f`, including `INFERIOR_GRIP_DELTAS` when `PersonFlag::InInferiorGrip` is latched at `stress > 0.85f` until `< 0.65f`) against row `A` of `TRAIT_ACTION_WEIGHTS[17][16]`.
+   * `bias = 0.0f` $\rightarrow$ `1.0×`; `+1.0f` $\rightarrow$ `2.0×`; `-1.0f` $\rightarrow$ `0.5×`.
+3. **`AppraisalLens(A)` (`~0.6f` to `1.5f`):**
+   * Driven by `ActionTag` bitflags and `CognitiveType` (`TYPE_STACKS[cognitive_type]`):
+     * **Perceiving (`Se/Si/Ne/Ni`):** `Ne` boosts `Novel`; `Ni` boosts `DelayedPayoff`; `Si` boosts actions matching positive `MemoryRingBuffer` entries; `Se` boosts `ImmediateStimulus` / close targets.
+     * **Judging (`Te/Ti/Fe/Fi`):** `Fe` boosts `GroupNorm` and penalizes `CovertOrTaboo`; `Fi` resists norm pressure on value-aligned acts; `Te` boosts productive/defensive throughput; `Ti` boosts `Experiment` and ignores arbitrary taboos.
+4. **`LocalContext(A)` (`0.0f` to `1.5f`):**
+   * Sourced from `32×32` `ChunkGrid` neighbor queries: resource/target presence (`0.0f` if none in range), distance falloff `1.0f / (1.0f + dist * 0.05f)`, and threat/ally ratios.
+5. **`KnowledgeGate(A)` (`0.0f`, or `0.5f..1.5f`):**
+   * `0.0f` if an action requires an unmet Mastery XP threshold (under `Basic Instincts`, survival actions start unlocked); otherwise scales mildly with mastery confidence (`1.0f + 0.005f * mastery_xp`).
+
+---
+
+## 2. Action Metadata & Urgency Inputs
+
+| `ActionId` | `BaseUrgency` Input | `min_lock_ticks` | `ActionTag` Flags | `LocalContext` & `KnowledgeGate` |
+| :--- | :--- | :---: | :--- | :--- |
+| `Drink` | `thirst * thirst` | `10` | `ImmediateStimulus` | Water tile in range; `Si` recalls known water |
+| `Forage` | `hunger * hunger` | `12` | `ImmediateStimulus` | Edible flora in chunk; Basic Instincts unlocked |
+| `Hunt` | `hunger * hunger` *(or `0.12f` if armed)* | `16` | `ImmediateStimulus`, `Risky` | Prey in chunk; scaled by weapon tier / `Toolmaking` |
+| `Rest` | `fatigue * fatigue` | `16` | — | Bonus near shelter/fire + `(1.0f - health)` injury recovery |
+| `SeekShelter` | `max(warmth_def², fear * 0.6f)` | `12` | `ImmediateStimulus` | Shelter/cover tile in chunk; non-combatant raid refuge |
+| `Flee` | `fear * fear` *(threat interrupt)* | `6` | `ThreatAction`, `ImmediateStimulus` | `0.0f` if `local_threat == 0`; scales with `(1 - health)` & outnumbered |
+| `Defend` | `local_threat * 0.9f` *(threat interrupt)* | `8` | `ThreatAction`, `GroupNorm` | Threat near camp/allies; scales with nearby ally count |
+| `Attack` | `max(anger², grudge_mem, hunger * 0.5f)` | `8` | `ThreatAction`, `Risky` | Hostile/rival in range; boosted by negative `MemoryRingBuffer` entry |
+| `Rally` | `local_threat * 0.8f` *(threat interrupt)* | `6` | `ThreatAction`, `GroupNorm` | Allies in chunk; warns neighbors & boosts ally morale |
+| `ProtectDependant` | `local_threat * dependant_danger` | `10` | `ThreatAction`, `GroupNorm` | Kin/child in threat radius; escorts toward safety |
+| `Experiment` | `0.15f * calm_needs_factor` | `20` | `Novel` | Suppressed if `hunger > 0.5f` or `fear > 0.2f` |
+| `Build` | `max(shelter_need * 0.7f, 0.20f * calm)` | `24` | `DelayedPayoff`, `GroupNorm` | Materials available + `Construction Lv 1` |
+| `Craft` | `max(tool_deficit * 0.5f, 0.18f * calm)` | `20` | `DelayedPayoff` | Materials available + `Toolmaking` tier |
+| `Socialize` | `social_need * social_need` | `12` | `GroupNorm` | Friendly agent in same/adjacent chunk |
+| `ShareFood` | `ally_hunger * has_surplus` | `8` | `GroupNorm` | Hungry ally/kin nearby + personal/band food surplus |
+| `Teach` | `ally_skill_gap * 0.35f` | `18` | `GroupNorm`, `DelayedPayoff` | Master > novice XP in same chunk |
+| `Migrate` | `max(scarcity², low_cohesion²)` | `30` | `Novel`, `DelayedPayoff` | Local resources depleted or `Band` cohesion fractured |
+
+*(Where `calm_needs_factor = std::clamp(1.0f - std::max({hunger, thirst, fear}), 0.0f, 1.0f)`.)*
+
+---
+
+## 3. `TRAIT_ACTION_WEIGHTS[17][16]` Reference Matrix
+
+Columns match `TraitId` order (`0..15`):
+`Agg` (Aggression), `Bold` (Boldness), `Alt` (Altruism), `Conf` (Conformity), `Para` (Paranoia), `Soc` (Sociability), `Def` (Deference), `Veng` (Vengefulness), `Ind` (Industriousness), `Frug` (Frugality), `Pat` (Patience), `Cur` (Curiosity), `Hon` (Honesty), `Prag` (Pragmatism), `Emp` (Empathy), `Amb` (Ambition).
+
+| `ActionId` | `Agg` | `Bold` | `Alt` | `Conf` | `Para` | `Soc` | `Def` | `Veng` | `Ind` | `Frug` | `Pat` | `Cur` | `Hon` | `Prag` | `Emp` | `Amb` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`Drink`** | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.1` | `0.0` | `0.0` | `0.1` | `0.0` | `0.0` |
+| **`Forage`** | `0.0` | `-0.1` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.3` | `0.2` | `0.1` | `0.0` | `0.0` | `0.1` | `0.0` | `0.0` |
+| **`Hunt`** | `0.4` | `0.6` | `0.0` | `0.0` | `-0.1` | `0.0` | `0.0` | `0.0` | `0.2` | `0.0` | `0.2` | `0.1` | `0.0` | `0.1` | `-0.2` | `0.2` |
+| **`Rest`** | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `-0.3` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `-0.2` |
+| **`SeekShelter`** | `-0.1` | `-0.4` | `0.0` | `0.1` | `0.4` | `0.0` | `0.1` | `0.0` | `0.0` | `0.2` | `0.0` | `-0.1` | `0.0` | `0.2` | `0.0` | `0.0` |
+| **`Flee`** | `-0.2` | `-0.8` | `0.0` | `0.0` | `0.5` | `0.0` | `-0.2` | `-0.3` | `0.0` | `0.1` | `0.0` | `0.0` | `0.0` | `0.2` | `0.0` | `-0.1` |
+| **`Defend`** | `0.4` | `0.7` | `0.4` | `0.2` | `-0.2` | `0.0` | `0.3` | `0.2` | `0.0` | `0.0` | `0.0` | `0.0` | `0.1` | `0.0` | `0.2` | `0.1` |
+| **`Attack`** | `0.8` | `0.5` | `-0.2` | `-0.3` | `0.1` | `0.0` | `-0.2` | `0.6` | `0.0` | `0.0` | `-0.2` | `0.0` | `-0.3` | `0.1` | `-0.6` | `0.3` |
+| **`Rally`** | `0.0` | `0.3` | `0.3` | `0.2` | `-0.3` | `0.6` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.1` | `0.0` | `0.4` | `0.3` |
+| **`ProtectDependant`** | `0.0` | `0.3` | `0.8` | `0.1` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.2` | `-0.2` | `0.7` | `0.0` |
+| **`Experiment`** | `0.0` | `0.3` | `0.0` | `-0.3` | `-0.1` | `0.0` | `-0.1` | `0.0` | `0.2` | `-0.2` | `0.2` | `0.9` | `0.0` | `0.1` | `0.0` | `0.2` |
+| **`Build`** | `0.0` | `0.0` | `0.1` | `0.2` | `0.1` | `0.0` | `0.2` | `0.0` | `0.7` | `0.3` | `0.5` | `-0.1` | `0.0` | `0.2` | `0.0` | `0.2` |
+| **`Craft`** | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.0` | `0.6` | `0.2` | `0.5` | `0.2` | `0.0` | `0.2` | `0.0` | `0.1` |
+| **`Socialize`** | `-0.2` | `0.0` | `0.2` | `0.2` | `-0.5` | `0.8` | `0.1` | `0.0` | `-0.1` | `0.0` | `0.0` | `0.1` | `0.0` | `0.0` | `0.3` | `0.1` |
+| **`ShareFood`** | `-0.2` | `0.0` | `0.8` | `0.2` | `-0.3` | `0.3` | `0.1` | `-0.1` | `0.0` | `-0.5` | `0.0` | `0.0` | `0.2` | `-0.1` | `0.6` | `0.0` |
+| **`Teach`** | `0.0` | `0.0` | `0.5` | `0.1` | `-0.4` | `0.5` | `0.1` | `0.0` | `0.1` | `0.0` | `0.4` | `0.2` | `0.2` | `0.0` | `0.3` | `0.2` |
+| **`Migrate`** | `0.0` | `0.4` | `0.0` | `-0.4` | `0.1` | `0.0` | `-0.3` | `0.0` | `0.0` | `-0.2` | `-0.2` | `0.5` | `0.0` | `0.2` | `0.0` | `0.2` |
+
+*(Total size in `sim_core`: `17 × 16 × 4 bytes = 1,088 bytes` as a `constexpr` array.)*
+
+---
+
+## 4. On-Demand Inspector Explanations
+
+Do **not** construct explanation strings in the hot Utility AI loop. Instead, when Dear ImGui inspects a selected `PersonId`, call an on-demand `explain_decision(person_id)` helper that re-evaluates the winning action and reports the top 2–3 drivers:
+* `BaseUrgency` state (e.g., `fear: 0.84`, `hunger: 0.78`)
+* Top 2 non-zero `effective_trait[t] * TRAIT_ACTION_WEIGHTS[A][t]` terms
+* Whether `InInferiorGrip` is active (and which Inferior function is driving the delta)
+* Key `LocalContext` / `KnowledgeGate` modifier (e.g., `ally_in_danger`, `Agriculture Lv 1`)
