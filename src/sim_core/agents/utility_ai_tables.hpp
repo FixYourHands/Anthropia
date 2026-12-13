@@ -1,0 +1,322 @@
+#pragma once
+
+#include "sim_core/agents/cognitive_tables.hpp"
+#include "sim_core/core/sim_types.hpp"
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string_view>
+
+namespace sim {
+
+inline constexpr std::size_t ACTION_COUNT{17};
+inline constexpr float ACTIVE_ACTION_MOMENTUM{1.15f};
+inline constexpr float MIN_TRAIT_BIAS{-2.0f};
+inline constexpr float MAX_TRAIT_BIAS{2.0f};
+inline constexpr float MIN_APPRAISAL_LENS{0.6f};
+inline constexpr float MAX_APPRAISAL_LENS{1.5f};
+
+/// Utility AI candidate actions scored uniformly per evaluation tick.
+enum class ActionId : std::uint8_t {
+    Drink = 0,
+    Forage,
+    Hunt,
+    Rest,
+    SeekShelter,
+    Flee,
+    Defend,
+    Attack,
+    Rally,
+    ProtectDependant,
+    Experiment,
+    Build,
+    Craft,
+    Socialize,
+    ShareFood,
+    Teach,
+    Migrate,
+    Count
+};
+
+/// Bitflags describing action traits read by the O(1) Jungian AppraisalLens.
+enum class ActionTag : std::uint8_t {
+    None = 0,
+    ImmediateStimulus = 1u << 0u,
+    Risky = 1u << 1u,
+    ThreatAction = 1u << 2u,
+    GroupNorm = 1u << 3u,
+    Novel = 1u << 4u,
+    DelayedPayoff = 1u << 5u,
+    CovertOrTaboo = 1u << 6u
+};
+
+[[nodiscard]] constexpr ActionTag operator|(ActionTag a, ActionTag b) noexcept {
+    return static_cast<ActionTag>(static_cast<std::uint8_t>(a) | static_cast<std::uint8_t>(b));
+}
+
+[[nodiscard]] constexpr ActionTag operator&(ActionTag a, ActionTag b) noexcept {
+    return static_cast<ActionTag>(static_cast<std::uint8_t>(a) & static_cast<std::uint8_t>(b));
+}
+
+[[nodiscard]] constexpr bool has_tag(ActionTag flags, ActionTag bit) noexcept {
+    return (flags & bit) != ActionTag::None;
+}
+
+[[nodiscard]] constexpr std::size_t to_index(ActionId action) noexcept {
+    return static_cast<std::size_t>(action);
+}
+
+/// Static action configuration specifying commitment duration and appraisal tags.
+struct ActionMetadata {
+    std::uint16_t min_lock_ticks{0};
+    ActionTag tags{ActionTag::None};
+};
+
+inline constexpr std::array<ActionMetadata, ACTION_COUNT> ACTION_METADATA{{
+    {10u, ActionTag::ImmediateStimulus},                          // Drink
+    {12u, ActionTag::ImmediateStimulus},                          // Forage
+    {16u, ActionTag::ImmediateStimulus | ActionTag::Risky},       // Hunt
+    {16u, ActionTag::None},                                       // Rest
+    {12u, ActionTag::ImmediateStimulus},                          // SeekShelter
+    {6u, ActionTag::ThreatAction | ActionTag::ImmediateStimulus}, // Flee
+    {8u, ActionTag::ThreatAction | ActionTag::GroupNorm},         // Defend
+    {8u, ActionTag::ThreatAction | ActionTag::Risky},             // Attack
+    {6u, ActionTag::ThreatAction | ActionTag::GroupNorm},         // Rally
+    {10u, ActionTag::ThreatAction | ActionTag::GroupNorm},        // ProtectDependant
+    {20u, ActionTag::Novel},                                      // Experiment
+    {24u, ActionTag::DelayedPayoff | ActionTag::GroupNorm},       // Build
+    {20u, ActionTag::DelayedPayoff},                              // Craft
+    {12u, ActionTag::GroupNorm},                                  // Socialize
+    {8u, ActionTag::GroupNorm},                                   // ShareFood
+    {18u, ActionTag::GroupNorm | ActionTag::DelayedPayoff},       // Teach
+    {30u, ActionTag::Novel | ActionTag::DelayedPayoff}            // Migrate
+}};
+
+/// 17 x 16 trait-action weight matrix (1,088 bytes).
+/// Columns match TraitId order: Agg, Bold, Alt, Conf, Para, Soc, Def, Veng, Ind, Frug, Pat, Cur,
+/// Hon, Prag, Emp, Amb.
+inline constexpr std::array<std::array<float, TRAIT_COUNT>, ACTION_COUNT> TRAIT_ACTION_WEIGHTS{{
+    // Drink
+    {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.1f, 0.0f, 0.0f, 0.1f, 0.0f,
+     0.0f},
+    // Forage
+    {0.0f, -0.1f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.3f, 0.2f, 0.1f, 0.0f, 0.0f, 0.1f, 0.0f,
+     0.0f},
+    // Hunt
+    {0.4f, 0.6f, 0.0f, 0.0f, -0.1f, 0.0f, 0.0f, 0.0f, 0.2f, 0.0f, 0.2f, 0.1f, 0.0f, 0.1f, -0.2f,
+     0.2f},
+    // Rest
+    {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -0.3f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+     -0.2f},
+    // SeekShelter
+    {-0.1f, -0.4f, 0.0f, 0.1f, 0.4f, 0.0f, 0.1f, 0.0f, 0.0f, 0.2f, 0.0f, -0.1f, 0.0f, 0.2f, 0.0f,
+     0.0f},
+    // Flee
+    {-0.2f, -0.8f, 0.0f, 0.0f, 0.5f, 0.0f, -0.2f, -0.3f, 0.0f, 0.1f, 0.0f, 0.0f, 0.0f, 0.2f, 0.0f,
+     -0.1f},
+    // Defend
+    {0.4f, 0.7f, 0.4f, 0.2f, -0.2f, 0.0f, 0.3f, 0.2f, 0.0f, 0.0f, 0.0f, 0.0f, 0.1f, 0.0f, 0.2f,
+     0.1f},
+    // Attack
+    {0.8f, 0.5f, -0.2f, -0.3f, 0.1f, 0.0f, -0.2f, 0.6f, 0.0f, 0.0f, -0.2f, 0.0f, -0.3f, 0.1f,
+     -0.6f, 0.3f},
+    // Rally
+    {0.0f, 0.3f, 0.3f, 0.2f, -0.3f, 0.6f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.1f, 0.0f, 0.4f,
+     0.3f},
+    // ProtectDependant
+    {0.0f, 0.3f, 0.8f, 0.1f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.2f, -0.2f, 0.7f,
+     0.0f},
+    // Experiment
+    {0.0f, 0.3f, 0.0f, -0.3f, -0.1f, 0.0f, -0.1f, 0.0f, 0.2f, -0.2f, 0.2f, 0.9f, 0.0f, 0.1f, 0.0f,
+     0.2f},
+    // Build
+    {0.0f, 0.0f, 0.1f, 0.2f, 0.1f, 0.0f, 0.2f, 0.0f, 0.7f, 0.3f, 0.5f, -0.1f, 0.0f, 0.2f, 0.0f,
+     0.2f},
+    // Craft
+    {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.6f, 0.2f, 0.5f, 0.2f, 0.0f, 0.2f, 0.0f,
+     0.1f},
+    // Socialize
+    {-0.2f, 0.0f, 0.2f, 0.2f, -0.5f, 0.8f, 0.1f, 0.0f, -0.1f, 0.0f, 0.0f, 0.1f, 0.0f, 0.0f, 0.3f,
+     0.1f},
+    // ShareFood
+    {-0.2f, 0.0f, 0.8f, 0.2f, -0.3f, 0.3f, 0.1f, -0.1f, 0.0f, -0.5f, 0.0f, 0.0f, 0.2f, -0.1f, 0.6f,
+     0.0f},
+    // Teach
+    {0.0f, 0.0f, 0.5f, 0.1f, -0.4f, 0.5f, 0.1f, 0.0f, 0.1f, 0.0f, 0.4f, 0.2f, 0.2f, 0.0f, 0.3f,
+     0.2f},
+    // Migrate
+    {0.0f, 0.4f, 0.0f, -0.4f, 0.1f, 0.0f, -0.3f, 0.0f, 0.0f, -0.2f, -0.2f, 0.5f, 0.0f, 0.2f, 0.0f,
+     0.2f}
+}};
+
+static_assert(sizeof(TRAIT_ACTION_WEIGHTS) == 1088,
+              "TRAIT_ACTION_WEIGHTS must remain exactly 1,088 bytes.");
+
+/// Computes quadratic need urgency (x * x) for unit-range needs/emotions in [0.0f, 1.0f].
+[[nodiscard]] constexpr float quadratic_urgency(float state) noexcept {
+    const float clamped{clamp_unit(state)};
+    return clamped * clamped;
+}
+
+/// Computes calm_needs_factor = clamp(1.0f - max({hunger, thirst, fear}), 0.0f, 1.0f).
+[[nodiscard]] constexpr float calm_needs_factor(float hunger, float thirst, float fear) noexcept {
+    float max_need{hunger};
+    if (thirst > max_need) {
+        max_need = thirst;
+    }
+    if (fear > max_need) {
+        max_need = fear;
+    }
+    return clamp_unit(1.0f - max_need);
+}
+
+/// Computes the dot product of effective_traits against TRAIT_ACTION_WEIGHTS[action].
+[[nodiscard]] constexpr float compute_trait_bias(
+    ActionId action, std::span<const float, TRAIT_COUNT> effective_traits) noexcept {
+    const auto& weights{TRAIT_ACTION_WEIGHTS[to_index(action)]};
+    float bias{0.0f};
+    for (std::size_t i{0}; i < TRAIT_COUNT; ++i) {
+        bias += effective_traits[i] * weights[i];
+    }
+    return clamp_range(bias, MIN_TRAIT_BIAS, MAX_TRAIT_BIAS);
+}
+
+/// Computes TraitMult(A) = exp2(clamp(bias, -2.0f, 2.0f)), strictly in [0.25f, 4.0f].
+[[nodiscard]] inline float compute_trait_multiplier(
+    ActionId action, std::span<const float, TRAIT_COUNT> effective_traits) noexcept {
+    return std::exp2(compute_trait_bias(action, effective_traits));
+}
+
+/// Computes O(1) AppraisalLens(A) in [0.6f, 1.5f] from the agent's Jungian stack,
+/// Inferior Grip status, and recent memory affinity [0.0f, 1.0f].
+[[nodiscard]] constexpr float compute_appraisal_lens(CognitiveType type, ActionTag tags,
+                                                     bool in_inferior_grip,
+                                                     float positive_mem_match = 0.0f) noexcept {
+    const auto& stack{TYPE_STACKS[to_index(type)]};
+    // Under Inferior Grip, the active lens shifts heavily toward the 4th (Inferior) function.
+    const CognitiveFunction primary_fn{in_inferior_grip ? stack[3] : stack[0]};
+    const CognitiveFunction secondary_fn{in_inferior_grip ? stack[2] : stack[1]};
+
+    auto fn_lens{[tags, positive_mem_match](CognitiveFunction fn) noexcept -> float {
+        float offset{0.0f};
+        switch (fn) {
+        case CognitiveFunction::Ne:
+            if (has_tag(tags, ActionTag::Novel)) {
+                offset += 0.22f;
+            }
+            break;
+        case CognitiveFunction::Ni:
+            if (has_tag(tags, ActionTag::DelayedPayoff)) {
+                offset += 0.22f;
+            }
+            break;
+        case CognitiveFunction::Si:
+            offset += 0.20f * clamp_unit(positive_mem_match);
+            if (has_tag(tags, ActionTag::Novel)) {
+                offset -= 0.12f;
+            }
+            break;
+        case CognitiveFunction::Se:
+            if (has_tag(tags, ActionTag::ImmediateStimulus)) {
+                offset += 0.20f;
+            }
+            break;
+        case CognitiveFunction::Fe:
+            if (has_tag(tags, ActionTag::GroupNorm)) {
+                offset += 0.18f;
+            }
+            if (has_tag(tags, ActionTag::CovertOrTaboo)) {
+                offset -= 0.25f;
+            }
+            break;
+        case CognitiveFunction::Fi:
+            if (has_tag(tags, ActionTag::GroupNorm)) {
+                offset -= 0.05f;
+            }
+            break;
+        case CognitiveFunction::Te:
+            if (has_tag(tags, ActionTag::DelayedPayoff) ||
+                has_tag(tags, ActionTag::ThreatAction)) {
+                offset += 0.16f;
+            }
+            break;
+        case CognitiveFunction::Ti:
+            if (has_tag(tags, ActionTag::Novel)) {
+                offset += 0.18f;
+            }
+            break;
+        case CognitiveFunction::Count:
+            break;
+        }
+        return offset;
+    }};
+
+    const float lens{1.0f + fn_lens(primary_fn) + (0.5f * fn_lens(secondary_fn))};
+    return clamp_range(lens, MIN_APPRAISAL_LENS, MAX_APPRAISAL_LENS);
+}
+
+/// Evaluates the full 6-term Utility AI score with early-exit guards.
+[[nodiscard]] inline float score_utility_action(
+    ActionId action, float base_urgency, std::span<const float, TRAIT_COUNT> effective_traits,
+    CognitiveType cognitive_type, bool in_inferior_grip, float local_context, float knowledge_gate,
+    bool is_current_action, float positive_mem_match = 0.0f) noexcept {
+    if (base_urgency <= 0.001f || local_context <= 0.0f || knowledge_gate <= 0.0f) {
+        return 0.0f;
+    }
+
+    const ActionMetadata& meta{ACTION_METADATA[to_index(action)]};
+    const float trait_mult{compute_trait_multiplier(action, effective_traits)};
+    const float appraisal{
+        compute_appraisal_lens(cognitive_type, meta.tags, in_inferior_grip, positive_mem_match)};
+    const float momentum{is_current_action ? ACTIVE_ACTION_MOMENTUM : 1.0f};
+
+    return base_urgency * trait_mult * appraisal * local_context * knowledge_gate * momentum;
+}
+
+/// Returns the human-readable name of an ActionId for UI inspector and logs.
+[[nodiscard]] constexpr std::string_view action_name(ActionId action) noexcept {
+    switch (action) {
+    case ActionId::Drink:
+        return "Drink";
+    case ActionId::Forage:
+        return "Forage";
+    case ActionId::Hunt:
+        return "Hunt";
+    case ActionId::Rest:
+        return "Rest";
+    case ActionId::SeekShelter:
+        return "SeekShelter";
+    case ActionId::Flee:
+        return "Flee";
+    case ActionId::Defend:
+        return "Defend";
+    case ActionId::Attack:
+        return "Attack";
+    case ActionId::Rally:
+        return "Rally";
+    case ActionId::ProtectDependant:
+        return "ProtectDependant";
+    case ActionId::Experiment:
+        return "Experiment";
+    case ActionId::Build:
+        return "Build";
+    case ActionId::Craft:
+        return "Craft";
+    case ActionId::Socialize:
+        return "Socialize";
+    case ActionId::ShareFood:
+        return "ShareFood";
+    case ActionId::Teach:
+        return "Teach";
+    case ActionId::Migrate:
+        return "Migrate";
+    case ActionId::Count:
+        break;
+    }
+    return "Unknown";
+}
+
+} // namespace sim
