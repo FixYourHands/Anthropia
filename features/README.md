@@ -11,9 +11,13 @@ Keeping each domain in its own file prevents cluttering [game_design_and_archite
 | [behavior_and_needs.md](behavior_and_needs.md) | Needs/emotions, Utility AI loop, interrupts, short-term memory |
 | [utility_ai_matrix.md](utility_ai_matrix.md) | Dedicated `17 × 16` action-trait weight matrix, response curves & lens hooks |
 | [knowledge_and_education.md](knowledge_and_education.md) | Mastery XP tiers, Basic Instincts vs. Zero Knowledge, oral $\rightarrow$ internet channels |
+| [knowledge_taxonomy.md](knowledge_taxonomy.md) | Exhaustive hierarchical Knowledge Tree (Root Tier 0 + Branches I–IX) & DAG prerequisites |
+| [era_progression.md](era_progression.md) | Power levels, 13-Era progression, occupation unlocks & experience/culture-aware obsolescence |
 | [social_and_hierarchy.md](social_and_hierarchy.md) | Pairing, relationships, bands $\rightarrow$ cities $\rightarrow$ countries, Hybrid LOD |
 | [culture.md](culture.md) | *(Phase 2–5+)* Values, taboos, rituals, language, religion, military subcultures |
 | [combat_and_warfare.md](combat_and_warfare.md) | Skirmishes, raids, armies, supply, armor/weapons, war & peace treaties |
+| [health_and_medicine.md](health_and_medicine.md) | Two-layer SoA 6-region limb health, wound lifecycles, 4-vector diseases & macro SIR LOD |
+| [stats_and_chronicle.md](stats_and_chronicle.md) | Event-driven lifetime stats (battles, kills, crimes, wealth), Notable biographies & macro rollups |
 | [world_and_ecology.md](world_and_ecology.md) | Biomes, weather/seasons, wildlife, resources, map projection |
 | [director_and_ui.md](director_and_ui.md) | Isometric camera, semantic zoom, inspector, Director tools, Chronicle |
 

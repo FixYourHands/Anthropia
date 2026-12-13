@@ -16,6 +16,7 @@ Delivers the isometric 2D view, **Semantic Zoom**, deep inspection panels, **Dir
 
 ## Connections to Other Systems
 - Reads aggregate and micro state from `sim_core` without embedding simulation logic inside rendering or ImGui callbacks.
+- **Stats & Chronicle (`stats_and_chronicle.md`):** Displays individual battle/kill/crime/wealth ledgers, Notable biographies, and filtered Chronicle history.
 
 ## Implementation Checklist
 - [ ] Thin `IRenderBackend` + `2:1` isometric projection & camera pan/zoom

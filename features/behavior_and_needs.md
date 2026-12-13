@@ -19,6 +19,7 @@ Controls moment-to-moment individual human autonomy using biological drives, emo
 - **Personality (`personality.md`):** Supplies the 16 SoA trait columns, Judging/Perceiving appraisal lenses, and Inferior Grip stress overrides.
 - **Knowledge (`knowledge_and_education.md`):** Gates which actions are possible and how efficient they are.
 - **Combat (`combat_and_warfare.md`):** Drives divergent crisis behavior during raids (`Defend`/`Attack` vs. `Rally` vs. `ProtectDependant` vs. `Flee`).
+- **Health & Medicine (`health_and_medicine.md`):** Limb injuries (`LimbHealth`), `pain`, `bleed_rate`, and active diseases feed `stress` (Inferior Grip) and modulate movement/work efficiency and `Rest`/`SeekShelter` urgency.
 - **World (`world_and_ecology.md`):** Tile temperature, flora/fauna, water, and hazards drive `LocalContext` via chunk queries.
 
 ## Implementation Checklist

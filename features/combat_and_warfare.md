@@ -21,6 +21,8 @@ Handles violence and conflict across all simulation scales—from single-person 
 - **Knowledge (`knowledge_and_education.md`):** Metallurgy, tactics, fortifications, and medicine directly shape casualty rates.
 - **Social (`social_and_hierarchy.md`):** War losses shift polity stability and spawn historical Chronicle entries.
 - **Culture (`culture.md` — Phase 3–5+):** Military subcultures define distinct fighting doctrines, preferred weapons, and rules of engagement per army/society.
+- **Health & Medicine (`health_and_medicine.md`):** Hits target 6 body regions (`LimbHealth`), creating bleeding/fractures/amputations, limb-specific combat penalties, and camp disease attrition.
+- **Power Levels & Eras (`era_progression.md`):** Unlocks Era weapons based on group/country `PowerLevel` (knowledge + resources) while retiring prior-era arms only when newer tech beats them across effectiveness, supply, experience, and cultural affinity.
 
 ## Implementation Checklist
 - [ ] Damage, injury, healing, and morale-flee mechanics for Tier 0 agents

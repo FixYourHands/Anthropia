@@ -16,6 +16,8 @@ Governs how individuals bond, reproduce, form groups, settle into cities, unite 
 
 ## Connections to Other Systems
 - **Personality (`personality.md`):** Drives pair bonding, leader emergence, governance style, and schisms.
+- **Power Levels & Eras (`era_progression.md`):** Each `Band`, `Settlement`, and `Polity` computes a local `PowerLevel` and `EraId` from its knowledge and resources, unlocking Era occupations and phasing out obsolete roles gradually.
+- **Stats & Chronicle (`stats_and_chronicle.md`):** Rolls up battle/kill/crime/wealth counters into Tier 1–3 rates and preserves Notable Individual stats across Dehydrate/Hydrate.
 - **Combat (`combat_and_warfare.md`):** Escalates from Tier 1 skirmishes to Tier 3 wars.
 
 ## Implementation Checklist

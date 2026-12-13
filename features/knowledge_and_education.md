@@ -17,6 +17,7 @@ Models gradual, decentralized learning from ground zero (or basic survival insti
   4. **Internet:** Connected polities share a global digital knowledge pool gated by literacy, Curiosity, and network access.
 
 ## Connections to Other Systems
+- **Knowledge Taxonomy ([knowledge_taxonomy.md](knowledge_taxonomy.md)):** Defines the exhaustive 9-branch Knowledge Tree (from Root Tier 0 survival up through Mathematics, Physics, Psychology, Sociology, History, Law, Engineering, and AI) and its prerequisite DAG across Tiers 0–3.
 - **Behavior (`behavior_and_needs.md`):** Foraging/crafting drip XP into matching domains; `Experiment` triggers breakthroughs.
 - **Social (`social_and_hierarchy.md`):** Settlement & Polity tiers track aggregate knowledge histograms and libraries/media infrastructure.
 
