@@ -1,6 +1,7 @@
 #include "game_client/app/observer_app.hpp"
 
 #include "game_client/render/iso_projection.hpp"
+#include "game_client/ui/ui_theme.hpp"
 #include "sim_core/agents/cognitive_tables.hpp"
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/world/wildlife_storage.hpp"
@@ -9,9 +10,36 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <random>
 #include <utility>
 
 namespace sim::client {
+
+namespace {
+
+[[nodiscard]] ColorRgba brush_preview_color(DirectorBrush brush) noexcept {
+    switch (brush) {
+    case DirectorBrush::Inspect:
+        return ColorRgba{255u, 238u, 152u, 180u};
+    case DirectorBrush::SpawnPerson:
+        return ColorRgba{96u, 236u, 248u, 220u};
+    case DirectorBrush::SpawnPrey:
+        return ColorRgba{222u, 188u, 120u, 220u};
+    case DirectorBrush::SpawnPredator:
+        return ColorRgba{236u, 82u, 74u, 220u};
+    case DirectorBrush::PaintRiver:
+        return ColorRgba{68u, 166u, 232u, 220u};
+    case DirectorBrush::PaintGrassFlora:
+        return ColorRgba{96u, 214u, 96u, 220u};
+    case DirectorBrush::SpikeStress:
+        return ColorRgba{248u, 168u, 48u, 230u};
+    case DirectorBrush::TriggerThreat:
+        return ColorRgba{242u, 64u, 64u, 230u};
+    }
+    return ColorRgba{255u, 255u, 255u, 180u};
+}
+
+} // namespace
 
 ObserverApp::ObserverApp(std::unique_ptr<IRenderBackend> backend)
     : m_backend{std::move(backend)} {}
@@ -21,6 +49,7 @@ int ObserverApp::run() {
         return 1;
     }
 
+    apply_anthropia_theme();
     reset_world(m_director.next_seed);
 
     while (!m_backend->should_close()) {
@@ -41,6 +70,17 @@ int ObserverApp::run() {
             m_director.request_reseed = false;
             reset_world(m_director.next_seed);
         }
+        if (m_director.request_spawn_people > 0u) {
+            const std::size_t to_spawn{m_director.request_spawn_people};
+            m_director.request_spawn_people = 0u;
+            spawn_population_batch(to_spawn, find_habitable_anchor(), false);
+        }
+
+        const float tick_duration{
+            1.0f / (BASE_TICKS_PER_SECOND * static_cast<float>(m_director.speed_multiplier))};
+        const bool snap_motion{m_director.speed_multiplier >= 50};
+        m_visual_tracker.update(m_engine.people(), m_engine.wildlife(), dt, tick_duration,
+                                snap_motion);
 
         if (m_director.follow_selected && m_selected_person.has_value()) {
             if (const auto idx{m_engine.people().dense_index(*m_selected_person)};
@@ -50,22 +90,33 @@ int ObserverApp::run() {
             }
         }
 
+        const bool show_brush_preview{m_director.brush != DirectorBrush::Inspect};
+
+        m_world_renderer.prepare_frame(*m_backend, m_engine.world_mut(), m_camera,
+                                       m_director.map_mode);
+
         m_backend->begin_frame(ColorRgba{18u, 24u, 32u, 255u});
         m_backend->begin_world_2d(m_camera.state());
-        m_world_renderer.render(*m_backend, m_engine.world_mut(), m_engine.people(),
-                                m_engine.wildlife(), m_camera, m_selected_person, m_selected_tile,
-                                hovered_tile);
+        m_world_renderer.render(*m_backend, m_engine.world(), m_engine.people(),
+                                m_engine.wildlife(), m_visual_tracker, m_camera,
+                                m_director.map_mode, m_selected_person, m_selected_tile,
+                                hovered_tile, show_brush_preview,
+                                brush_preview_color(m_director.brush), dt);
         m_backend->end_world_2d();
 
         m_backend->begin_imgui();
         m_inspector.draw(m_engine, m_director, m_selected_person, m_selected_tile,
                          m_camera.zoom_tier(), m_backend->current_fps(),
                          m_world_renderer.visible_chunks_last_frame());
+        m_minimap.draw(*m_backend, m_engine.world(), m_engine.people(), m_engine.wildlife(),
+                       m_camera, m_director.map_mode, m_selected_person, m_director.show_minimap);
         m_backend->end_imgui();
 
         m_backend->end_frame();
     }
 
+    m_world_renderer.destroy_resources(*m_backend);
+    m_minimap.destroy_resources(*m_backend);
     m_backend->shutdown();
     return 0;
 }
@@ -73,40 +124,79 @@ int ObserverApp::run() {
 void ObserverApp::reset_world(std::uint64_t seed) {
     m_engine = SimEngine{SimConfig{seed}};
     m_world_renderer.invalidate_cache();
+    m_visual_tracker.reset();
+    m_minimap.invalidate();
     m_selected_person.reset();
     m_selected_tile.reset();
     m_tick_accumulator = 0.0f;
     m_spawn_counter = 0u;
 
-    const TileCoord anchor{find_habitable_anchor()};
-    const WorldGrid& world{m_engine.world()};
-
     static constexpr std::size_t INITIAL_POP{24u};
-    std::size_t spawned{0u};
-    for (std::int32_t dy{-8}; dy <= 8 && spawned < INITIAL_POP; dy += 2) {
-        for (std::int32_t dx{-8}; dx <= 8 && spawned < INITIAL_POP; dx += 2) {
-            const TileCoord candidate{anchor.x + dx, anchor.y + dy};
-            const auto norm{world.normalize_coord(candidate)};
-            if (!norm.has_value() || !world.is_walkable(*norm)) {
-                continue;
-            }
-            const CognitiveType cog_type{
-                static_cast<CognitiveType>(spawned % COGNITIVE_TYPE_COUNT)};
-            const BiologicalSex sex{
-                (spawned % 2u == 0u) ? BiologicalSex::Female : BiologicalSex::Male};
-            const PersonId pid{m_engine.spawn_person(PersonSpawnDesc{
-                *norm, cog_type, sex, 18.0f + static_cast<float>(spawned % 12u),
-                PersonStorage::DEFAULT_TRAIT_JITTER
-            })};
-            if (!m_selected_person.has_value()) {
-                m_selected_person = pid;
-            }
-            ++spawned;
-        }
-    }
+    const TileCoord anchor{find_habitable_anchor()};
 
+    spawn_population_batch(INITIAL_POP, anchor, true);
     m_engine.populate_wildlife(24u, 6u);
     m_camera.center_on_tile(anchor, m_backend->screen_width(), m_backend->screen_height());
+}
+
+void ObserverApp::spawn_population_batch(std::size_t count, TileCoord anchor,
+                                         bool cluster_around_anchor) {
+    const WorldGrid& world{m_engine.world()};
+    m_engine.people_mut().reserve(m_engine.people().size() + count);
+
+    if (cluster_around_anchor) {
+        std::size_t spawned{0u};
+        for (std::int32_t dy{-8}; dy <= 8 && spawned < count; dy += 2) {
+            for (std::int32_t dx{-8}; dx <= 8 && spawned < count; dx += 2) {
+                const TileCoord candidate{anchor.x + dx, anchor.y + dy};
+                const auto norm{world.normalize_coord(candidate)};
+                if (!norm.has_value() || !world.is_walkable(*norm)) {
+                    continue;
+                }
+                const CognitiveType cog_type{
+                    static_cast<CognitiveType>(m_spawn_counter % COGNITIVE_TYPE_COUNT)};
+                const BiologicalSex sex{
+                    (m_spawn_counter % 2u == 0u) ? BiologicalSex::Female : BiologicalSex::Male};
+                ++m_spawn_counter;
+                const PersonId pid{m_engine.spawn_person(PersonSpawnDesc{
+                    *norm, cog_type, sex, 18.0f + static_cast<float>(m_spawn_counter % 18u),
+                    PersonStorage::DEFAULT_TRAIT_JITTER
+                })};
+                if (!m_selected_person.has_value()) {
+                    m_selected_person = pid;
+                }
+                ++spawned;
+            }
+        }
+        return;
+    }
+
+    std::uniform_int_distribution<std::int32_t> x_dist{0, world.width() - 1};
+    std::uniform_int_distribution<std::int32_t> y_dist{0, world.height() - 1};
+    std::size_t spawned{0u};
+    std::size_t attempts{0u};
+    const std::size_t max_attempts{(count * 20u) + 64u};
+
+    while (spawned < count && attempts < max_attempts) {
+        ++attempts;
+        const TileCoord candidate{x_dist(m_engine.rng()), y_dist(m_engine.rng())};
+        if (!world.is_walkable(candidate)) {
+            continue;
+        }
+        const CognitiveType cog_type{
+            static_cast<CognitiveType>(m_spawn_counter % COGNITIVE_TYPE_COUNT)};
+        const BiologicalSex sex{
+            (m_spawn_counter % 2u == 0u) ? BiologicalSex::Female : BiologicalSex::Male};
+        ++m_spawn_counter;
+        const PersonId pid{m_engine.spawn_person(PersonSpawnDesc{
+            candidate, cog_type, sex, 18.0f + static_cast<float>(m_spawn_counter % 24u),
+            PersonStorage::DEFAULT_TRAIT_JITTER
+        })};
+        if (!m_selected_person.has_value()) {
+            m_selected_person = pid;
+        }
+        ++spawned;
+    }
 }
 
 void ObserverApp::handle_shortcuts(const InputState& input) {
@@ -116,6 +206,19 @@ void ObserverApp::handle_shortcuts(const InputState& input) {
     if (m_backend->is_key_pressed(KeyCode::Space)) {
         m_director.paused = !m_director.paused;
     }
+    if (m_backend->is_key_pressed(KeyCode::M)) {
+        m_director.show_minimap = !m_director.show_minimap;
+    }
+    if (m_backend->is_key_pressed(KeyCode::F1)) {
+        m_director.map_mode = MapMode::Terrain;
+    } else if (m_backend->is_key_pressed(KeyCode::F2)) {
+        m_director.map_mode = MapMode::Flora;
+    } else if (m_backend->is_key_pressed(KeyCode::F3)) {
+        m_director.map_mode = MapMode::Moisture;
+    } else if (m_backend->is_key_pressed(KeyCode::F4)) {
+        m_director.map_mode = MapMode::PopulationStress;
+    }
+
     if (m_backend->is_key_pressed(KeyCode::One)) {
         m_director.speed_multiplier = 1;
         m_director.paused = false;
@@ -192,11 +295,13 @@ void ObserverApp::handle_world_interaction(const InputState& input,
     case DirectorBrush::PaintRiver:
         if (hovered_tile.has_value()) {
             (void)m_engine.world_mut().set_biome(*hovered_tile, BiomeType::River);
+            m_minimap.invalidate();
         }
         break;
     case DirectorBrush::PaintGrassFlora:
         if (hovered_tile.has_value()) {
             (void)m_engine.world_mut().set_biome(*hovered_tile, BiomeType::Grassland);
+            m_minimap.invalidate();
         }
         break;
     case DirectorBrush::SpikeStress:
@@ -250,9 +355,10 @@ std::optional<PersonId> ObserverApp::pick_person_at(Vec2f world_pos,
     float best_dist_sq{22.0f * 22.0f};
 
     for (std::size_t i{0}; i < people.size(); ++i) {
-        const Vec2f p_world{tile_to_world(positions[i])};
-        const float dx{p_world.x - world_pos.x};
-        const float dy{(p_world.y - 5.0f) - world_pos.y};
+        const EntityVisualPose pose{m_visual_tracker.person_pose(ids[i], positions[i])};
+        const float elev{m_world_renderer.tile_elevation_px(m_engine.world(), positions[i])};
+        const float dx{pose.world_pos.x - world_pos.x};
+        const float dy{(pose.world_pos.y - elev - 6.0f) - world_pos.y};
         const float d2{(dx * dx) + (dy * dy)};
         if (d2 < best_dist_sq) {
             best_dist_sq = d2;

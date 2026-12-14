@@ -21,7 +21,7 @@ public:
     static constexpr float MAX_ZOOM{4.0f};
     static constexpr float PAN_SPEED_PX_PER_SEC{560.0f};
     static constexpr float ZOOM_STEP_FACTOR{1.15f};
-    static constexpr float MICRO_THRESHOLD{1.10f};
+    static constexpr float MICRO_THRESHOLD{2.30f};
     static constexpr float MESO_THRESHOLD{0.50f};
 
     IsoCamera() = default;
@@ -36,7 +36,7 @@ public:
     [[nodiscard]] SemanticZoomTier zoom_tier() const noexcept;
 
 private:
-    Camera2DState m_state{Vec2f{0.0f, 0.0f}, Vec2f{720.0f, 450.0f}, 1.25f};
+    Camera2DState m_state{Vec2f{0.0f, 0.0f}, Vec2f{720.0f, 450.0f}, 2.35f};
 };
 
 } // namespace sim::client

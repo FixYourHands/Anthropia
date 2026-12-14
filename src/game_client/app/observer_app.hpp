@@ -2,8 +2,10 @@
 
 #include "game_client/render/iso_camera.hpp"
 #include "game_client/render/render_backend.hpp"
+#include "game_client/render/visual_tracker.hpp"
 #include "game_client/render/world_renderer.hpp"
 #include "game_client/ui/inspector_panel.hpp"
+#include "game_client/ui/minimap_panel.hpp"
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/sim_engine.hpp"
 
@@ -27,6 +29,7 @@ public:
 
 private:
     void reset_world(std::uint64_t seed);
+    void spawn_population_batch(std::size_t count, TileCoord anchor, bool cluster_around_anchor);
     void handle_shortcuts(const InputState& input);
     void handle_world_interaction(const InputState& input, std::optional<TileCoord> hovered_tile);
     void step_simulation(float dt_seconds);
@@ -38,8 +41,10 @@ private:
     std::unique_ptr<IRenderBackend> m_backend;
     SimEngine m_engine{};
     IsoCamera m_camera{};
+    VisualTracker m_visual_tracker{};
     WorldRenderer m_world_renderer{};
     InspectorPanel m_inspector{};
+    MinimapPanel m_minimap{};
     DirectorState m_director{};
     std::optional<PersonId> m_selected_person{};
     std::optional<TileCoord> m_selected_tile{};

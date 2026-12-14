@@ -1,6 +1,7 @@
 #include "game_client/render/world_renderer.hpp"
 
 #include "game_client/render/iso_projection.hpp"
+#include "game_client/render/visual_tracker.hpp"
 #include "sim_core/agents/cognitive_tables.hpp"
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/agents/utility_ai_tables.hpp"
@@ -15,6 +16,14 @@
 namespace sim::client {
 
 namespace {
+
+constexpr std::uint8_t EDGE_SW{1u << 0u};
+constexpr std::uint8_t EDGE_SE{1u << 1u};
+constexpr std::uint8_t EDGE_NW{1u << 2u};
+constexpr std::uint8_t EDGE_NE{1u << 3u};
+constexpr float CHUNK_TOP_PAD_PX{36.0f};
+constexpr float CHUNK_BOTTOM_PAD_PX{24.0f};
+constexpr float CHUNK_SIDE_PAD_PX{2.0f};
 
 [[nodiscard]] std::uint8_t clamp_channel(int val) noexcept {
     if (val < 0) {
@@ -35,28 +44,82 @@ namespace {
     };
 }
 
+[[nodiscard]] ColorRgba lerp_color(ColorRgba a, ColorRgba b, float t) noexcept {
+    const float c{clamp_unit(t)};
+    const auto mix{[c](std::uint8_t ca, std::uint8_t cb) -> std::uint8_t {
+        const float fa{static_cast<float>(ca)};
+        const float fb{static_cast<float>(cb)};
+        return static_cast<std::uint8_t>(fa + ((fb - fa) * c));
+    }};
+    return ColorRgba{mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), mix(a.a, b.a)};
+}
+
+[[nodiscard]] std::uint8_t tile_hash_byte(std::int32_t x, std::int32_t y) noexcept {
+    std::uint32_t h{static_cast<std::uint32_t>(x) * 374761393u +
+                    static_cast<std::uint32_t>(y) * 668265263u};
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    return static_cast<std::uint8_t>((h >> 24u) & 0xFFu);
+}
+
+[[nodiscard]] bool is_water_biome(BiomeType biome) noexcept {
+    return biome == BiomeType::Ocean || biome == BiomeType::River;
+}
+
+[[nodiscard]] float compute_visual_elev_px(BiomeType biome, float elev) noexcept {
+    if (biome == BiomeType::Ocean) {
+        return -3.0f;
+    }
+    if (biome == BiomeType::River) {
+        return -2.0f;
+    }
+    if (biome == BiomeType::Mountain) {
+        const float steps{std::floor(std::max(0.0f, elev - 0.75f) * 14.0f)};
+        return 8.0f + (steps * 3.0f);
+    }
+    if (elev > 0.65f) {
+        return 5.0f;
+    }
+    if (elev > 0.50f) {
+        return 2.5f;
+    }
+    return 0.0f;
+}
+
 [[nodiscard]] ColorRgba base_biome_color(BiomeType biome) noexcept {
     switch (biome) {
     case BiomeType::Ocean:
-        return ColorRgba{42u, 92u, 148u, 255u};
+        return ColorRgba{38u, 86u, 144u, 255u};
     case BiomeType::River:
-        return ColorRgba{68u, 148u, 204u, 255u};
+        return ColorRgba{64u, 142u, 198u, 255u};
     case BiomeType::Grassland:
         return ColorRgba{106u, 166u, 82u, 255u};
     case BiomeType::Forest:
-        return ColorRgba{64u, 122u, 68u, 255u};
+        return ColorRgba{66u, 124u, 66u, 255u};
     case BiomeType::Savanna:
-        return ColorRgba{168u, 164u, 84u, 255u};
+        return ColorRgba{168u, 160u, 84u, 255u};
     case BiomeType::Desert:
-        return ColorRgba{210u, 184u, 120u, 255u};
+        return ColorRgba{208u, 180u, 118u, 255u};
     case BiomeType::Mountain:
-        return ColorRgba{126u, 122u, 128u, 255u};
+        return ColorRgba{134u, 130u, 136u, 255u};
     case BiomeType::Tundra:
-        return ColorRgba{194u, 208u, 214u, 255u};
+        return ColorRgba{192u, 206u, 212u, 255u};
     case BiomeType::Count:
         break;
     }
     return ColorRgba{120u, 120u, 120u, 255u};
+}
+
+[[nodiscard]] ColorRgba skirt_base_color(BiomeType biome) noexcept {
+    switch (biome) {
+    case BiomeType::Mountain:
+        return ColorRgba{96u, 94u, 102u, 255u};
+    case BiomeType::Desert:
+        return ColorRgba{162u, 134u, 84u, 255u};
+    case BiomeType::Tundra:
+        return ColorRgba{136u, 148u, 158u, 255u};
+    default:
+        return ColorRgba{112u, 86u, 62u, 255u};
+    }
 }
 
 [[nodiscard]] ColorRgba tunic_color_for_type(CognitiveType type) noexcept {
@@ -65,22 +128,22 @@ namespace {
     case CognitiveType::INTP:
     case CognitiveType::ENTJ:
     case CognitiveType::ENTP:
-        return ColorRgba{84u, 108u, 186u, 255u}; // Analysts: slate indigo
+        return ColorRgba{84u, 116u, 192u, 255u};
     case CognitiveType::INFJ:
     case CognitiveType::INFP:
     case CognitiveType::ENFJ:
     case CognitiveType::ENFP:
-        return ColorRgba{76u, 164u, 114u, 255u}; // Diplomats: sage emerald
+        return ColorRgba{74u, 166u, 118u, 255u};
     case CognitiveType::ISTJ:
     case CognitiveType::ISFJ:
     case CognitiveType::ESTJ:
     case CognitiveType::ESFJ:
-        return ColorRgba{178u, 134u, 74u, 255u}; // Sentinels: warm ochre
+        return ColorRgba{182u, 136u, 74u, 255u};
     case CognitiveType::ISTP:
     case CognitiveType::ISFP:
     case CognitiveType::ESTP:
     case CognitiveType::ESFP:
-        return ColorRgba{196u, 94u, 72u, 255u}; // Explorers: terracotta
+        return ColorRgba{198u, 94u, 72u, 255u};
     case CognitiveType::Count:
         break;
     }
@@ -123,21 +186,21 @@ namespace {
 [[nodiscard]] ColorRgba color_for_mineral(ResourceKind mineral) noexcept {
     switch (mineral) {
     case ResourceKind::Flint:
-        return ColorRgba{76u, 72u, 76u, 255u};
+        return ColorRgba{68u, 68u, 76u, 255u};
     case ResourceKind::Stone:
-        return ColorRgba{156u, 156u, 162u, 255u};
+        return ColorRgba{164u, 166u, 172u, 255u};
     case ResourceKind::Clay:
-        return ColorRgba{178u, 108u, 74u, 255u};
+        return ColorRgba{184u, 108u, 72u, 255u};
     case ResourceKind::Copper:
-        return ColorRgba{206u, 120u, 64u, 255u};
+        return ColorRgba{216u, 124u, 62u, 255u};
     case ResourceKind::Tin:
-        return ColorRgba{188u, 196u, 206u, 255u};
+        return ColorRgba{194u, 204u, 214u, 255u};
     case ResourceKind::Iron:
-        return ColorRgba{112u, 122u, 138u, 255u};
+        return ColorRgba{118u, 130u, 148u, 255u};
     case ResourceKind::Coal:
-        return ColorRgba{40u, 42u, 46u, 255u};
+        return ColorRgba{38u, 40u, 46u, 255u};
     case ResourceKind::Oil:
-        return ColorRgba{28u, 24u, 32u, 255u};
+        return ColorRgba{28u, 24u, 36u, 255u};
     case ResourceKind::None:
     case ResourceKind::Count:
         break;
@@ -151,12 +214,33 @@ namespace {
     const float sh{static_cast<float>(backend.screen_height())};
     const Vec2f tl{backend.screen_to_world(Vec2f{0.0f, 0.0f}, camera)};
     const Vec2f br{backend.screen_to_world(Vec2f{sw, sh}, camera)};
-    const float pad{ISO_TILE_WIDTH * 2.0f};
+    const float pad{ISO_TILE_WIDTH * 3.0f};
     return Rectf{
         tl.x - pad,
         tl.y - pad,
         (br.x - tl.x) + (2.0f * pad),
         (br.y - tl.y) + (2.0f * pad)
+    };
+}
+
+[[nodiscard]] Rectf compute_chunk_world_aabb(const WorldGrid& world, std::int32_t cx,
+                                             std::int32_t cy) noexcept {
+    const std::int32_t chunk_sz{WorldGrid::CHUNK_SIZE};
+    const std::int32_t start_x{cx * chunk_sz};
+    const std::int32_t start_y{cy * chunk_sz};
+    const std::int32_t end_x{std::min(start_x + chunk_sz, world.width())};
+    const std::int32_t end_y{std::min(start_y + chunk_sz, world.height())};
+
+    const Vec2f top_w{tile_to_world(TileCoord{start_x, start_y})};
+    const Vec2f bot_w{tile_to_world(TileCoord{end_x - 1, end_y - 1})};
+    const Vec2f left_w{tile_to_world(TileCoord{start_x, end_y - 1})};
+    const Vec2f right_w{tile_to_world(TileCoord{end_x - 1, start_y})};
+
+    return Rectf{
+        left_w.x - ISO_HALF_WIDTH - CHUNK_SIDE_PAD_PX,
+        top_w.y - ISO_HALF_HEIGHT - CHUNK_TOP_PAD_PX,
+        (right_w.x - left_w.x) + ISO_TILE_WIDTH + (2.0f * CHUNK_SIDE_PAD_PX),
+        (bot_w.y - top_w.y) + ISO_TILE_HEIGHT + CHUNK_TOP_PAD_PX + CHUNK_BOTTOM_PAD_PX
     };
 }
 
@@ -173,26 +257,75 @@ namespace {
 void WorldRenderer::invalidate_cache() noexcept {
     m_cached_width = 0;
     m_cached_height = 0;
-    m_tile_cache.clear();
-    m_chunk_macro_colors.clear();
+    for (ChunkTextureCache& c : m_chunk_textures) {
+        c.dirty = true;
+    }
 }
 
-void WorldRenderer::ensure_cache_size(const WorldGrid& world) {
+void WorldRenderer::destroy_resources(IRenderBackend& backend) {
+    for (ChunkTextureCache& c : m_chunk_textures) {
+        if (c.rt.is_valid()) {
+            backend.destroy_render_target(c.rt);
+            c.rt = RenderTargetHandle{};
+        }
+        c.dirty = true;
+    }
+    m_chunk_textures.clear();
+    m_tile_cache.clear();
+    m_chunk_macro_colors.clear();
+    m_cached_width = 0;
+    m_cached_height = 0;
+}
+
+float WorldRenderer::tile_elevation_px(const WorldGrid& world, TileCoord tile) const noexcept {
+    const auto norm{world.normalize_coord(tile)};
+    if (!norm.has_value()) {
+        return 0.0f;
+    }
+    const std::size_t idx{
+        static_cast<std::size_t>(norm->y) * static_cast<std::size_t>(world.width()) +
+        static_cast<std::size_t>(norm->x)};
+    if (idx < m_tile_cache.size()) {
+        return m_tile_cache[idx].elev_px;
+    }
+    return compute_visual_elev_px(world.biome(*norm), world.elevation(*norm));
+}
+
+void WorldRenderer::ensure_cache_size(IRenderBackend& backend, const WorldGrid& world) {
+    const std::size_t chunk_total{
+        static_cast<std::size_t>(world.chunks_x()) * static_cast<std::size_t>(world.chunks_y())};
     if (m_cached_width == world.width() && m_cached_height == world.height() &&
-        m_tile_cache.size() == world.tile_count()) {
+        m_tile_cache.size() == world.tile_count() && m_chunk_textures.size() == chunk_total) {
         return;
     }
+
+    if (m_chunk_textures.size() != chunk_total) {
+        for (ChunkTextureCache& c : m_chunk_textures) {
+            if (c.rt.is_valid()) {
+                backend.destroy_render_target(c.rt);
+                c.rt = RenderTargetHandle{};
+            }
+        }
+        m_chunk_textures.assign(chunk_total, ChunkTextureCache{});
+    } else {
+        for (ChunkTextureCache& c : m_chunk_textures) {
+            c.dirty = true;
+        }
+    }
+
     m_cached_width = world.width();
     m_cached_height = world.height();
     m_tile_cache.assign(world.tile_count(), CachedTileVisual{});
-    const std::size_t chunk_total{
-        static_cast<std::size_t>(world.chunks_x()) * static_cast<std::size_t>(world.chunks_y())};
     m_chunk_macro_colors.assign(chunk_total, ColorRgba{});
+    m_chunk_pop.assign(chunk_total, 0u);
+    m_chunk_grip.assign(chunk_total, 0u);
+    m_chunk_predators.assign(chunk_total, 0u);
+    m_chunk_stress_sum.assign(chunk_total, 0.0f);
 }
 
 void WorldRenderer::sync_dirty_chunks(WorldGrid& world) {
-    ensure_cache_size(world);
-
+    const std::int32_t w{world.width()};
+    const std::int32_t h{world.height()};
     const std::int32_t chunks_x{world.chunks_x()};
     const std::int32_t chunks_y{world.chunks_y()};
     const std::int32_t chunk_sz{WorldGrid::CHUNK_SIZE};
@@ -201,6 +334,28 @@ void WorldRenderer::sync_dirty_chunks(WorldGrid& world) {
     const auto elevations{world.elevations()};
     const auto floras{world.floras()};
     const auto summaries{world.chunk_summaries()};
+
+    const auto elev_at{[&](std::int32_t tx, std::int32_t ty) -> float {
+        const auto norm{world.normalize_coord(TileCoord{tx, ty})};
+        if (!norm.has_value()) {
+            return -4.0f;
+        }
+        const std::size_t idx{
+            static_cast<std::size_t>(norm->y) * static_cast<std::size_t>(w) +
+            static_cast<std::size_t>(norm->x)};
+        return compute_visual_elev_px(biomes[idx], elevations[idx]);
+    }};
+
+    const auto water_at{[&](std::int32_t tx, std::int32_t ty) -> bool {
+        const auto norm{world.normalize_coord(TileCoord{tx, ty})};
+        if (!norm.has_value()) {
+            return false;
+        }
+        const std::size_t idx{
+            static_cast<std::size_t>(norm->y) * static_cast<std::size_t>(w) +
+            static_cast<std::size_t>(norm->x)};
+        return is_water_biome(biomes[idx]);
+    }};
 
     for (std::int32_t cy{0}; cy < chunks_y; ++cy) {
         for (std::int32_t cx{0}; cx < chunks_x; ++cx) {
@@ -213,8 +368,8 @@ void WorldRenderer::sync_dirty_chunks(WorldGrid& world) {
 
             const std::int32_t start_x{cx * chunk_sz};
             const std::int32_t start_y{cy * chunk_sz};
-            const std::int32_t end_x{std::min(start_x + chunk_sz, world.width())};
-            const std::int32_t end_y{std::min(start_y + chunk_sz, world.height())};
+            const std::int32_t end_x{std::min(start_x + chunk_sz, w)};
+            const std::int32_t end_y{std::min(start_y + chunk_sz, h)};
 
             std::uint64_t r_sum{0u};
             std::uint64_t g_sum{0u};
@@ -224,13 +379,39 @@ void WorldRenderer::sync_dirty_chunks(WorldGrid& world) {
             for (std::int32_t y{start_y}; y < end_y; ++y) {
                 for (std::int32_t x{start_x}; x < end_x; ++x) {
                     const std::size_t t_idx{
-                        static_cast<std::size_t>(y) * static_cast<std::size_t>(world.width()) +
+                        static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
                         static_cast<std::size_t>(x)};
                     const BiomeType biome{biomes[t_idx]};
                     const float elev{elevations[t_idx]};
-                    const int checker{((x + y) & 1) == 0 ? 3 : -3};
-                    const int elev_delta{static_cast<int>((elev - 0.5f) * 28.0f)};
-                    const ColorRgba fill{shade_color(base_biome_color(biome), checker + elev_delta)};
+                    const float vis_elev{compute_visual_elev_px(biome, elev)};
+                    const bool water{is_water_biome(biome)};
+                    const std::uint8_t variant{tile_hash_byte(x, y)};
+
+                    const int checker{((x + y) & 1) == 0 ? 4 : -4};
+                    const int jitter{static_cast<int>(variant & 7u) - 3};
+                    const int elev_delta{static_cast<int>((elev - 0.5f) * 24.0f)};
+                    const ColorRgba fill{
+                        shade_color(base_biome_color(biome), checker + jitter + elev_delta)};
+
+                    const float sw_elev{elev_at(x, y + 1)};
+                    const float se_elev{elev_at(x + 1, y)};
+                    const float skirt_sw{std::max(0.0f, vis_elev - sw_elev)};
+                    const float skirt_se{std::max(0.0f, vis_elev - se_elev)};
+                    const ColorRgba skirt_base{skirt_base_color(biome)};
+
+                    std::uint8_t water_mask{0u};
+                    if (water_at(x, y + 1)) {
+                        water_mask |= EDGE_SW;
+                    }
+                    if (water_at(x + 1, y)) {
+                        water_mask |= EDGE_SE;
+                    }
+                    if (water_at(x, y - 1)) {
+                        water_mask |= EDGE_NW;
+                    }
+                    if (water_at(x - 1, y)) {
+                        water_mask |= EDGE_NE;
+                    }
 
                     std::uint8_t flora_stage{0u};
                     const float f{floras[t_idx]};
@@ -244,9 +425,18 @@ void WorldRenderer::sync_dirty_chunks(WorldGrid& world) {
 
                     m_tile_cache[t_idx] = CachedTileVisual{
                         fill,
+                        shade_color(skirt_base, -22),
+                        shade_color(skirt_base, -8),
+                        vis_elev,
+                        skirt_sw,
+                        skirt_se,
+                        water_mask,
                         flora_stage,
                         static_cast<std::uint8_t>(minerals[t_idx]),
-                        biome == BiomeType::Ocean || biome == BiomeType::River
+                        variant,
+                        water,
+                        biome == BiomeType::Forest,
+                        biome == BiomeType::Mountain
                     };
 
                     r_sum += fill.r;
@@ -264,120 +454,384 @@ void WorldRenderer::sync_dirty_chunks(WorldGrid& world) {
                     255u
                 };
             }
+            m_chunk_textures[c_idx].dirty = true;
             world.clear_dirty_flag(ChunkCoord{cx, cy});
         }
     }
 }
 
-void WorldRenderer::render(IRenderBackend& backend, WorldGrid& world, const PersonStorage& people,
-                           const WildlifeStorage& wildlife, const IsoCamera& camera,
+void WorldRenderer::bake_chunk_texture(IRenderBackend& backend, const WorldGrid& world,
+                                       std::int32_t cx, std::int32_t cy, MapMode bake_mode) {
+    const std::int32_t chunks_x{world.chunks_x()};
+    const std::size_t c_idx{
+        static_cast<std::size_t>(cy) * static_cast<std::size_t>(chunks_x) +
+        static_cast<std::size_t>(cx)};
+    ChunkTextureCache& cache{m_chunk_textures[c_idx]};
+
+    const Rectf aabb{compute_chunk_world_aabb(world, cx, cy)};
+    const std::int32_t tex_w{static_cast<std::int32_t>(std::ceil(aabb.w))};
+    const std::int32_t tex_h{static_cast<std::int32_t>(std::ceil(aabb.h))};
+    cache.world_origin = Vec2f{aabb.x, aabb.y};
+
+    if (!cache.rt.is_valid() || cache.tex_width != tex_w || cache.tex_height != tex_h) {
+        if (cache.rt.is_valid()) {
+            backend.destroy_render_target(cache.rt);
+        }
+        cache.rt = backend.create_render_target(tex_w, tex_h);
+        cache.tex_width = tex_w;
+        cache.tex_height = tex_h;
+    }
+    if (!cache.rt.is_valid()) {
+        return;
+    }
+
+    const std::int32_t chunk_sz{WorldGrid::CHUNK_SIZE};
+    const std::int32_t start_x{cx * chunk_sz};
+    const std::int32_t start_y{cy * chunk_sz};
+    const std::int32_t end_x{std::min(start_x + chunk_sz, world.width())};
+    const std::int32_t end_y{std::min(start_y + chunk_sz, world.height())};
+    const std::int32_t span_x{end_x - start_x};
+    const std::int32_t span_y{end_y - start_y};
+    const std::int32_t local_max{(span_x - 1) + (span_y - 1)};
+
+    backend.begin_render_target(cache.rt, cache.world_origin, ColorRgba{0u, 0u, 0u, 0u});
+
+    for (std::int32_t ld{0}; ld <= local_max; ++ld) {
+        const std::int32_t lx_min{std::max(0, ld - (span_y - 1))};
+        const std::int32_t lx_max{std::min(span_x - 1, ld)};
+        for (std::int32_t lx{lx_min}; lx <= lx_max; ++lx) {
+            const std::int32_t ly{ld - lx};
+            const std::int32_t x{start_x + lx};
+            const std::int32_t y{start_y + ly};
+            const std::size_t t_idx{
+                static_cast<std::size_t>(y) * static_cast<std::size_t>(world.width()) +
+                static_cast<std::size_t>(x)};
+            const CachedTileVisual& vis{m_tile_cache[t_idx]};
+
+            const Vec2f base_center{tile_to_world(TileCoord{x, y})};
+            const Vec2f center{base_center.x, base_center.y - vis.elev_px};
+            const ColorRgba top_fill{tile_fill_for_mode(world, t_idx, bake_mode)};
+
+            const Vec2f v_top{center.x, center.y - ISO_HALF_HEIGHT};
+            const Vec2f v_right{center.x + ISO_HALF_WIDTH, center.y};
+            const Vec2f v_bottom{center.x, center.y + ISO_HALF_HEIGHT};
+            const Vec2f v_left{center.x - ISO_HALF_WIDTH, center.y};
+
+            if (vis.skirt_sw_px > 0.4f) {
+                const Vec2f b_left{v_left.x, v_left.y + vis.skirt_sw_px + 0.5f};
+                const Vec2f b_bot{v_bottom.x, v_bottom.y + vis.skirt_sw_px + 0.5f};
+                backend.draw_filled_quad(v_left, v_bottom, b_bot, b_left, vis.skirt_sw_color);
+            }
+            if (vis.skirt_se_px > 0.4f) {
+                const Vec2f b_bot{v_bottom.x, v_bottom.y + vis.skirt_se_px + 0.5f};
+                const Vec2f b_right{v_right.x, v_right.y + vis.skirt_se_px + 0.5f};
+                backend.draw_filled_quad(v_bottom, v_right, b_right, b_bot, vis.skirt_se_color);
+            }
+
+            backend.draw_filled_diamond(center, ISO_HALF_WIDTH + 0.45f, ISO_HALF_HEIGHT + 0.45f,
+                                        top_fill);
+
+            if (bake_mode == MapMode::Terrain && !vis.is_water && vis.water_edge_mask != 0u) {
+                const ColorRgba sand_edge{204u, 186u, 134u, 225u};
+                if ((vis.water_edge_mask & EDGE_SW) != 0u) {
+                    backend.draw_line(v_left, v_bottom, 1.8f, sand_edge);
+                }
+                if ((vis.water_edge_mask & EDGE_SE) != 0u) {
+                    backend.draw_line(v_bottom, v_right, 1.8f, sand_edge);
+                }
+                if ((vis.water_edge_mask & EDGE_NW) != 0u) {
+                    backend.draw_line(v_top, v_left, 1.4f, sand_edge);
+                }
+                if ((vis.water_edge_mask & EDGE_NE) != 0u) {
+                    backend.draw_line(v_top, v_right, 1.4f, sand_edge);
+                }
+            }
+
+            if (!vis.is_water) {
+                backend.draw_diamond_outline(center, ISO_HALF_WIDTH, ISO_HALF_HEIGHT, 0.7f,
+                                             ColorRgba{18u, 24u, 20u, 28u});
+            }
+        }
+    }
+
+    backend.end_render_target();
+    cache.dirty = false;
+}
+
+void WorldRenderer::prepare_frame(IRenderBackend& backend, WorldGrid& world,
+                                  const IsoCamera& camera, MapMode map_mode) {
+    ensure_cache_size(backend, world);
+    sync_dirty_chunks(world);
+
+    const MapMode target_bake_mode{
+        map_mode == MapMode::PopulationStress ? MapMode::Terrain : map_mode};
+    if (target_bake_mode != m_baked_mode) {
+        m_baked_mode = target_bake_mode;
+        for (ChunkTextureCache& c : m_chunk_textures) {
+            c.dirty = true;
+        }
+    }
+
+    if (camera.zoom_tier() == SemanticZoomTier::Macro) {
+        return;
+    }
+
+    const Rectf world_bounds{compute_world_view_bounds(backend, camera.state())};
+    const std::int32_t chunks_x{world.chunks_x()};
+    const std::int32_t chunks_y{world.chunks_y()};
+    std::size_t bakes{0u};
+
+    for (std::int32_t cy{0}; cy < chunks_y && bakes < MAX_CHUNK_BAKES_PER_FRAME; ++cy) {
+        for (std::int32_t cx{0}; cx < chunks_x && bakes < MAX_CHUNK_BAKES_PER_FRAME; ++cx) {
+            const std::size_t c_idx{
+                static_cast<std::size_t>(cy) * static_cast<std::size_t>(chunks_x) +
+                static_cast<std::size_t>(cx)};
+            if (!m_chunk_textures[c_idx].dirty) {
+                continue;
+            }
+            if (!rect_intersects(compute_chunk_world_aabb(world, cx, cy), world_bounds)) {
+                continue;
+            }
+            bake_chunk_texture(backend, world, cx, cy, target_bake_mode);
+            ++bakes;
+        }
+    }
+}
+
+void WorldRenderer::compute_chunk_population_stats(const WorldGrid& world,
+                                                   const PersonStorage& people,
+                                                   const WildlifeStorage& wildlife) {
+    std::fill(m_chunk_pop.begin(), m_chunk_pop.end(), 0u);
+    std::fill(m_chunk_grip.begin(), m_chunk_grip.end(), 0u);
+    std::fill(m_chunk_predators.begin(), m_chunk_predators.end(), 0u);
+    std::fill(m_chunk_stress_sum.begin(), m_chunk_stress_sum.end(), 0.0f);
+
+    const std::int32_t chunks_x{world.chunks_x()};
+    const std::size_t chunk_total{m_chunk_pop.size()};
+
+    const auto p_pos{people.positions()};
+    const auto p_stress{people.stress()};
+    const auto p_flags{people.flags()};
+    for (std::size_t i{0u}; i < people.size(); ++i) {
+        const ChunkCoord cc{world.tile_to_chunk(p_pos[i])};
+        const std::size_t c_idx{
+            static_cast<std::size_t>(cc.y) * static_cast<std::size_t>(chunks_x) +
+            static_cast<std::size_t>(cc.x)};
+        if (c_idx >= chunk_total) {
+            continue;
+        }
+        ++m_chunk_pop[c_idx];
+        m_chunk_stress_sum[c_idx] += p_stress[i];
+        if (has_flag(p_flags[i], PersonFlag::InInferiorGrip)) {
+            ++m_chunk_grip[c_idx];
+        }
+    }
+
+    const auto w_pos{wildlife.positions()};
+    const auto w_kinds{wildlife.kinds()};
+    for (std::size_t i{0u}; i < wildlife.size(); ++i) {
+        if (w_kinds[i] != WildlifeKind::Predator) {
+            continue;
+        }
+        const ChunkCoord cc{world.tile_to_chunk(w_pos[i])};
+        const std::size_t c_idx{
+            static_cast<std::size_t>(cc.y) * static_cast<std::size_t>(chunks_x) +
+            static_cast<std::size_t>(cc.x)};
+        if (c_idx < chunk_total) {
+            ++m_chunk_predators[c_idx];
+        }
+    }
+}
+
+ColorRgba WorldRenderer::tile_fill_for_mode(const WorldGrid& world, std::size_t tile_idx,
+                                            MapMode mode) const noexcept {
+    const CachedTileVisual& vis{m_tile_cache[tile_idx]};
+    switch (mode) {
+    case MapMode::Terrain:
+    case MapMode::PopulationStress:
+        return vis.fill;
+    case MapMode::Flora: {
+        if (vis.is_water) {
+            return ColorRgba{34u, 76u, 126u, 255u};
+        }
+        const float f{world.floras()[tile_idx]};
+        const float ratio{clamp_unit(f / 0.85f)};
+        return lerp_color(ColorRgba{54u, 52u, 48u, 255u}, ColorRgba{72u, 214u, 108u, 255u}, ratio);
+    }
+    case MapMode::Moisture: {
+        const float m{world.moistures()[tile_idx]};
+        if (vis.is_water) {
+            return ColorRgba{42u, 134u, 206u, 255u};
+        }
+        if (m < 0.5f) {
+            return lerp_color(ColorRgba{192u, 126u, 64u, 255u}, ColorRgba{112u, 166u, 110u, 255u},
+                              m * 2.0f);
+        }
+        return lerp_color(ColorRgba{112u, 166u, 110u, 255u}, ColorRgba{54u, 190u, 222u, 255u},
+                          (m - 0.5f) * 2.0f);
+    }
+    }
+    return vis.fill;
+}
+
+void WorldRenderer::render(IRenderBackend& backend, const WorldGrid& world,
+                           const PersonStorage& people, const WildlifeStorage& wildlife,
+                           const VisualTracker& tracker, const IsoCamera& camera, MapMode map_mode,
                            std::optional<PersonId> selected_person,
                            std::optional<TileCoord> selected_tile,
-                           std::optional<TileCoord> hovered_tile) {
-    sync_dirty_chunks(world);
+                           std::optional<TileCoord> hovered_tile, bool show_brush_preview,
+                           ColorRgba brush_preview_color, float dt_seconds) {
+    m_anim_time += dt_seconds;
+    if (map_mode == MapMode::PopulationStress) {
+        compute_chunk_population_stats(world, people, wildlife);
+    }
 
     const Rectf world_bounds{compute_world_view_bounds(backend, camera.state())};
     const SemanticZoomTier zoom_tier{camera.zoom_tier()};
 
-    render_terrain(backend, world, camera, world_bounds);
-    render_tile_highlights(backend, selected_tile, hovered_tile);
-    render_wildlife(backend, wildlife, zoom_tier, world_bounds);
-    render_people(backend, people, zoom_tier, world_bounds, selected_person);
+    render_terrain(backend, world, camera, map_mode, world_bounds);
+    if (zoom_tier == SemanticZoomTier::Micro && map_mode == MapMode::Terrain) {
+        render_water_shimmer(backend, world, world_bounds);
+    }
+    render_tile_highlights(backend, world, selected_tile, hovered_tile, show_brush_preview,
+                           brush_preview_color);
+
+    if (zoom_tier == SemanticZoomTier::Micro) {
+        build_and_render_micro_scene(backend, world, people, wildlife, tracker, world_bounds,
+                                     selected_person, hovered_tile);
+    } else {
+        render_meso_scene(backend, world, people, wildlife, tracker, camera, world_bounds,
+                          selected_person, hovered_tile);
+    }
 }
 
 void WorldRenderer::render_terrain(IRenderBackend& backend, const WorldGrid& world,
-                                   const IsoCamera& camera, const Rectf& world_bounds) {
+                                   const IsoCamera& camera, MapMode map_mode,
+                                   const Rectf& world_bounds) {
     const std::int32_t chunks_x{world.chunks_x()};
     const std::int32_t chunks_y{world.chunks_y()};
     const std::int32_t chunk_sz{WorldGrid::CHUNK_SIZE};
     const SemanticZoomTier zoom_tier{camera.zoom_tier()};
-    const bool show_grid_lines{zoom_tier == SemanticZoomTier::Micro};
-    const bool show_details{zoom_tier != SemanticZoomTier::Macro};
 
     m_visible_chunks_last_frame = 0u;
 
-    // Iterate chunk diagonals (cx + cy) for clean back-to-front isometric draw order.
     const std::int32_t max_diag{(chunks_x - 1) + (chunks_y - 1)};
     for (std::int32_t diag{0}; diag <= max_diag; ++diag) {
         const std::int32_t cx_min{std::max(0, diag - (chunks_y - 1))};
         const std::int32_t cx_max{std::min(chunks_x - 1, diag)};
         for (std::int32_t cx{cx_min}; cx <= cx_max; ++cx) {
             const std::int32_t cy{diag - cx};
-            const std::int32_t start_x{cx * chunk_sz};
-            const std::int32_t start_y{cy * chunk_sz};
-            const std::int32_t end_x{std::min(start_x + chunk_sz, world.width())};
-            const std::int32_t end_y{std::min(start_y + chunk_sz, world.height())};
-
-            const Vec2f top_w{tile_to_world(TileCoord{start_x, start_y})};
-            const Vec2f bot_w{tile_to_world(TileCoord{end_x - 1, end_y - 1})};
-            const Vec2f left_w{tile_to_world(TileCoord{start_x, end_y - 1})};
-            const Vec2f right_w{tile_to_world(TileCoord{end_x - 1, start_y})};
-
-            const Rectf chunk_aabb{
-                left_w.x - ISO_HALF_WIDTH,
-                top_w.y - ISO_HALF_HEIGHT,
-                (right_w.x - left_w.x) + ISO_TILE_WIDTH,
-                (bot_w.y - top_w.y) + ISO_TILE_HEIGHT
-            };
+            const Rectf chunk_aabb{compute_chunk_world_aabb(world, cx, cy)};
             if (!rect_intersects(chunk_aabb, world_bounds)) {
                 continue;
             }
             ++m_visible_chunks_last_frame;
 
+            const std::size_t c_idx{
+                static_cast<std::size_t>(cy) * static_cast<std::size_t>(chunks_x) +
+                static_cast<std::size_t>(cx)};
+
+            const std::int32_t start_x{cx * chunk_sz};
+            const std::int32_t start_y{cy * chunk_sz};
+            const std::int32_t end_x{std::min(start_x + chunk_sz, world.width())};
+            const std::int32_t end_y{std::min(start_y + chunk_sz, world.height())};
+            const Vec2f top_w{tile_to_world(TileCoord{start_x, start_y})};
+            const Vec2f bot_w{tile_to_world(TileCoord{end_x - 1, end_y - 1})};
+            const Vec2f left_w{tile_to_world(TileCoord{start_x, end_y - 1})};
+            const Vec2f right_w{tile_to_world(TileCoord{end_x - 1, start_y})};
+            const Vec2f chunk_center{(left_w.x + right_w.x) * 0.5f, (top_w.y + bot_w.y) * 0.5f};
+            const float half_w{static_cast<float>(end_x - start_x) * ISO_HALF_WIDTH};
+            const float half_h{static_cast<float>(end_y - start_y) * ISO_HALF_HEIGHT};
+
             if (zoom_tier == SemanticZoomTier::Macro) {
-                const std::size_t c_idx{
-                    static_cast<std::size_t>(cy) * static_cast<std::size_t>(chunks_x) +
-                    static_cast<std::size_t>(cx)};
-                const Vec2f center{
-                    (left_w.x + right_w.x) * 0.5f,
-                    (top_w.y + bot_w.y) * 0.5f
-                };
-                const float half_w{static_cast<float>(end_x - start_x) * ISO_HALF_WIDTH};
-                const float half_h{static_cast<float>(end_y - start_y) * ISO_HALF_HEIGHT};
-                backend.draw_filled_diamond(center, half_w, half_h, m_chunk_macro_colors[c_idx]);
-                backend.draw_diamond_outline(center, half_w, half_h, 1.5f,
-                                             ColorRgba{255u, 255u, 255u, 36u});
+                ColorRgba macro_col{m_chunk_macro_colors[c_idx]};
+                if (map_mode == MapMode::PopulationStress && c_idx < m_chunk_pop.size() &&
+                    (m_chunk_pop[c_idx] > 0u || m_chunk_predators[c_idx] > 0u)) {
+                    const float avg_s{m_chunk_pop[c_idx] > 0u
+                                          ? (m_chunk_stress_sum[c_idx] /
+                                             static_cast<float>(m_chunk_pop[c_idx]))
+                                          : 0.35f};
+                    macro_col = lerp_color(ColorRgba{56u, 186u, 210u, 255u},
+                                           ColorRgba{228u, 72u, 64u, 255u}, avg_s);
+                } else if (map_mode == MapMode::Flora) {
+                    const float avg_f{
+                        clamp_unit(world.chunk_summary(ChunkCoord{cx, cy}).total_flora / 512.0f)};
+                    macro_col = lerp_color(ColorRgba{52u, 52u, 48u, 255u},
+                                           ColorRgba{74u, 214u, 108u, 255u}, avg_f);
+                }
+                backend.draw_filled_diamond(chunk_center, half_w, half_h, macro_col);
+                backend.draw_diamond_outline(chunk_center, half_w, half_h, 1.5f,
+                                             ColorRgba{255u, 255u, 255u, 32u});
                 continue;
             }
 
+            const ChunkTextureCache& cache{m_chunk_textures[c_idx]};
+            if (cache.rt.is_valid() && !cache.dirty) {
+                backend.draw_render_target(cache.rt, cache.world_origin);
+            } else {
+                backend.draw_filled_diamond(chunk_center, half_w, half_h,
+                                            m_chunk_macro_colors[c_idx]);
+            }
+
+            if (map_mode == MapMode::PopulationStress && c_idx < m_chunk_pop.size()) {
+                const std::uint16_t pop{m_chunk_pop[c_idx]};
+                const std::uint16_t pred{m_chunk_predators[c_idx]};
+                if (pop > 0u || pred > 0u) {
+                    const float avg_stress{
+                        pop > 0u ? (m_chunk_stress_sum[c_idx] / static_cast<float>(pop)) : 0.0f};
+                    const float heat{clamp_unit(avg_stress + (m_chunk_grip[c_idx] > 0u ? 0.35f : 0.0f) +
+                                                (pred > 0u ? 0.15f : 0.0f))};
+                    ColorRgba tint{
+                        heat >= 0.45f
+                            ? lerp_color(ColorRgba{224u, 174u, 62u, 128u},
+                                         ColorRgba{224u, 64u, 64u, 148u}, (heat - 0.45f) / 0.55f)
+                            : lerp_color(ColorRgba{56u, 186u, 210u, 110u},
+                                         ColorRgba{224u, 174u, 62u, 128u}, heat / 0.45f)};
+                    backend.draw_filled_diamond(chunk_center, half_w, half_h, tint);
+                }
+            }
+        }
+    }
+}
+
+void WorldRenderer::render_water_shimmer(IRenderBackend& backend, const WorldGrid& world,
+                                         const Rectf& world_bounds) const {
+    const std::int32_t w{world.width()};
+    const std::int32_t chunks_x{world.chunks_x()};
+    const std::int32_t chunks_y{world.chunks_y()};
+    const std::int32_t chunk_sz{WorldGrid::CHUNK_SIZE};
+
+    for (std::int32_t cy{0}; cy < chunks_y; ++cy) {
+        for (std::int32_t cx{0}; cx < chunks_x; ++cx) {
+            if (!rect_intersects(compute_chunk_world_aabb(world, cx, cy), world_bounds)) {
+                continue;
+            }
+            const std::int32_t start_x{cx * chunk_sz};
+            const std::int32_t start_y{cy * chunk_sz};
+            const std::int32_t end_x{std::min(start_x + chunk_sz, world.width())};
+            const std::int32_t end_y{std::min(start_y + chunk_sz, world.height())};
+
             for (std::int32_t y{start_y}; y < end_y; ++y) {
                 for (std::int32_t x{start_x}; x < end_x; ++x) {
-                    const Vec2f center{tile_to_world(TileCoord{x, y})};
-                    if (center.x + ISO_HALF_WIDTH < world_bounds.x ||
-                        center.x - ISO_HALF_WIDTH > world_bounds.x + world_bounds.w ||
-                        center.y + ISO_HALF_HEIGHT < world_bounds.y ||
-                        center.y - ISO_HALF_HEIGHT > world_bounds.y + world_bounds.h) {
-                        continue;
-                    }
-
                     const std::size_t t_idx{
-                        static_cast<std::size_t>(y) * static_cast<std::size_t>(world.width()) +
+                        static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
                         static_cast<std::size_t>(x)};
                     const CachedTileVisual& vis{m_tile_cache[t_idx]};
-
-                    backend.draw_filled_diamond(center, ISO_HALF_WIDTH + 0.35f,
-                                                ISO_HALF_HEIGHT + 0.35f, vis.fill);
-
-                    if (show_grid_lines && !vis.is_water) {
-                        backend.draw_diamond_outline(center, ISO_HALF_WIDTH, ISO_HALF_HEIGHT, 0.75f,
-                                                     ColorRgba{24u, 32u, 24u, 45u});
+                    if (!vis.is_water || ((x + y) & 3) != 0 || (vis.variant & 1u) != 0u) {
+                        continue;
                     }
-
-                    if (show_details && vis.flora_stage > 0u && !vis.is_water) {
-                        const float radius{1.6f + static_cast<float>(vis.flora_stage) * 0.7f};
-                        backend.draw_filled_circle(Vec2f{center.x - 2.0f, center.y - 1.0f}, radius,
-                                                   ColorRgba{44u, 114u, 46u, 230u});
-                        if (vis.flora_stage >= 2u) {
-                            backend.draw_filled_circle(Vec2f{center.x + 2.5f, center.y - 2.5f},
-                                                       1.3f, ColorRgba{216u, 76u, 76u, 235u});
-                        }
+                    const Vec2f base{tile_to_world(TileCoord{x, y})};
+                    if (!point_in_rect(base, world_bounds)) {
+                        continue;
                     }
-
-                    if (show_grid_lines && vis.mineral_kind != 0u) {
-                        const ColorRgba m_col{
-                            color_for_mineral(static_cast<ResourceKind>(vis.mineral_kind))};
-                        backend.draw_filled_rect(Rectf{center.x + 3.0f, center.y + 1.0f, 3.0f, 3.0f},
-                                                 m_col);
+                    const float phase{
+                        (m_anim_time * 2.1f) + (static_cast<float>(vis.variant) * 0.05f)};
+                    if (std::sin(phase) > 0.35f) {
+                        const float wx{base.x - 4.0f + static_cast<float>(vis.variant % 7u)};
+                        const float wy{base.y - vis.elev_px - 1.5f +
+                                       static_cast<float>((vis.variant >> 3u) % 4u)};
+                        backend.draw_line(Vec2f{wx, wy}, Vec2f{wx + 4.5f, wy}, 1.0f,
+                                          ColorRgba{176u, 224u, 250u, 135u});
                     }
                 }
             }
@@ -385,131 +839,602 @@ void WorldRenderer::render_terrain(IRenderBackend& backend, const WorldGrid& wor
     }
 }
 
-void WorldRenderer::render_tile_highlights(IRenderBackend& backend,
+void WorldRenderer::render_tile_highlights(IRenderBackend& backend, const WorldGrid& world,
                                            std::optional<TileCoord> selected_tile,
-                                           std::optional<TileCoord> hovered_tile) const {
+                                           std::optional<TileCoord> hovered_tile,
+                                           bool show_brush_preview,
+                                           ColorRgba brush_preview_color) const {
     if (hovered_tile.has_value()) {
-        const Vec2f center{tile_to_world(*hovered_tile)};
-        backend.draw_diamond_outline(center, ISO_HALF_WIDTH, ISO_HALF_HEIGHT, 1.5f,
-                                     ColorRgba{255u, 240u, 160u, 180u});
+        const float elev{tile_elevation_px(world, *hovered_tile)};
+        const Vec2f raw{tile_to_world(*hovered_tile)};
+        const Vec2f center{raw.x, raw.y - elev};
+        const float pulse{0.8f + (0.2f * std::sin(m_anim_time * 5.0f))};
+        const ColorRgba outline{
+            show_brush_preview
+                ? brush_preview_color
+                : ColorRgba{255u, 238u, 152u, static_cast<std::uint8_t>(190.0f * pulse)}};
+        if (show_brush_preview) {
+            backend.draw_filled_diamond(
+                center, ISO_HALF_WIDTH - 1.5f, ISO_HALF_HEIGHT - 1.0f,
+                ColorRgba{brush_preview_color.r, brush_preview_color.g, brush_preview_color.b, 55u});
+        }
+        backend.draw_diamond_outline(center, ISO_HALF_WIDTH, ISO_HALF_HEIGHT, 1.8f, outline);
     }
+
     if (selected_tile.has_value()) {
-        const Vec2f center{tile_to_world(*selected_tile)};
-        backend.draw_diamond_outline(center, ISO_HALF_WIDTH, ISO_HALF_HEIGHT, 2.0f,
-                                     ColorRgba{96u, 236u, 248u, 230u});
+        const float elev{tile_elevation_px(world, *selected_tile)};
+        const Vec2f raw{tile_to_world(*selected_tile)};
+        const Vec2f center{raw.x, raw.y - elev};
+        backend.draw_diamond_outline(center, ISO_HALF_WIDTH, ISO_HALF_HEIGHT, 2.2f,
+                                     ColorRgba{84u, 240u, 255u, 235u});
     }
 }
 
-void WorldRenderer::render_wildlife(IRenderBackend& backend, const WildlifeStorage& wildlife,
-                                    SemanticZoomTier zoom_tier,
-                                    const Rectf& world_bounds) const {
-    const std::size_t count{wildlife.size()};
-    const auto positions{wildlife.positions()};
-    const auto kinds{wildlife.kinds()};
+void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& world,
+                                      const PersonStorage& people, const WildlifeStorage& wildlife,
+                                      const VisualTracker& tracker, const IsoCamera& camera,
+                                      const Rectf& world_bounds,
+                                      std::optional<PersonId> selected_person,
+                                      std::optional<TileCoord> hovered_tile) {
+    const SemanticZoomTier zoom_tier{camera.zoom_tier()};
+    if (zoom_tier == SemanticZoomTier::Macro || m_visible_chunks_last_frame > 36u) {
+        const auto w_pos{wildlife.positions()};
+        const auto w_kinds{wildlife.kinds()};
+        const bool dense_crowd{people.size() > 400u};
+        for (std::size_t i{0u}; i < wildlife.size(); ++i) {
+            const Vec2f pos{tile_to_world(w_pos[i])};
+            if (!point_in_rect(pos, world_bounds)) {
+                continue;
+            }
+            const bool is_pred{w_kinds[i] == WildlifeKind::Predator};
+            const ColorRgba col{
+                is_pred ? ColorRgba{226u, 74u, 64u, 230u} : ColorRgba{224u, 194u, 130u, 210u}};
+            if (dense_crowd) {
+                backend.draw_filled_rect(Rectf{pos.x - 5.0f, pos.y - 5.0f, 10.0f, 10.0f}, col);
+            } else {
+                backend.draw_filled_circle(pos, 6.0f, col);
+            }
+        }
 
-    for (std::size_t i{0}; i < count; ++i) {
-        const Vec2f center{tile_to_world(positions[i])};
-        if (!point_in_rect(center, world_bounds)) {
+        const auto p_ids{people.ids()};
+        const auto p_pos{people.positions()};
+        const auto p_types{people.cognitive_types()};
+        const auto p_flags{people.flags()};
+        for (std::size_t i{0u}; i < people.size(); ++i) {
+            const Vec2f pos{tile_to_world(p_pos[i])};
+            if (!point_in_rect(pos, world_bounds)) {
+                continue;
+            }
+            const bool is_sel{selected_person.has_value() && p_ids[i] == *selected_person};
+            const ColorRgba tunic{tunic_color_for_type(p_types[i])};
+            if (dense_crowd && !is_sel) {
+                backend.draw_filled_rect(Rectf{pos.x - 7.0f, pos.y - 7.0f, 14.0f, 14.0f}, tunic);
+            } else {
+                backend.draw_filled_circle(pos, 9.0f, tunic);
+                if (is_sel) {
+                    backend.draw_circle_outline(pos, 11.0f, 2.5f,
+                                                ColorRgba{84u, 242u, 255u, 255u});
+                } else if (!dense_crowd) {
+                    backend.draw_circle_outline(pos, 9.0f, 1.5f,
+                                                ColorRgba{242u, 246u, 250u, 225u});
+                }
+            }
+            if (has_flag(p_flags[i], PersonFlag::InInferiorGrip)) {
+                backend.draw_rect_outline(Rectf{pos.x - 9.0f, pos.y - 9.0f, 18.0f, 18.0f}, 1.6f,
+                                          ColorRgba{248u, 168u, 48u, 235u});
+            }
+        }
+        return;
+    }
+
+    // Meso lightweight static props: zero std::sort, zero shadows, 1 triangle per tree/boulder
+    const std::int32_t w{world.width()};
+    const std::int32_t chunks_x{world.chunks_x()};
+    const std::int32_t chunks_y{world.chunks_y()};
+    const std::int32_t chunk_sz{WorldGrid::CHUNK_SIZE};
+    const std::int32_t max_diag{(chunks_x - 1) + (chunks_y - 1)};
+
+    for (std::int32_t diag{0}; diag <= max_diag; ++diag) {
+        const std::int32_t cx_min{std::max(0, diag - (chunks_y - 1))};
+        const std::int32_t cx_max{std::min(chunks_x - 1, diag)};
+        for (std::int32_t cx{cx_min}; cx <= cx_max; ++cx) {
+            const std::int32_t cy{diag - cx};
+            if (!rect_intersects(compute_chunk_world_aabb(world, cx, cy), world_bounds)) {
+                continue;
+            }
+            const std::int32_t start_x{cx * chunk_sz};
+            const std::int32_t start_y{cy * chunk_sz};
+            const std::int32_t end_x{std::min(start_x + chunk_sz, world.width())};
+            const std::int32_t end_y{std::min(start_y + chunk_sz, world.height())};
+
+            for (std::int32_t y{start_y}; y < end_y; ++y) {
+                for (std::int32_t x{start_x}; x < end_x; ++x) {
+                    const std::size_t t_idx{
+                        static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                        static_cast<std::size_t>(x)};
+                    const CachedTileVisual& vis{m_tile_cache[t_idx]};
+                    if (!vis.is_forest && !vis.is_mountain) {
+                        continue;
+                    }
+                    if ((vis.variant % 3u) != 0u) {
+                        continue;
+                    }
+                    const Vec2f base{tile_to_world(TileCoord{x, y})};
+                    if (!point_in_rect(base, world_bounds)) {
+                        continue;
+                    }
+                    const Vec2f c{base.x, base.y - vis.elev_px};
+                    if (vis.is_forest) {
+                        backend.draw_filled_triangle(Vec2f{c.x, c.y - 15.0f},
+                                                     Vec2f{c.x - 6.5f, c.y - 1.5f},
+                                                     Vec2f{c.x + 6.5f, c.y - 1.5f},
+                                                     ColorRgba{40u, 96u, 46u, 240u});
+                    } else {
+                        backend.draw_filled_triangle(Vec2f{c.x, c.y - 8.0f},
+                                                     Vec2f{c.x - 5.0f, c.y},
+                                                     Vec2f{c.x + 5.0f, c.y},
+                                                     ColorRgba{126u, 130u, 138u, 240u});
+                    }
+                }
+            }
+        }
+    }
+
+    // Wildlife & people in Meso (use crisp GBA/DS silhouettes when zoom >= 0.85f)
+    const SemanticZoomTier entity_detail{
+        camera.state().zoom >= 0.85f ? SemanticZoomTier::Micro : SemanticZoomTier::Meso};
+    const auto w_ids{wildlife.ids()};
+    const auto w_pos{wildlife.positions()};
+    for (std::size_t i{0u}; i < wildlife.size(); ++i) {
+        const EntityVisualPose pose{tracker.wildlife_pose(w_ids[i], w_pos[i])};
+        if (!point_in_rect(pose.world_pos, world_bounds)) {
             continue;
         }
+        const float elev{tile_elevation_px(world, w_pos[i])};
+        const RenderItem item{
+            pose.world_pos.y, RenderItemKind::Wildlife, static_cast<std::uint32_t>(i), 0u,
+            Vec2f{pose.world_pos.x, pose.world_pos.y - elev}, pose.bob_offset_px,
+            pose.facing_right, pose.is_moving, false, false};
+        draw_wildlife_sprite(backend, wildlife, item, entity_detail);
+    }
 
-        const bool is_predator{kinds[i] == WildlifeKind::Predator};
-        if (zoom_tier == SemanticZoomTier::Macro) {
-            const ColorRgba dot{
-                is_predator ? ColorRgba{224u, 72u, 64u, 220u} : ColorRgba{228u, 198u, 134u, 200u}};
-            backend.draw_filled_circle(center, 8.0f, dot);
+    const auto p_ids{people.ids()};
+    const auto p_pos{people.positions()};
+    std::optional<RenderItem> selected_item{};
+    std::optional<RenderItem> hovered_item{};
+    for (std::size_t i{0u}; i < people.size(); ++i) {
+        const EntityVisualPose pose{tracker.person_pose(p_ids[i], p_pos[i])};
+        if (!point_in_rect(pose.world_pos, world_bounds)) {
             continue;
         }
-
-        if (is_predator) {
-            backend.draw_filled_circle(Vec2f{center.x, center.y + 1.5f}, 4.5f,
-                                       ColorRgba{0u, 0u, 0u, 75u});
-            backend.draw_filled_rect(Rectf{center.x - 4.5f, center.y - 4.0f, 9.0f, 5.5f},
-                                     ColorRgba{96u, 98u, 108u, 255u});
-            backend.draw_filled_triangle(Vec2f{center.x + 2.0f, center.y - 4.0f},
-                                         Vec2f{center.x + 3.5f, center.y - 7.5f},
-                                         Vec2f{center.x + 5.5f, center.y - 3.5f},
-                                         ColorRgba{76u, 78u, 88u, 255u});
-            backend.draw_filled_circle(Vec2f{center.x + 4.5f, center.y - 2.5f}, 1.2f,
-                                       ColorRgba{248u, 174u, 52u, 255u});
-        } else {
-            backend.draw_filled_circle(Vec2f{center.x, center.y + 1.5f}, 4.0f,
-                                       ColorRgba{0u, 0u, 0u, 70u});
-            backend.draw_filled_rect(Rectf{center.x - 4.0f, center.y - 3.5f, 8.0f, 5.0f},
-                                     ColorRgba{198u, 162u, 114u, 255u});
-            backend.draw_filled_circle(Vec2f{center.x + 4.0f, center.y - 4.0f}, 2.2f,
-                                       ColorRgba{210u, 176u, 128u, 255u});
+        const float elev{tile_elevation_px(world, p_pos[i])};
+        const bool is_sel{selected_person.has_value() && p_ids[i] == *selected_person};
+        const bool is_hov{hovered_tile.has_value() && p_pos[i] == *hovered_tile};
+        const RenderItem item{
+            pose.world_pos.y, RenderItemKind::Person, static_cast<std::uint32_t>(i), 0u,
+            Vec2f{pose.world_pos.x, pose.world_pos.y - elev}, pose.bob_offset_px,
+            pose.facing_right, pose.is_moving, is_sel, is_hov};
+        draw_person_sprite(backend, people, item, entity_detail);
+        if (is_sel) {
+            selected_item = item;
+        } else if (is_hov && !hovered_item.has_value()) {
+            hovered_item = item;
         }
+    }
+    if (hovered_item.has_value()) {
+        draw_person_nameplate(backend, people, *hovered_item);
+    }
+    if (selected_item.has_value()) {
+        draw_person_nameplate(backend, people, *selected_item);
     }
 }
 
-void WorldRenderer::render_people(IRenderBackend& backend, const PersonStorage& people,
-                                  SemanticZoomTier zoom_tier, const Rectf& world_bounds,
-                                  std::optional<PersonId> selected_person) const {
-    const std::size_t count{people.size()};
-    const auto ids{people.ids()};
-    const auto positions{people.positions()};
-    const auto types{people.cognitive_types()};
-    const auto actions{people.current_actions()};
-    const auto healths{people.health()};
-    const auto flags{people.flags()};
+void WorldRenderer::build_and_render_micro_scene(IRenderBackend& backend, const WorldGrid& world,
+                                                 const PersonStorage& people,
+                                                 const WildlifeStorage& wildlife,
+                                                 const VisualTracker& tracker,
+                                                 const Rectf& world_bounds,
+                                                 std::optional<PersonId> selected_person,
+                                                 std::optional<TileCoord> hovered_tile) {
+    m_render_queue.clear();
+    const std::int32_t w{world.width()};
+    const std::int32_t chunks_x{world.chunks_x()};
+    const std::int32_t chunks_y{world.chunks_y()};
+    const std::int32_t chunk_sz{WorldGrid::CHUNK_SIZE};
 
-    for (std::size_t i{0}; i < count; ++i) {
-        const Vec2f center{tile_to_world(positions[i])};
-        if (!point_in_rect(center, world_bounds)) {
-            continue;
-        }
+    for (std::int32_t cy{0}; cy < chunks_y; ++cy) {
+        for (std::int32_t cx{0}; cx < chunks_x; ++cx) {
+            if (!rect_intersects(compute_chunk_world_aabb(world, cx, cy), world_bounds)) {
+                continue;
+            }
+            const std::int32_t start_x{cx * chunk_sz};
+            const std::int32_t start_y{cy * chunk_sz};
+            const std::int32_t end_x{std::min(start_x + chunk_sz, world.width())};
+            const std::int32_t end_y{std::min(start_y + chunk_sz, world.height())};
 
-        const bool is_selected{selected_person.has_value() && ids[i] == *selected_person};
-        const ColorRgba tunic{tunic_color_for_type(types[i])};
+            for (std::int32_t y{start_y}; y < end_y; ++y) {
+                for (std::int32_t x{start_x}; x < end_x; ++x) {
+                    const std::size_t t_idx{
+                        static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                        static_cast<std::size_t>(x)};
+                    const CachedTileVisual& vis{m_tile_cache[t_idx]};
+                    if (vis.is_water) {
+                        continue;
+                    }
+                    const Vec2f base{tile_to_world(TileCoord{x, y})};
+                    if (!point_in_rect(base, world_bounds)) {
+                        continue;
+                    }
+                    const Vec2f pos{base.x, base.y - vis.elev_px};
 
-        if (is_selected) {
-            backend.draw_diamond_outline(center, ISO_HALF_WIDTH + 1.5f, ISO_HALF_HEIGHT + 1.0f,
-                                         2.2f, ColorRgba{84u, 242u, 255u, 255u});
-        }
-
-        if (zoom_tier == SemanticZoomTier::Macro) {
-            backend.draw_filled_circle(center, 11.0f, tunic);
-            backend.draw_circle_outline(center, 11.0f, 2.0f, ColorRgba{245u, 245u, 245u, 220u});
-            continue;
-        }
-
-        // Ground shadow
-        backend.draw_filled_circle(Vec2f{center.x, center.y + 1.5f}, 4.5f,
-                                   ColorRgba{0u, 0u, 0u, 90u});
-
-        // GBA/DS-inspired miniature character silhouette
-        const Rectf body{center.x - 3.5f, center.y - 7.5f, 7.0f, 8.0f};
-        backend.draw_filled_rect(body, tunic);
-        backend.draw_rect_outline(body, 1.0f, ColorRgba{26u, 24u, 28u, 230u});
-
-        // Head + hair cap
-        const Vec2f head_pos{center.x, center.y - 10.5f};
-        backend.draw_filled_circle(head_pos, 3.2f, ColorRgba{236u, 198u, 164u, 255u});
-        backend.draw_circle_outline(head_pos, 3.2f, 0.9f, ColorRgba{32u, 28u, 28u, 230u});
-
-        // Action status indicator pip above head
-        const ColorRgba badge{badge_color_for_action(actions[i])};
-        backend.draw_filled_circle(Vec2f{center.x + 5.0f, center.y - 12.5f}, 2.2f, badge);
-
-        // Inferior Grip / Threat warning highlight
-        if (has_flag(flags[i], PersonFlag::InInferiorGrip)) {
-            backend.draw_filled_triangle(Vec2f{center.x - 5.5f, center.y - 11.0f},
-                                         Vec2f{center.x - 7.5f, center.y - 15.0f},
-                                         Vec2f{center.x - 3.5f, center.y - 15.0f},
-                                         ColorRgba{248u, 168u, 48u, 255u});
-        }
-
-        // Compact overhead health bar when wounded
-        if (healths[i] < 0.95f) {
-            const float bar_w{12.0f};
-            const float bar_x{center.x - bar_w * 0.5f};
-            const float bar_y{center.y - 17.5f};
-            backend.draw_filled_rect(Rectf{bar_x, bar_y, bar_w, 2.5f}, ColorRgba{24u, 24u, 28u, 210u});
-            backend.draw_filled_rect(Rectf{bar_x, bar_y, bar_w * clamp_unit(healths[i]), 2.5f},
-                                     ColorRgba{76u, 214u, 92u, 240u});
+                    if (vis.is_forest && (vis.variant % 5u) != 0u) {
+                        m_render_queue.push_back(RenderItem{
+                            base.y + 0.1f, RenderItemKind::Tree, 0u, t_idx, pos, 0.0f, true, false,
+                            false, false});
+                    } else if ((vis.is_mountain && (vis.variant % 3u) == 0u) ||
+                               vis.mineral_kind != 0u) {
+                        m_render_queue.push_back(RenderItem{
+                            base.y + 0.15f, RenderItemKind::Rock, 0u, t_idx, pos, 0.0f, true,
+                            false, false, false});
+                    } else if (vis.flora_stage >= 2u) {
+                        m_render_queue.push_back(RenderItem{
+                            base.y + 0.05f, RenderItemKind::Bush, 0u, t_idx, pos, 0.0f, true,
+                            false, false, false});
+                    }
+                }
+            }
         }
     }
+
+    const auto w_ids{wildlife.ids()};
+    const auto w_pos{wildlife.positions()};
+    for (std::size_t i{0u}; i < wildlife.size(); ++i) {
+        const EntityVisualPose pose{tracker.wildlife_pose(w_ids[i], w_pos[i])};
+        if (!point_in_rect(pose.world_pos, world_bounds)) {
+            continue;
+        }
+        const float elev{tile_elevation_px(world, w_pos[i])};
+        const Vec2f pos{pose.world_pos.x, pose.world_pos.y - elev};
+        m_render_queue.push_back(RenderItem{
+            pose.world_pos.y + 0.35f, RenderItemKind::Wildlife, static_cast<std::uint32_t>(i), 0u,
+            pos, pose.bob_offset_px, pose.facing_right, pose.is_moving, false, false});
+    }
+
+    const auto p_ids{people.ids()};
+    const auto p_pos{people.positions()};
+    std::optional<std::size_t> selected_item_idx{};
+    std::optional<std::size_t> hovered_item_idx{};
+    for (std::size_t i{0u}; i < people.size(); ++i) {
+        const EntityVisualPose pose{tracker.person_pose(p_ids[i], p_pos[i])};
+        if (!point_in_rect(pose.world_pos, world_bounds)) {
+            continue;
+        }
+        const float elev{tile_elevation_px(world, p_pos[i])};
+        const Vec2f pos{pose.world_pos.x, pose.world_pos.y - elev};
+        const bool is_sel{selected_person.has_value() && p_ids[i] == *selected_person};
+        const bool is_hov{hovered_tile.has_value() && p_pos[i] == *hovered_tile};
+        m_render_queue.push_back(RenderItem{
+            pose.world_pos.y + 0.45f, RenderItemKind::Person, static_cast<std::uint32_t>(i), 0u,
+            pos, pose.bob_offset_px, pose.facing_right, pose.is_moving, is_sel, is_hov});
+    }
+
+    std::sort(m_render_queue.begin(), m_render_queue.end(),
+              [](const RenderItem& a, const RenderItem& b) noexcept {
+                  if (a.sort_y != b.sort_y) {
+                      return a.sort_y < b.sort_y;
+                  }
+                  return static_cast<std::uint8_t>(a.kind) < static_cast<std::uint8_t>(b.kind);
+              });
+
+    for (std::size_t q{0u}; q < m_render_queue.size(); ++q) {
+        const RenderItem& item{m_render_queue[q]};
+        switch (item.kind) {
+        case RenderItemKind::Tree:
+            draw_prop_tree(backend, item);
+            break;
+        case RenderItemKind::Rock:
+            draw_prop_rock(backend, item);
+            break;
+        case RenderItemKind::Bush:
+            draw_prop_bush(backend, item);
+            break;
+        case RenderItemKind::Wildlife:
+            draw_wildlife_sprite(backend, wildlife, item, SemanticZoomTier::Micro);
+            break;
+        case RenderItemKind::Person:
+            draw_person_sprite(backend, people, item, SemanticZoomTier::Micro);
+            if (item.is_selected) {
+                selected_item_idx = q;
+            } else if (item.is_hovered && !hovered_item_idx.has_value()) {
+                hovered_item_idx = q;
+            }
+            break;
+        }
+    }
+
+    if (hovered_item_idx.has_value()) {
+        draw_person_nameplate(backend, people, m_render_queue[*hovered_item_idx]);
+    }
+    if (selected_item_idx.has_value()) {
+        draw_person_nameplate(backend, people, m_render_queue[*selected_item_idx]);
+    }
+}
+
+void WorldRenderer::draw_prop_tree(IRenderBackend& backend, const RenderItem& item) const {
+    const CachedTileVisual& vis{m_tile_cache[item.tile_index]};
+    const float jitter_x{static_cast<float>(static_cast<int>(vis.variant % 5u) - 2) * 0.9f};
+    const float scale{0.88f + (static_cast<float>((vis.variant >> 3u) % 4u) * 0.08f)};
+    const Vec2f c{item.world_pos.x + jitter_x, item.world_pos.y};
+
+    backend.draw_filled_diamond(Vec2f{c.x + 1.0f, c.y + 1.0f}, 6.5f * scale, 3.2f * scale,
+                                ColorRgba{0u, 0u, 0u, 70u});
+    backend.draw_filled_rect(Rectf{c.x - 1.8f, c.y - 5.5f, 3.6f, 5.5f},
+                             ColorRgba{98u, 66u, 42u, 255u});
+
+    const ColorRgba deep_leaf{34u, 82u, 42u, 255u};
+    const ColorRgba mid_leaf{52u, 118u, 56u, 255u};
+    const ColorRgba light_leaf{78u, 148u, 72u, 255u};
+
+    backend.draw_filled_triangle(Vec2f{c.x, c.y - 14.5f * scale},
+                                 Vec2f{c.x - 7.4f * scale, c.y - 3.8f},
+                                 Vec2f{c.x + 7.4f * scale, c.y - 3.8f}, deep_leaf);
+    backend.draw_filled_triangle(Vec2f{c.x, c.y - 21.2f * scale},
+                                 Vec2f{c.x - 5.4f * scale, c.y - 10.2f * scale},
+                                 Vec2f{c.x + 5.4f * scale, c.y - 10.2f * scale}, mid_leaf);
+    backend.draw_filled_triangle(Vec2f{c.x, c.y - 20.8f * scale},
+                                 Vec2f{c.x - 4.4f * scale, c.y - 11.0f * scale},
+                                 Vec2f{c.x, c.y - 11.6f * scale}, light_leaf);
+}
+
+void WorldRenderer::draw_prop_rock(IRenderBackend& backend, const RenderItem& item) const {
+    const CachedTileVisual& vis{m_tile_cache[item.tile_index]};
+    const Vec2f c{item.world_pos};
+
+    backend.draw_filled_diamond(Vec2f{c.x + 0.5f, c.y + 1.0f}, 5.5f, 2.8f,
+                                ColorRgba{0u, 0u, 0u, 65u});
+    backend.draw_filled_triangle(Vec2f{c.x - 0.5f, c.y - 8.2f}, Vec2f{c.x - 5.4f, c.y - 0.4f},
+                                 Vec2f{c.x + 5.0f, c.y - 0.4f}, ColorRgba{114u, 118u, 126u, 255u});
+    backend.draw_filled_triangle(Vec2f{c.x - 0.5f, c.y - 7.8f}, Vec2f{c.x - 4.6f, c.y - 0.8f},
+                                 Vec2f{c.x, c.y - 0.8f}, ColorRgba{154u, 158u, 166u, 255u});
+
+    if (vis.mineral_kind != 0u) {
+        const ColorRgba ore{color_for_mineral(static_cast<ResourceKind>(vis.mineral_kind))};
+        backend.draw_filled_rect(Rectf{c.x + 0.5f, c.y - 4.2f, 2.4f, 2.2f}, ore);
+        backend.draw_filled_rect(Rectf{c.x - 2.4f, c.y - 2.8f, 1.8f, 1.8f}, ore);
+    }
+}
+
+void WorldRenderer::draw_prop_bush(IRenderBackend& backend, const RenderItem& item) const {
+    const CachedTileVisual& vis{m_tile_cache[item.tile_index]};
+    const Vec2f c{item.world_pos};
+
+    if (vis.flora_stage <= 1u) {
+        backend.draw_line(Vec2f{c.x - 2.0f, c.y + 0.5f}, Vec2f{c.x - 3.0f, c.y - 2.5f}, 1.2f,
+                          ColorRgba{64u, 128u, 54u, 220u});
+        backend.draw_line(Vec2f{c.x + 1.0f, c.y + 0.5f}, Vec2f{c.x + 2.2f, c.y - 2.8f}, 1.2f,
+                          ColorRgba{78u, 148u, 64u, 220u});
+        return;
+    }
+
+    const float r{vis.flora_stage >= 3u ? 4.0f : 3.2f};
+    backend.draw_filled_circle(Vec2f{c.x - 1.5f, c.y - 1.8f}, r, ColorRgba{24u, 52u, 26u, 240u});
+    backend.draw_filled_circle(Vec2f{c.x - 1.5f, c.y - 2.0f}, r - 0.8f,
+                               ColorRgba{48u, 118u, 48u, 255u});
+    backend.draw_filled_circle(Vec2f{c.x + 1.6f, c.y - 1.4f}, r * 0.72f,
+                               ColorRgba{64u, 138u, 58u, 255u});
+    backend.draw_filled_circle(Vec2f{c.x - 2.2f, c.y - 2.6f}, 1.1f,
+                               ColorRgba{224u, 68u, 68u, 250u});
+    backend.draw_filled_circle(Vec2f{c.x + 1.2f, c.y - 2.0f}, 1.1f,
+                               ColorRgba{224u, 68u, 68u, 250u});
+    if (vis.flora_stage >= 3u) {
+        backend.draw_filled_circle(Vec2f{c.x - 0.2f, c.y - 0.8f}, 1.0f,
+                                   ColorRgba{236u, 96u, 76u, 250u});
+    }
+}
+
+void WorldRenderer::draw_wildlife_sprite(IRenderBackend& backend, const WildlifeStorage& wildlife,
+                                         const RenderItem& item,
+                                         SemanticZoomTier zoom_tier) const {
+    const std::size_t idx{item.entity_index};
+    const bool is_pred{wildlife.kinds()[idx] == WildlifeKind::Predator};
+    const float dir{item.facing_right ? 1.0f : -1.0f};
+    const Vec2f base{item.world_pos};
+    const Vec2f c{base.x, base.y + item.bob_px};
+
+    if (zoom_tier == SemanticZoomTier::Meso) {
+        const ColorRgba col{
+            is_pred ? ColorRgba{106u, 110u, 122u, 255u} : ColorRgba{204u, 168u, 116u, 255u}};
+        backend.draw_filled_circle(Vec2f{c.x, c.y - 3.0f}, 4.0f, col);
+        backend.draw_circle_outline(Vec2f{c.x, c.y - 3.0f}, 4.0f, 1.0f,
+                                    ColorRgba{24u, 22u, 26u, 220u});
+        return;
+    }
+
+    backend.draw_filled_ellipse(Vec2f{base.x, base.y + 1.5f}, 5.5f, 2.6f,
+                                ColorRgba{0u, 0u, 0u, 85u});
+
+    const ColorRgba outline{24u, 22u, 26u, 240u};
+    if (is_pred) {
+        backend.draw_line(Vec2f{c.x - 3.2f, c.y - 1.5f}, Vec2f{c.x - 3.4f, c.y + 1.2f}, 1.4f,
+                          outline);
+        backend.draw_line(Vec2f{c.x + 2.8f, c.y - 1.5f}, Vec2f{c.x + 3.0f, c.y + 1.2f}, 1.4f,
+                          outline);
+        backend.draw_line(Vec2f{c.x - (4.2f * dir), c.y - 3.8f},
+                          Vec2f{c.x - (7.2f * dir), c.y - 2.4f}, 1.8f,
+                          ColorRgba{78u, 82u, 92u, 255u});
+        backend.draw_filled_ellipse(Vec2f{c.x, c.y - 3.2f}, 5.4f, 3.0f, outline);
+        backend.draw_filled_ellipse(Vec2f{c.x, c.y - 3.3f}, 4.6f, 2.3f,
+                                    ColorRgba{110u, 114u, 124u, 255u});
+        const Vec2f head{c.x + (4.2f * dir), c.y - 5.4f};
+        backend.draw_filled_circle(head, 2.6f, ColorRgba{96u, 100u, 110u, 255u});
+        backend.draw_filled_triangle(Vec2f{head.x - (1.2f * dir), head.y - 1.2f},
+                                     Vec2f{head.x - (0.6f * dir), head.y - 4.4f},
+                                     Vec2f{head.x + (0.8f * dir), head.y - 1.6f},
+                                     ColorRgba{76u, 80u, 88u, 255u});
+        backend.draw_filled_triangle(Vec2f{head.x + (1.2f * dir), head.y - 0.8f},
+                                     Vec2f{head.x + (3.6f * dir), head.y + 0.4f},
+                                     Vec2f{head.x + (0.8f * dir), head.y + 1.4f},
+                                     ColorRgba{116u, 120u, 130u, 255u});
+        backend.draw_filled_circle(Vec2f{head.x + (1.2f * dir), head.y - 0.3f}, 0.9f,
+                                   ColorRgba{248u, 182u, 54u, 255u});
+    } else {
+        backend.draw_line(Vec2f{c.x - 2.8f, c.y - 1.5f}, Vec2f{c.x - 3.0f, c.y + 1.2f}, 1.2f,
+                          outline);
+        backend.draw_line(Vec2f{c.x + 2.6f, c.y - 1.5f}, Vec2f{c.x + 2.8f, c.y + 1.2f}, 1.2f,
+                          outline);
+        backend.draw_filled_ellipse(Vec2f{c.x, c.y - 3.2f}, 4.8f, 2.7f, outline);
+        backend.draw_filled_ellipse(Vec2f{c.x, c.y - 3.3f}, 4.1f, 2.1f,
+                                    ColorRgba{198u, 162u, 112u, 255u});
+        const Vec2f head{c.x + (3.8f * dir), c.y - 6.4f};
+        backend.draw_line(Vec2f{c.x + (2.4f * dir), c.y - 3.6f}, head, 2.2f,
+                          ColorRgba{192u, 156u, 106u, 255u});
+        backend.draw_filled_circle(head, 2.1f, ColorRgba{210u, 174u, 124u, 255u});
+        backend.draw_line(Vec2f{head.x - (0.5f * dir), head.y - 1.6f},
+                          Vec2f{head.x - (1.8f * dir), head.y - 3.6f}, 1.0f,
+                          ColorRgba{152u, 122u, 82u, 255u});
+    }
+}
+
+void WorldRenderer::draw_person_sprite(IRenderBackend& backend, const PersonStorage& people,
+                                       const RenderItem& item, SemanticZoomTier zoom_tier) const {
+    const std::size_t idx{item.entity_index};
+    const PersonId pid{people.ids()[idx]};
+    const BiologicalSex sex{people.sexes()[idx]};
+    const CognitiveType type{people.cognitive_types()[idx]};
+    const ActionId action{people.current_actions()[idx]};
+    const float hp{people.health()[idx]};
+    const std::uint8_t flag_mask{people.flags()[idx]};
+    const PersonAppearance appear{VisualTracker::person_appearance(pid, sex)};
+    const ColorRgba tunic{tunic_color_for_type(type)};
+    const float dir{item.facing_right ? 1.0f : -1.0f};
+
+    const Vec2f base{item.world_pos};
+    const Vec2f c{base.x, base.y + item.bob_px};
+
+    if (item.is_selected) {
+        backend.draw_diamond_outline(base, ISO_HALF_WIDTH + 1.5f, ISO_HALF_HEIGHT + 1.0f, 2.2f,
+                                     ColorRgba{84u, 242u, 255u, 255u});
+    }
+
+    if (zoom_tier == SemanticZoomTier::Meso) {
+        backend.draw_filled_rect(Rectf{c.x - 3.5f, c.y - 8.0f, 7.0f, 8.0f}, tunic);
+        backend.draw_rect_outline(Rectf{c.x - 3.5f, c.y - 8.0f, 7.0f, 8.0f}, 1.0f,
+                                  ColorRgba{22u, 20u, 26u, 240u});
+        backend.draw_filled_circle(Vec2f{c.x, c.y - 10.8f}, 3.1f, appear.skin);
+        if (has_flag(flag_mask, PersonFlag::InInferiorGrip)) {
+            backend.draw_filled_triangle(Vec2f{c.x - 5.5f, c.y - 12.0f},
+                                         Vec2f{c.x - 8.0f, c.y - 16.5f},
+                                         Vec2f{c.x - 3.0f, c.y - 16.5f},
+                                         ColorRgba{250u, 168u, 42u, 255u});
+        }
+        return;
+    }
+
+    const float shadow_rx{item.is_moving ? 4.8f : 5.4f};
+    backend.draw_filled_ellipse(Vec2f{base.x, base.y + 1.5f}, shadow_rx, 2.6f,
+                                ColorRgba{0u, 0u, 0u, 95u});
+
+    const ColorRgba outline{22u, 20u, 26u, 245u};
+    const float stride{item.is_moving ? (item.bob_px * 0.45f) : 0.0f};
+
+    backend.draw_filled_rect(Rectf{c.x - 2.6f - stride, c.y - 2.2f, 2.2f, 2.6f},
+                             ColorRgba{74u, 52u, 36u, 255u});
+    backend.draw_filled_rect(Rectf{c.x + 0.5f + stride, c.y - 2.2f, 2.2f, 2.6f},
+                             ColorRgba{74u, 52u, 36u, 255u});
+
+    const Rectf body{c.x - 3.8f, c.y - 9.2f, 7.6f, 7.4f};
+    backend.draw_filled_rect(body, tunic);
+    backend.draw_rect_outline(body, 1.0f, outline);
+    backend.draw_filled_rect(Rectf{c.x - 3.3f, c.y - 5.2f, 6.6f, 1.4f},
+                             ColorRgba{56u, 42u, 32u, 220u});
+    backend.draw_filled_rect(Rectf{c.x - 3.4f, c.y - 9.3f, 6.8f, 2.0f},
+                             shade_color(tunic, 26));
+
+    const Vec2f head{c.x, c.y - 12.2f};
+    backend.draw_filled_circle(head, 3.3f, appear.skin);
+    backend.draw_circle_outline(head, 3.3f, 0.9f, outline);
+    backend.draw_filled_ellipse(Vec2f{head.x - (0.3f * dir), head.y - 1.8f}, 3.3f, 1.8f,
+                                appear.hair);
+    if (appear.hair_style == 1u) {
+        backend.draw_filled_rect(Rectf{head.x - (2.8f * dir) - 1.0f, head.y - 1.5f, 2.0f, 3.6f},
+                                 appear.hair);
+    }
+    backend.draw_filled_rect(Rectf{head.x + (1.1f * dir) - 0.5f, head.y - 0.5f, 1.1f, 1.1f},
+                             ColorRgba{30u, 26u, 28u, 255u});
+
+    if (action == ActionId::Hunt || action == ActionId::Defend || action == ActionId::Attack) {
+        const Vec2f shaft_lo{c.x - (3.5f * dir), c.y - 2.5f};
+        const Vec2f shaft_hi{c.x + (6.8f * dir), c.y - 13.0f};
+        backend.draw_line(shaft_lo, shaft_hi, 1.5f, ColorRgba{142u, 104u, 64u, 255u});
+        backend.draw_filled_triangle(shaft_hi,
+                                     Vec2f{shaft_hi.x - (2.2f * dir), shaft_hi.y + 0.6f},
+                                     Vec2f{shaft_hi.x - (0.6f * dir), shaft_hi.y + 2.4f},
+                                     ColorRgba{198u, 208u, 218u, 255u});
+    } else if (action == ActionId::Forage) {
+        backend.draw_filled_rect(Rectf{c.x + (3.2f * dir) - 2.0f, c.y - 6.0f, 4.0f, 3.4f},
+                                 ColorRgba{168u, 124u, 72u, 255u});
+        backend.draw_filled_circle(Vec2f{c.x + (3.2f * dir), c.y - 6.4f}, 1.2f,
+                                   ColorRgba{224u, 72u, 72u, 255u});
+    } else if (action == ActionId::Build || action == ActionId::Craft) {
+        backend.draw_line(Vec2f{c.x + (3.5f * dir), c.y - 4.0f},
+                          Vec2f{c.x + (5.5f * dir), c.y - 9.5f}, 1.4f,
+                          ColorRgba{144u, 108u, 68u, 255u});
+        backend.draw_filled_rect(Rectf{c.x + (4.2f * dir) - 1.5f, c.y - 10.5f, 3.2f, 2.0f},
+                                 ColorRgba{156u, 164u, 174u, 255u});
+    } else if (action == ActionId::Drink) {
+        backend.draw_filled_circle(Vec2f{c.x + (4.2f * dir), c.y - 6.5f}, 1.7f,
+                                   ColorRgba{76u, 196u, 255u, 240u});
+    }
+
+    const ColorRgba badge{badge_color_for_action(action)};
+    backend.draw_filled_circle(Vec2f{c.x + 5.2f, c.y - 14.5f}, 2.4f, outline);
+    backend.draw_filled_circle(Vec2f{c.x + 5.2f, c.y - 14.5f}, 1.7f, badge);
+
+    if (has_flag(flag_mask, PersonFlag::InInferiorGrip)) {
+        backend.draw_filled_triangle(Vec2f{c.x - 5.5f, c.y - 12.0f},
+                                     Vec2f{c.x - 8.2f, c.y - 16.8f},
+                                     Vec2f{c.x - 2.8f, c.y - 16.8f},
+                                     ColorRgba{250u, 168u, 42u, 255u});
+    }
+    if (has_flag(flag_mask, PersonFlag::ThreatInterrupted)) {
+        backend.draw_circle_outline(Vec2f{c.x, c.y - 7.0f}, 9.0f, 1.4f,
+                                    ColorRgba{236u, 72u, 72u, 190u});
+    }
+
+    if (hp < 0.95f) {
+        const float bar_w{13.0f};
+        const float bar_x{c.x - (bar_w * 0.5f)};
+        const float bar_y{c.y - 19.5f};
+        backend.draw_filled_rect(Rectf{bar_x - 1.0f, bar_y - 1.0f, bar_w + 2.0f, 4.2f},
+                                 ColorRgba{18u, 20u, 24u, 230u});
+        backend.draw_filled_rect(Rectf{bar_x, bar_y, bar_w * clamp_unit(hp), 2.2f},
+                                 hp < 0.35f ? ColorRgba{226u, 74u, 68u, 255u}
+                                            : ColorRgba{76u, 214u, 96u, 255u});
+    }
+}
+
+void WorldRenderer::draw_person_nameplate(IRenderBackend& backend, const PersonStorage& people,
+                                          const RenderItem& item) const {
+    const std::size_t idx{item.entity_index};
+    const PersonId pid{people.ids()[idx]};
+    const BiologicalSex sex{people.sexes()[idx]};
+    VisualTracker::format_display_name(pid, sex, m_name_scratch);
+
+    static constexpr float FONT_SIZE{10.0f};
+    const float text_w{backend.measure_text_width(m_name_scratch, FONT_SIZE)};
+    const float pad_x{6.0f};
+    const float pill_w{text_w + (pad_x * 2.0f)};
+    const float pill_h{14.0f};
+    const float pill_x{item.world_pos.x - (pill_w * 0.5f)};
+    const float pill_y{item.world_pos.y + item.bob_px - 34.0f};
+
+    const Rectf pill{pill_x, pill_y, pill_w, pill_h};
+    backend.draw_filled_rect(pill, ColorRgba{20u, 26u, 36u, 225u});
+    backend.draw_rect_outline(
+        pill, 1.0f,
+        item.is_selected ? ColorRgba{84u, 240u, 255u, 240u} : ColorRgba{88u, 108u, 132u, 200u});
+    backend.draw_text(m_name_scratch, Vec2f{pill_x + pad_x, pill_y + 2.0f}, FONT_SIZE,
+                      ColorRgba{236u, 242u, 248u, 255u});
 }
 
 } // namespace sim::client

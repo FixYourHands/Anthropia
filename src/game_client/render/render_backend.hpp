@@ -43,7 +43,12 @@ enum class KeyCode : std::uint8_t {
     Three,
     Four,
     Five,
-    Escape
+    Escape,
+    M,
+    F1,
+    F2,
+    F3,
+    F4
 };
 
 /// Platform-neutral mouse button codes.
@@ -75,6 +80,20 @@ struct WindowConfig {
     std::int32_t height{900};
     std::string_view title{"Anthropia — Phase 0 Observer"};
     std::int32_t target_fps{60};
+};
+
+/// Opaque backend handle for an offscreen 2D render target (e.g., baked terrain chunk).
+struct RenderTargetHandle {
+    std::uint32_t id{0u};
+
+    [[nodiscard]] constexpr bool is_valid() const noexcept { return id != 0u; }
+};
+
+/// Opaque backend handle for an uploaded RGBA texture (e.g., minimap).
+struct TextureHandle {
+    std::uint32_t id{0u};
+
+    [[nodiscard]] constexpr bool is_valid() const noexcept { return id != 0u; }
 };
 
 /// Thin abstraction boundary isolating windowing, input, 2D primitives, and Dear ImGui hooks
@@ -123,9 +142,29 @@ public:
     virtual void draw_filled_rect(Rectf rect, ColorRgba fill) = 0;
     virtual void draw_rect_outline(Rectf rect, float thickness, ColorRgba stroke) = 0;
     virtual void draw_filled_triangle(Vec2f p1, Vec2f p2, Vec2f p3, ColorRgba fill) = 0;
+    virtual void draw_filled_quad(Vec2f p1, Vec2f p2, Vec2f p3, Vec2f p4, ColorRgba fill) = 0;
+    virtual void draw_filled_ellipse(Vec2f center, float rx, float ry, ColorRgba fill) = 0;
     virtual void draw_line(Vec2f start, Vec2f end, float thickness, ColorRgba stroke) = 0;
     virtual void draw_text(std::string_view text, Vec2f pos, float font_size,
                            ColorRgba color) = 0;
+    [[nodiscard]] virtual float measure_text_width(std::string_view text,
+                                                   float font_size) const = 0;
+
+    [[nodiscard]] virtual RenderTargetHandle create_render_target(std::int32_t width,
+                                                                  std::int32_t height) = 0;
+    virtual void destroy_render_target(RenderTargetHandle target) = 0;
+    virtual void begin_render_target(RenderTargetHandle target, Vec2f world_origin,
+                                     ColorRgba clear_color) = 0;
+    virtual void end_render_target() = 0;
+    virtual void draw_render_target(RenderTargetHandle target, Vec2f world_origin) = 0;
+
+    [[nodiscard]] virtual TextureHandle create_rgba_texture(std::int32_t width,
+                                                            std::int32_t height,
+                                                            const std::uint8_t* pixels_rgba) = 0;
+    virtual void update_rgba_texture(TextureHandle texture, std::int32_t width,
+                                     std::int32_t height, const std::uint8_t* pixels_rgba) = 0;
+    virtual void destroy_texture(TextureHandle texture) = 0;
+    [[nodiscard]] virtual std::uint64_t imgui_texture_id(TextureHandle texture) const = 0;
 };
 
 } // namespace sim::client

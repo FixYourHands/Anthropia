@@ -4,6 +4,9 @@
 #include <raylib.h>
 #include <rlImGui.h>
 
+#include <array>
+#include <cmath>
+#include <cstring>
 #include <string>
 
 namespace sim::client {
@@ -59,8 +62,28 @@ namespace {
         return KEY_FIVE;
     case KeyCode::Escape:
         return KEY_ESCAPE;
+    case KeyCode::M:
+        return KEY_M;
+    case KeyCode::F1:
+        return KEY_F1;
+    case KeyCode::F2:
+        return KEY_F2;
+    case KeyCode::F3:
+        return KEY_F3;
+    case KeyCode::F4:
+        return KEY_F4;
     }
     return KEY_NULL;
+}
+
+void draw_triangle_ccw(Vector2 a, Vector2 b, Vector2 c, Color color) noexcept {
+    // Raylib culls clockwise triangles in Y-down screen space; enforce CCW winding.
+    const float cross{((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x))};
+    if (cross > 0.0f) {
+        DrawTriangle(a, c, b, color);
+    } else {
+        DrawTriangle(a, b, c, color);
+    }
 }
 
 [[nodiscard]] int to_raylib_mouse(MouseButtonCode button) noexcept {
@@ -102,6 +125,21 @@ void RaylibRenderBackend::shutdown() {
     if (!m_initialized) {
         return;
     }
+    for (RenderTargetSlot& slot : m_render_targets) {
+        if (slot.active) {
+            UnloadRenderTexture(slot.rt);
+            slot.active = false;
+        }
+    }
+    m_render_targets.clear();
+    for (TextureSlot& slot : m_textures) {
+        if (slot.active) {
+            UnloadTexture(slot.tex);
+            slot.active = false;
+        }
+    }
+    m_textures.clear();
+
     rlImGuiShutdown();
     CloseWindow();
     m_initialized = false;
@@ -238,8 +276,42 @@ void RaylibRenderBackend::draw_rect_outline(Rectf rect, float thickness, ColorRg
 }
 
 void RaylibRenderBackend::draw_filled_triangle(Vec2f p1, Vec2f p2, Vec2f p3, ColorRgba fill) {
-    DrawTriangle(to_raylib_vec2(p1), to_raylib_vec2(p2), to_raylib_vec2(p3),
-                 to_raylib_color(fill));
+    draw_triangle_ccw(to_raylib_vec2(p1), to_raylib_vec2(p2), to_raylib_vec2(p3),
+                      to_raylib_color(fill));
+}
+
+void RaylibRenderBackend::draw_filled_quad(Vec2f p1, Vec2f p2, Vec2f p3, Vec2f p4,
+                                           ColorRgba fill) {
+    const Vector2 v1{to_raylib_vec2(p1)};
+    const Vector2 v2{to_raylib_vec2(p2)};
+    const Vector2 v3{to_raylib_vec2(p3)};
+    const Vector2 v4{to_raylib_vec2(p4)};
+    const Color col{to_raylib_color(fill)};
+    draw_triangle_ccw(v1, v2, v3, col);
+    draw_triangle_ccw(v1, v3, v4, col);
+}
+
+void RaylibRenderBackend::draw_filled_ellipse(Vec2f center, float rx, float ry, ColorRgba fill) {
+    static constexpr std::array<Vec2f, 8> UNIT_OCT{{
+        Vec2f{1.0f, 0.0f},
+        Vec2f{0.70710678f, 0.70710678f},
+        Vec2f{0.0f, 1.0f},
+        Vec2f{-0.70710678f, 0.70710678f},
+        Vec2f{-1.0f, 0.0f},
+        Vec2f{-0.70710678f, -0.70710678f},
+        Vec2f{0.0f, -1.0f},
+        Vec2f{0.70710678f, -0.70710678f}
+    }};
+    const Color col{to_raylib_color(fill)};
+    const Vector2 c{to_raylib_vec2(center)};
+    std::array<Vector2, 8> ring{};
+    for (std::size_t i{0u}; i < UNIT_OCT.size(); ++i) {
+        ring[i] = Vector2{center.x + (UNIT_OCT[i].x * rx), center.y + (UNIT_OCT[i].y * ry)};
+    }
+    for (std::size_t i{0u}; i < UNIT_OCT.size(); ++i) {
+        const std::size_t next{(i + 1u) % UNIT_OCT.size()};
+        draw_triangle_ccw(c, ring[next], ring[i], col);
+    }
 }
 
 void RaylibRenderBackend::draw_line(Vec2f start, Vec2f end, float thickness, ColorRgba stroke) {
@@ -252,6 +324,143 @@ void RaylibRenderBackend::draw_text(std::string_view text, Vec2f pos, float font
     const int size_px{static_cast<int>(font_size)};
     DrawText(m_text_scratch.c_str(), static_cast<int>(pos.x), static_cast<int>(pos.y), size_px,
              to_raylib_color(color));
+}
+
+float RaylibRenderBackend::measure_text_width(std::string_view text, float font_size) const {
+    m_text_scratch.assign(text);
+    return static_cast<float>(MeasureText(m_text_scratch.c_str(), static_cast<int>(font_size)));
+}
+
+RenderTargetHandle RaylibRenderBackend::create_render_target(std::int32_t width,
+                                                             std::int32_t height) {
+    if (!m_initialized || width <= 0 || height <= 0) {
+        return RenderTargetHandle{};
+    }
+    const RenderTexture2D rt{LoadRenderTexture(width, height)};
+    if (rt.id == 0u) {
+        return RenderTargetHandle{};
+    }
+    SetTextureFilter(rt.texture, TEXTURE_FILTER_BILINEAR);
+    for (std::size_t i{0u}; i < m_render_targets.size(); ++i) {
+        if (!m_render_targets[i].active) {
+            m_render_targets[i] = RenderTargetSlot{rt, true};
+            return RenderTargetHandle{static_cast<std::uint32_t>(i + 1u)};
+        }
+    }
+    m_render_targets.push_back(RenderTargetSlot{rt, true});
+    return RenderTargetHandle{static_cast<std::uint32_t>(m_render_targets.size())};
+}
+
+void RaylibRenderBackend::destroy_render_target(RenderTargetHandle target) {
+    if (!target.is_valid()) {
+        return;
+    }
+    const std::size_t idx{static_cast<std::size_t>(target.id - 1u)};
+    if (idx < m_render_targets.size() && m_render_targets[idx].active) {
+        UnloadRenderTexture(m_render_targets[idx].rt);
+        m_render_targets[idx].active = false;
+    }
+}
+
+void RaylibRenderBackend::begin_render_target(RenderTargetHandle target, Vec2f world_origin,
+                                                ColorRgba clear_color) {
+    if (!target.is_valid()) {
+        return;
+    }
+    const std::size_t idx{static_cast<std::size_t>(target.id - 1u)};
+    if (idx >= m_render_targets.size() || !m_render_targets[idx].active) {
+        return;
+    }
+    BeginTextureMode(m_render_targets[idx].rt);
+    ClearBackground(to_raylib_color(clear_color));
+    Camera2D cam{};
+    cam.target = to_raylib_vec2(world_origin);
+    cam.offset = Vector2{0.0f, 0.0f};
+    cam.rotation = 0.0f;
+    cam.zoom = 1.0f;
+    BeginMode2D(cam);
+}
+
+void RaylibRenderBackend::end_render_target() {
+    EndMode2D();
+    EndTextureMode();
+}
+
+void RaylibRenderBackend::draw_render_target(RenderTargetHandle target, Vec2f world_origin) {
+    if (!target.is_valid()) {
+        return;
+    }
+    const std::size_t idx{static_cast<std::size_t>(target.id - 1u)};
+    if (idx >= m_render_targets.size() || !m_render_targets[idx].active) {
+        return;
+    }
+    const Texture2D& tex{m_render_targets[idx].rt.texture};
+    const float w{static_cast<float>(tex.width)};
+    const float h{static_cast<float>(tex.height)};
+    // OpenGL FBO textures are bottom-up, so negate source height to draw upright.
+    DrawTexturePro(tex, Rectangle{0.0f, 0.0f, w, -h},
+                   Rectangle{world_origin.x, world_origin.y, w, h}, Vector2{0.0f, 0.0f}, 0.0f,
+                   WHITE);
+}
+
+TextureHandle RaylibRenderBackend::create_rgba_texture(std::int32_t width, std::int32_t height,
+                                                       const std::uint8_t* pixels_rgba) {
+    if (!m_initialized || width <= 0 || height <= 0 || pixels_rgba == nullptr) {
+        return TextureHandle{};
+    }
+    Image img{GenImageColor(width, height, BLANK)};
+    const std::size_t byte_count{
+        static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u};
+    std::memcpy(img.data, pixels_rgba, byte_count);
+    const Texture2D tex{LoadTextureFromImage(img)};
+    UnloadImage(img);
+    if (tex.id == 0u) {
+        return TextureHandle{};
+    }
+    SetTextureFilter(tex, TEXTURE_FILTER_POINT);
+    for (std::size_t i{0u}; i < m_textures.size(); ++i) {
+        if (!m_textures[i].active) {
+            m_textures[i] = TextureSlot{tex, true};
+            return TextureHandle{static_cast<std::uint32_t>(i + 1u)};
+        }
+    }
+    m_textures.push_back(TextureSlot{tex, true});
+    return TextureHandle{static_cast<std::uint32_t>(m_textures.size())};
+}
+
+void RaylibRenderBackend::update_rgba_texture(TextureHandle texture, std::int32_t width,
+                                              std::int32_t height,
+                                              const std::uint8_t* pixels_rgba) {
+    if (!texture.is_valid() || pixels_rgba == nullptr) {
+        return;
+    }
+    const std::size_t idx{static_cast<std::size_t>(texture.id - 1u)};
+    if (idx < m_textures.size() && m_textures[idx].active &&
+        m_textures[idx].tex.width == width && m_textures[idx].tex.height == height) {
+        UpdateTexture(m_textures[idx].tex, pixels_rgba);
+    }
+}
+
+void RaylibRenderBackend::destroy_texture(TextureHandle texture) {
+    if (!texture.is_valid()) {
+        return;
+    }
+    const std::size_t idx{static_cast<std::size_t>(texture.id - 1u)};
+    if (idx < m_textures.size() && m_textures[idx].active) {
+        UnloadTexture(m_textures[idx].tex);
+        m_textures[idx].active = false;
+    }
+}
+
+std::uint64_t RaylibRenderBackend::imgui_texture_id(TextureHandle texture) const {
+    if (!texture.is_valid()) {
+        return 0u;
+    }
+    const std::size_t idx{static_cast<std::size_t>(texture.id - 1u)};
+    if (idx < m_textures.size() && m_textures[idx].active) {
+        return static_cast<std::uint64_t>(m_textures[idx].tex.id);
+    }
+    return 0u;
 }
 
 } // namespace sim::client

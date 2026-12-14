@@ -135,8 +135,11 @@ if(SOCIETY_SIM_BUILD_CLIENT)
         src/game_client/app/observer_app.cpp
         src/game_client/render/iso_camera.cpp
         src/game_client/render/raylib_render_backend.cpp
+        src/game_client/render/visual_tracker.cpp
         src/game_client/render/world_renderer.cpp
         src/game_client/ui/inspector_panel.cpp
+        src/game_client/ui/minimap_panel.cpp
+        src/game_client/ui/ui_theme.cpp
     )
     target_include_directories(game_client
         PRIVATE

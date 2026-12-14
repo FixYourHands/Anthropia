@@ -1,0 +1,58 @@
+#pragma once
+
+#include "game_client/render/render_backend.hpp"
+#include "game_client/render/world_renderer.hpp"
+#include "sim_core/core/sim_types.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace sim {
+class PersonStorage;
+class WildlifeStorage;
+class WorldGrid;
+} // namespace sim
+
+namespace sim::client {
+
+class IsoCamera;
+
+/// Compact interactive bottom-left Dear ImGui minimap backed by a single cached GPU texture.
+class MinimapPanel final {
+public:
+    static constexpr std::int32_t GRID_RES{64};
+    static constexpr float CANVAS_SIZE_PX{192.0f};
+    static constexpr std::uint64_t TERRAIN_REFRESH_FRAMES{90u};
+    static constexpr std::uint64_t ENTITY_REFRESH_FRAMES{6u};
+
+    /// Marks the downsampled terrain cache dirty (e.g., on world reseed).
+    void invalidate() noexcept;
+
+    /// Releases the GPU minimap texture owned by this panel.
+    void destroy_resources(IRenderBackend& backend);
+
+    /// Renders the minimap window when visible is true and handles click-to-pan interaction.
+    void draw(IRenderBackend& backend, const WorldGrid& world, const PersonStorage& people,
+              const WildlifeStorage& wildlife, IsoCamera& camera, MapMode map_mode,
+              std::optional<PersonId> selected_person, bool& visible);
+
+private:
+    void rebuild_terrain_cache(const WorldGrid& world, MapMode map_mode);
+    void upload_composite_texture(IRenderBackend& backend, const WorldGrid& world,
+                                  const PersonStorage& people, const WildlifeStorage& wildlife);
+
+    std::vector<std::uint8_t> m_terrain_pixels_rgba{};
+    std::vector<std::uint8_t> m_composite_pixels_rgba{};
+    TextureHandle m_texture{};
+    std::int32_t m_cached_world_w{0};
+    std::int32_t m_cached_world_h{0};
+    MapMode m_cached_mode{MapMode::Terrain};
+    std::size_t m_cached_pop_count{0u};
+    std::size_t m_cached_wildlife_count{0u};
+    std::uint64_t m_last_refresh_frame{0u};
+    bool m_dirty{true};
+};
+
+} // namespace sim::client

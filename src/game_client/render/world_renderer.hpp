@@ -4,8 +4,10 @@
 #include "game_client/render/render_backend.hpp"
 #include "sim_core/core/sim_types.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace sim {
@@ -16,18 +18,56 @@ class WorldGrid;
 
 namespace sim::client {
 
-/// Renders the isometric terrain (via WorldGrid dirty-chunk cache), wildlife, and people
-/// through IRenderBackend without exposing Raylib or ImGui.
+class VisualTracker;
+
+/// Available isometric world visualization overlays backed by live sim_core state.
+enum class MapMode : std::uint8_t {
+    Terrain = 0,
+    Flora,
+    Moisture,
+    PopulationStress
+};
+
+/// Returns human-readable label for MapMode.
+[[nodiscard]] constexpr const char* map_mode_name(MapMode mode) noexcept {
+    switch (mode) {
+    case MapMode::Terrain:
+        return "Terrain";
+    case MapMode::Flora:
+        return "Flora & Food";
+    case MapMode::Moisture:
+        return "Moisture";
+    case MapMode::PopulationStress:
+        return "Pop & Stress";
+    }
+    return "Terrain";
+}
+
+/// Renders isometric terrain (via baked 32x32 chunk RenderTarget textures), depth-sorted props,
+/// wildlife, and GBA/DS-inspired person silhouettes through IRenderBackend.
 class WorldRenderer final {
 public:
-    /// Rebuilds any dirty chunk caches and draws the visible world, wildlife, and people.
-    void render(IRenderBackend& backend, WorldGrid& world, const PersonStorage& people,
-                const WildlifeStorage& wildlife, const IsoCamera& camera,
-                std::optional<PersonId> selected_person, std::optional<TileCoord> selected_tile,
-                std::optional<TileCoord> hovered_tile);
+    static constexpr std::size_t MAX_CHUNK_BAKES_PER_FRAME{16u};
 
-    /// Invalidates all cached chunk visuals (e.g., after re-seeding the world).
+    /// Syncs dirty chunk caches and bakes visible offscreen chunk textures before begin_frame().
+    void prepare_frame(IRenderBackend& backend, WorldGrid& world, const IsoCamera& camera,
+                       MapMode map_mode);
+
+    /// Draws the visible terrain chunks, highlights, props, wildlife, and people inside 2D world.
+    void render(IRenderBackend& backend, const WorldGrid& world, const PersonStorage& people,
+                const WildlifeStorage& wildlife, const VisualTracker& tracker,
+                const IsoCamera& camera, MapMode map_mode, std::optional<PersonId> selected_person,
+                std::optional<TileCoord> selected_tile, std::optional<TileCoord> hovered_tile,
+                bool show_brush_preview, ColorRgba brush_preview_color, float dt_seconds);
+
+    /// Marks all cached chunk visuals dirty (e.g., after re-seeding the world).
     void invalidate_cache() noexcept;
+
+    /// Releases all GPU chunk render targets owned by this renderer.
+    void destroy_resources(IRenderBackend& backend);
+
+    /// Returns the visual elevation offset (pixels) for a tile so picking matches rendered terrain.
+    [[nodiscard]] float tile_elevation_px(const WorldGrid& world, TileCoord tile) const noexcept;
 
     [[nodiscard]] std::size_t visible_chunks_last_frame() const noexcept {
         return m_visible_chunks_last_frame;
@@ -36,27 +76,98 @@ public:
 private:
     struct CachedTileVisual {
         ColorRgba fill{};
+        ColorRgba skirt_sw_color{};
+        ColorRgba skirt_se_color{};
+        float elev_px{0.0f};
+        float skirt_sw_px{0.0f};
+        float skirt_se_px{0.0f};
+        std::uint8_t water_edge_mask{0u};
         std::uint8_t flora_stage{0u};
         std::uint8_t mineral_kind{0u};
+        std::uint8_t variant{0u};
         bool is_water{false};
+        bool is_forest{false};
+        bool is_mountain{false};
     };
 
-    void ensure_cache_size(const WorldGrid& world);
+    struct ChunkTextureCache {
+        RenderTargetHandle rt{};
+        Vec2f world_origin{0.0f, 0.0f};
+        std::int32_t tex_width{0};
+        std::int32_t tex_height{0};
+        bool dirty{true};
+    };
+
+    enum class RenderItemKind : std::uint8_t {
+        Tree = 0,
+        Rock,
+        Bush,
+        Wildlife,
+        Person
+    };
+
+    struct RenderItem {
+        float sort_y{0.0f};
+        RenderItemKind kind{RenderItemKind::Tree};
+        std::uint32_t entity_index{0u};
+        std::size_t tile_index{0u};
+        Vec2f world_pos{0.0f, 0.0f};
+        float bob_px{0.0f};
+        bool facing_right{true};
+        bool is_moving{false};
+        bool is_selected{false};
+        bool is_hovered{false};
+    };
+
+    void ensure_cache_size(IRenderBackend& backend, const WorldGrid& world);
     void sync_dirty_chunks(WorldGrid& world);
+    void bake_chunk_texture(IRenderBackend& backend, const WorldGrid& world, std::int32_t cx,
+                            std::int32_t cy, MapMode bake_mode);
+    void compute_chunk_population_stats(const WorldGrid& world, const PersonStorage& people,
+                                        const WildlifeStorage& wildlife);
+    [[nodiscard]] ColorRgba tile_fill_for_mode(const WorldGrid& world, std::size_t tile_idx,
+                                               MapMode mode) const noexcept;
     void render_terrain(IRenderBackend& backend, const WorldGrid& world, const IsoCamera& camera,
-                        const Rectf& world_bounds);
-    void render_tile_highlights(IRenderBackend& backend, std::optional<TileCoord> selected_tile,
-                                std::optional<TileCoord> hovered_tile) const;
-    void render_wildlife(IRenderBackend& backend, const WildlifeStorage& wildlife,
-                         SemanticZoomTier zoom_tier, const Rectf& world_bounds) const;
-    void render_people(IRenderBackend& backend, const PersonStorage& people,
-                       SemanticZoomTier zoom_tier, const Rectf& world_bounds,
-                       std::optional<PersonId> selected_person) const;
+                        MapMode map_mode, const Rectf& world_bounds);
+    void render_water_shimmer(IRenderBackend& backend, const WorldGrid& world,
+                              const Rectf& world_bounds) const;
+    void render_tile_highlights(IRenderBackend& backend, const WorldGrid& world,
+                                std::optional<TileCoord> selected_tile,
+                                std::optional<TileCoord> hovered_tile, bool show_brush_preview,
+                                ColorRgba brush_preview_color) const;
+    void render_meso_scene(IRenderBackend& backend, const WorldGrid& world,
+                           const PersonStorage& people, const WildlifeStorage& wildlife,
+                           const VisualTracker& tracker, const IsoCamera& camera,
+                           const Rectf& world_bounds, std::optional<PersonId> selected_person,
+                           std::optional<TileCoord> hovered_tile);
+    void build_and_render_micro_scene(IRenderBackend& backend, const WorldGrid& world,
+                                      const PersonStorage& people, const WildlifeStorage& wildlife,
+                                      const VisualTracker& tracker, const Rectf& world_bounds,
+                                      std::optional<PersonId> selected_person,
+                                      std::optional<TileCoord> hovered_tile);
+    void draw_prop_tree(IRenderBackend& backend, const RenderItem& item) const;
+    void draw_prop_rock(IRenderBackend& backend, const RenderItem& item) const;
+    void draw_prop_bush(IRenderBackend& backend, const RenderItem& item) const;
+    void draw_wildlife_sprite(IRenderBackend& backend, const WildlifeStorage& wildlife,
+                              const RenderItem& item, SemanticZoomTier zoom_tier) const;
+    void draw_person_sprite(IRenderBackend& backend, const PersonStorage& people,
+                            const RenderItem& item, SemanticZoomTier zoom_tier) const;
+    void draw_person_nameplate(IRenderBackend& backend, const PersonStorage& people,
+                               const RenderItem& item) const;
 
     std::int32_t m_cached_width{0};
     std::int32_t m_cached_height{0};
+    MapMode m_baked_mode{MapMode::Terrain};
+    float m_anim_time{0.0f};
     std::vector<CachedTileVisual> m_tile_cache{};
     std::vector<ColorRgba> m_chunk_macro_colors{};
+    std::vector<ChunkTextureCache> m_chunk_textures{};
+    std::vector<std::uint16_t> m_chunk_pop{};
+    std::vector<std::uint16_t> m_chunk_grip{};
+    std::vector<std::uint16_t> m_chunk_predators{};
+    std::vector<float> m_chunk_stress_sum{};
+    std::vector<RenderItem> m_render_queue{};
+    mutable std::string m_name_scratch{};
     std::size_t m_visible_chunks_last_frame{0u};
 };
 

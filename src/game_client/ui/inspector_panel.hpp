@@ -1,11 +1,13 @@
 #pragma once
 
 #include "game_client/render/iso_camera.hpp"
+#include "game_client/render/world_renderer.hpp"
 #include "sim_core/core/sim_types.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace sim {
 class SimEngine;
@@ -32,10 +34,14 @@ struct DirectorState {
     bool request_step_once{false};
     bool request_reseed{false};
     std::uint64_t next_seed{42u};
+    std::size_t request_spawn_people{0u};
+    bool pop_locked{false};
     DirectorBrush brush{DirectorBrush::Inspect};
+    MapMode map_mode{MapMode::Terrain};
     int spawn_cognitive_type_idx{-1};
     bool follow_selected{false};
     bool show_effective_traits{true};
+    bool show_minimap{true};
 };
 
 /// Dear ImGui Observer toolbar, Director brush controls, and Person Inspector panel.
@@ -61,6 +67,9 @@ private:
                                          TileCoord person_pos,
                                          std::optional<TileCoord> selected_tile);
     void draw_tile_details(const SimEngine& engine, TileCoord tile);
+
+    std::string m_name_scratch{};
+    int m_add_pop_amount{500};
 };
 
 } // namespace sim::client
