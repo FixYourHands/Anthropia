@@ -1,36 +1,51 @@
 # Architecture & Design Decisions Log
 
-Summary of the finalized engineering, game design, and workflow decisions established during initial project planning for **Society Simulation Game**.
+Summary of the finalized engineering, game design, and workflow decisions for **Anthropia** *(formerly working title Society Simulation Game)*, kept synchronized with the per-domain specifications in `features/`.
 
 ## 1. Visual Style & World Projection
-- **Graphics Style:** Isometric 2D with Game Boy / Nintendo DS-level readable sprite and tile visuals so rendering stays lightweight and ~95% of CPU budget remains available for deep simulation.
-- **Map Scale Progression:** Start with a `256×256` chunked (`32×32` chunks) regional grid for Phases 0–3, scaling to a full east–west wrapping cylindrical planet (`1024×512+`) in Phase 4.
+- **Graphics Style:** `2:1` Isometric 2D with Game Boy / Nintendo DS-level readable sprite and tile visuals so rendering stays lightweight and ~95% of CPU budget remains available for deep simulation (`features/director_and_ui.md`).
+- **Semantic Zoom & Map Modes:** Smooth transitions across **Micro** (sprites, huts, action icons), **Meso** (group banners, supply/forage paths, settlement footprints), and **Macro** (borders, army tokens, diplomatic arrows, Biome/Population/Knowledge/Diplomacy heatmaps).
+- **World Scale & Ecology (`features/world_and_ecology.md`):**
+  - Start with a `256×256` chunked (`32×32` chunks) regional grid for Phases 0–3, scaling to a full east–west wrapping cylindrical planet (`1024×512+`) in Phase 4.
+  - **Hybrid Flat-SoA WorldGrid + `ChunkSummary` Cache:** Terrain/climate/biome/mineral/flora columns stored flat for cache-contiguous ecology steps (`advance_ecology`), paired with per-`32×32`-chunk `ChunkSummary` caches and `WildlifeStorage` (`Prey` / `Predator` SoA + `WildlifeChunkGrid`) for $O(1)$ AI/LOD queries.
 
 ## 2. Language, Architecture & Rendering Strategy
-- **Language & Build:** Modern **ISO C++20** (`-std=c++20`) managed with CMake.
-- **Core / Client Split:** Strict separation between pure C++20 **`sim_core`** (headless, zero graphics/UI includes, deterministic ticks) and **`game_client`** (rendering, input, Dear ImGui).
-- **Renderer Flexibility:** Wrap graphics/input behind a thin backend interface (`IRenderBackend`) so starting with Raylib + Dear ImGui stays cleanly portable to SDL3 later without touching `sim_core` or ImGui panels. *(Pending final confirmation between Raylib vs. SDL3 when starting Phase 0.)*
+- **Language & Build:** Modern **ISO C++20** (`-std=c++20`, strict `-Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion` / `/W4 /WX`) managed with CMake, using `doctest` for headless unit/integration tests and `sim_cli` for soak runs.
+- **Core / Client Split:** Strict separation between pure C++20 **`sim_core`** (headless, zero graphics/UI includes, explicit `std::mt19937_64` determinism) and **`game_client`** (rendering, input, Dear ImGui).
+- **Renderer Choice & Portability:** Confirmed **Raylib + Dear ImGui** for Phase 0 `game_client/`, wrapped behind a thin `IRenderBackend` boundary so rendering/input stay cleanly portable to SDL3 later without touching `sim_core` or ImGui panels.
 
 ## 3. Player Roles & Initial Mode
-- **Long-Term Modes:** Support Observer/Director, Guided Lineage/Nation, and Possess/Command modes.
-- **Initial Milestone:** Build **Observer / Director Mode** first (time controls, semantic zoom overlays, entity/hierarchy inspector, sandbox spawning/nudging tools, Chronicle). Guided and Possess modes follow in Phase 6.
+- **Long-Term Modes:** Support Observer/Director, Guided Lineage/Nation, and Possess/Command modes (`features/director_and_ui.md`).
+- **Initial Milestone:** Build **Observer / Director Mode** first (time controls, semantic zoom overlays, entity/hierarchy inspector with on-demand AI reasoning, sandbox spawning/nudging brushes, Chronicle). Guided and Possess modes follow in Phase 6.
 
-## 4. Scale & Performance (4-Tier Hybrid LOD)
-- **Hierarchy:** `Tier 0: Person` $\rightarrow$ `Tier 1: Band / Group` $\rightarrow$ `Tier 2: Settlement / City` $\rightarrow$ `Tier 3: Polity / Country`. Each tier carries aggregated stats derived from lower tiers.
-- **Hybrid LOD:** Simulate Tier 0 individuals inside the zoomed-in camera focus bubble, and step Tier 1–3 statistical rates outside focus / at macro zoom.
-- **Dehydrate / Hydrate:** Preserve **Notable Individuals** (leaders, inventors, generals) and statistical distributions across zoom transitions so history remains consistent.
+## 4. Scale, Eras & Performance (4-Tier Hybrid LOD)
+- **Hierarchy (`features/social_and_hierarchy.md`):** `Tier 0: Person` $\rightarrow$ `Tier 1: Band / Group` $\rightarrow$ `Tier 2: Settlement / City` $\rightarrow$ `Tier 3: Polity / Country`. Each tier carries aggregated stats derived from lower tiers.
+- **Hybrid LOD:** Simulate Tier 0 individuals inside the zoomed-in camera focus bubble, and step Tier 1–3 statistical rates (including macro SIR epidemiology and stat rollups) outside focus / at macro zoom.
+- **Dehydrate / Hydrate:** Preserve **Notable Individuals** (leaders, inventors, generals, veterans/outlaws—including limb scars/amputations, lifetime stats, and `MilestoneRingBuffer` biographies) and statistical distributions across zoom transitions so history remains consistent.
+- **Power Levels, 13 Eras & Tech Obsolescence (`features/era_progression.md`):**
+  - Bands, Settlements, and Polities independently compute a local `PowerLevel` (Knowledge + Resources/Infrastructure + Population) and active `EraId` (`0..12`, Early Paleolithic $\rightarrow$ Information & Digital Era), enabling asynchronous tech neighbors.
+  - Early-era tasks remain fluid Utility AI roles, while later eras unlock specialized full-time roles.
+  - Older weapons/tools retire only when replacement tech wins on $\text{TechUtility}(T) = \text{BasePower} \times \text{SupplyFactor} \times \text{ExperienceBonus} \times \text{CulturalAffinity}$.
 
-## 5. Personality, Behavior & Knowledge Systems
-- **Personality (Two-Layer Hot/Cold SoA):** Cold `CognitiveType` (`uint8_t`, `0..15`) mapping to a 4-function Jungian stack `[Dom, Aux, Tert, Inf]` and `FUNCTION_TRAIT_WEIGHTS[8][16]`, expanding at spawn/maturation into **16 hot SoA behavioral trait columns (`-1.0f..1.0f`)** (`aggression`, `boldness`, `altruism`, `conformity`, `paranoia`, `sociability`, `deference`, `vengefulness`, `industriousness`, `frugality`, `patience`, `curiosity`, `honesty`, `pragmatism`, `empathy`, `ambition`), plus **Inferior Grip** stress inversion (`enter > 0.85f`, `exit < 0.65f` hysteresis).
-- **Decision Making & Storage:** SoA `PersonStorage` backed by typed generational `SlotMap` handles (`PersonId`, `BandId`, etc.) and `32×32` chunk spatial buckets; Utility AI scoring (`NeedOrCrisisUrgency * TraitMultiplier * AppraisalLens * LocalContext * KnowledgeGate`) with `action_lock_ticks`, immediate threat interrupts (`fear` spike), and fixed-size short-term memory.
-- **Starting Preset:** Focus on **Basic Instincts** first (Phase 1–4), while keeping systems data-driven so **Zero Knowledge** (Phase 5) is a clean world-gen preset.
-- **Knowledge & Transmission:** Continuous **Mastery XP (`0.0–100.0`)** with unlock thresholds per domain, spreading via evolving channels: **Observation/Face-to-Face $\rightarrow$ Books/Libraries $\rightarrow$ Mass Media $\rightarrow$ Global Internet**.
+## 5. Personality, Behavior, Health, Culture, Knowledge & Chronicle
+- **Personality (`features/personality.md`, Two-Layer Hot/Cold SoA):** Cold `CognitiveType` (`std::uint8_t`, `0..15`) mapping to a 4-function Jungian stack `[Dom, Aux, Tert, Inf]` and `FUNCTION_TRAIT_WEIGHTS[8][16]`, expanding at spawn/maturation/inheritance into **16 hot SoA behavioral trait columns (`-1.0f..1.0f`)**, plus **Inferior Grip** stress inversion (`enter > 0.85f`, `exit < 0.65f` hysteresis).
+- **Decision Making & Storage (`features/behavior_and_needs.md`, `features/utility_ai_matrix.md`):** SoA `PersonStorage` backed by typed generational `SlotMap` handles (`PersonId`, `BandId`, `SettlementId`, `PolityId`, `WildlifeId`) and `32×32` `SpatialChunkGrid` buckets; `17 × 16` Utility AI scoring (`BaseUrgency * TraitMult * AppraisalLens * LocalContext * KnowledgeGate * Momentum`) with `action_lock_ticks`, immediate threat interrupts (`fear` spike separate from `stress`), 8-slot `MemoryRingBuffer`, and on-demand `explain_decision()`.
+- **Health, Limb Injuries & Disease (`features/health_and_medicine.md`, Planned Phase 2+):**
+  - Two-layer Hot/Cold SoA health: hot `health`, `pain`, `bleed_rate`, 6-byte `LimbHealth` (`head`, `torso`, `left_arm`, `right_arm`, `left_leg`, `right_leg`), `injury_flags`, and `disease_flags` with an $O(1)$ healthy fast-path, paired with a sparse `SlotMap`-backed `AfflictionPool` (0 bytes for healthy people).
+  - 4 disease channels (chunk-local `ChunkGrid` respiratory contagion, waterborne sanitation, wound sepsis, environmental/nutritional deficiency) collapsing into Tier 1–3 macro **SIR** rates.
+- **Culture & Subcultures (`features/culture.md`, Deferred Phase 2–5+):** Shared values, `TabooMask`, rituals, `LanguageId` drift, `BeliefSystemId`, and lightweight **`SubcultureOverlay`** deltas for subgroups—including distinct **Military Subcultures** (weapon preferences, tactical doctrine, martial ethos). Phase 1 already provides individual receiver hooks (`conformity`, `deference`, `honesty`, `pragmatism`, `Si`/`Ne`, `GroupNorm`/`CovertOrTaboo`).
+- **Knowledge Tree & Transmission (`features/knowledge_and_education.md`, `features/knowledge_taxonomy.md`):**
+  - Starting preset: **Basic Instincts** first (Phases 1–4); **Zero Knowledge** (`0.0 XP` everywhere, Curiosity/`Ne`/`Ti` trial-and-error) in Phase 5.
+  - Exhaustive cycle-checked prerequisite **DAG** across Root Tier 0 + 9 branches (data-driven `data/knowledge.json`), continuous **Mastery XP (`0.0–100.0`)**, sparse Tier 0 `KnowledgeMap`, Tier 1–3 unions/histograms, and transmission via **Observation/Face-to-Face $\rightarrow$ Scrolls/Books/Libraries $\rightarrow$ Mass Media $\rightarrow$ Global Internet**.
+- **Event-Driven Lifetime Stats & Chronicle (`features/stats_and_chronicle.md`, Planned Phase 2+):**
+  - Zero per-tick scan cost: cold SoA counters (`battles_fought`, `kills`, secret `crimes_committed` vs. witnessed `known_crimes`/`bounty_value`, era-aware `wealth`) updated only on discrete events.
+  - Zero-heap-string POD `MilestoneRingBuffer` biographies stored only for **Notable Individuals**, plus periodic Tier 1–3 macro rollups feeding the global `Chronicle`.
 
 ## 6. C++20 Coding Standards & Repo Organization
 - **Standards & Tooling:** `CODING_STANDARDS.md`, `.clang-format`, `.clang-tidy`, and `AGENTS.md`.
 - **Conventions:**
   - `snake_case` filenames; one primary class per `.hpp`/`.cpp` pair (with documented POD/enum/template exceptions).
-  - K&R attached opening braces (`BreakBeforeBraces: Attach`), 4-space indentation.
+  - K&R attached opening braces (`BreakBeforeBraces: Attach`), 4-space indentation, 100-char limit.
   - `m_snake_case` for private/protected members; `UPPER_SNAKE_CASE` for constants (e.g., `SPEED_IN_MPH`); `PascalCase` for types/`enum class`; `snake_case` for functions/locals/public POD fields.
   - Uniform brace initialization `{}` (noting the `std::vector(count, value)` exception), `const`/`constexpr`/`[[nodiscard]]`/`noexcept`, `static_cast` over C-style casts, `enum class` with compact underlying types, and smart pointers / contiguous value storage + typed IDs instead of raw owning pointers.
 - **Feature Brainstorming:** Organized into individual per-domain files under `features/`.
