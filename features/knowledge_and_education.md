@@ -20,6 +20,8 @@ Models gradual, decentralized learning from ground zero (or basic survival insti
 - **Knowledge Taxonomy ([knowledge_taxonomy.md](knowledge_taxonomy.md)):** Defines the exhaustive 9-branch Knowledge Tree (from Root Tier 0 survival up through Mathematics, Physics, Psychology, Sociology, History, Law, Engineering, and AI) and its prerequisite DAG across Tiers 0–3.
 - **Behavior (`behavior_and_needs.md`):** Foraging/crafting drip XP into matching domains; `Experiment` triggers breakthroughs.
 - **Social (`social_and_hierarchy.md`):** Settlement & Polity tiers track aggregate knowledge histograms and libraries/media infrastructure.
+- **Notoriety & Renown ([notoriety_and_reputation.md](notoriety_and_reputation.md)):** High Mastery XP, discoveries, and authored books raise `Scholarly` notoriety; `RecognitionScope` spreads along Oral $\rightarrow$ Books $\rightarrow$ Mass Media $\rightarrow$ Internet channels, unlocking `Teach` attraction and foreign poaching (peaceful recruitment offers first, escalating to raids/abduction on refusal).
+- **Communication & Media ([communication_and_media.md](communication_and_media.md)):** Gates `Tier 0–7` communication channels (gestures/speech $\rightarrow$ `Writing` letters $\rightarrow$ `Postal`/`Print` $\rightarrow$ `Telegraph`/`Radio`/`Internet`), enforces `Writing` literacy / `scribe_archivist` requirements, and ties transmission speed to active physical infrastructure.
 
 ## Implementation Checklist
 - [ ] Data-driven `knowledge.json` schema (domains, thresholds, prerequisites, materials)

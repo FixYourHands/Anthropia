@@ -16,7 +16,7 @@ Tracks individual and societal history—combat record, kills, crimes, wealth, d
   - `wealth` (`std::int64_t` or `std::int32_t` in base value units)
 - **Extended Counter Categories (~40–60 bytes/person total):**
   - **Combat & Valor:** `battles_won`, `duels_won`, `kills_combatants`, `kills_civilians`, `damage_dealt`, `times_captured`, `battles_fled`.
-  - **Crime & Reputation Split:** Keep secret `crimes_committed` separate from public `known_crimes` / `bounty_value` and `times_imprisoned`. Unwitnessed crimes increment `crimes_committed` privately; witnessed crimes (gated by nearby witnesses' `paranoia`/`honesty`/`Fe`) increment `known_crimes`, `bounty_value`, and social `fear`/`trust` penalties.
+  - **Crime & Reputation Split:** Keep secret `crimes_committed` separate from public `known_crimes` / `bounty_value` and `times_imprisoned`. Unwitnessed crimes increment `crimes_committed` privately (still raising internal gang `respect`/power on respected jobs per [notoriety_and_reputation.md](notoriety_and_reputation.md)); witnessed crimes (gated by nearby witnesses' `paranoia`/`honesty`/`Fe`) increment `known_crimes`, `bounty_value`, public `Infamy`, and social `fear`/`trust` penalties. Bounties persist locally until capture, death, or pardon, and decay slowly cross-border.
   - **Economy & Labor (Era-Aware):** `wealth`, `lifetime_income`, `taxes_paid`, `debts_owed`, `trades_completed`, `items_crafted`, `buildings_built`. Before `Trade, Coinage & Credit` ([era_progression.md](era_progression.md)), `wealth` tracks personal barter goods/prestige units (or stays `0` under communal band sharing) and transitions seamlessly to minted currency later.
   - **Knowledge & Lineage:** `discoveries_made`, `books_authored`, `students_taught`, `children_parented`.
 
@@ -25,7 +25,7 @@ Tracks individual and societal history—combat record, kills, crimes, wealth, d
   - Fixed-size POD records (`tick`, `MilestoneKind`, `subject_id`, `location`, `value`) allocated **only for Notable Individuals** (leaders, generals, inventors, top veterans/outlaws)—avoiding unbounded per-person logs on regular citizens.
   - Formats readable biography lines on demand in the Inspector UI (*"Slew Warlord Kael at Red Ford, Year 18"*).
 - **Emergent Epithets & Social Hooks:**
-  - Thresholds on lifetime stats (`kills >= 10`, `crimes_committed >= 5`, `discoveries_made >= 3`) unlock display epithets and feed `respect` / `fear` in the social graph without per-tick cost.
+  - Thresholds on lifetime stats (`kills >= 10`, `crimes_committed >= 5`, `discoveries_made >= 3`) feed [notoriety_and_reputation.md](notoriety_and_reputation.md) (`Infamy`, `Authority`, `Scholarly`, `Martial` tiers), unlock display epithets, auto-promote `Tier 2+` individuals to **Notable Individuals** across Hybrid LOD, and update `respect` / `fear` without per-tick cost.
 
 ### 3. Tier 1–3 Macro Rollups & Chronicle Integration
 - **Low-Cadence Society Analytics:** Updated on a daily or monthly macro cadence rather than every tick:

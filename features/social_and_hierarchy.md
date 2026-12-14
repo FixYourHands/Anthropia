@@ -1,32 +1,40 @@
 # Feature: Social Graph, Hierarchy & Hybrid LOD
 
 ## Overview
-Governs how individuals bond, reproduce, form groups, settle into cities, unite into countries, and aggregate cleanly across the **4-tier Hybrid LOD simulation**.
+Governs how individuals bond, reproduce, form informal and institutional groups, settle into cities, unite into countries, and aggregate cleanly across the **4-tier Hybrid LOD simulation**.
 
 ## Core Data & Mechanics
 - **Personal Social Graph:** Pairwise `{ affection, trust, fear, respect }` plus kinship links (parents, partner, children).
-- **4-Tier Hierarchy:**
+- **4-Tier Civic Hierarchy:**
   - **Tier 0 (`Person`):** Individual micro simulation (active in zoomed-in camera bubble).
-  - **Tier 1 (`Band / Group`, ~2–30 people):** Shared camp, pooled food, emergent leader, **Cohesion** score (low cohesion triggers group splits/migration).
+  - **Tier 1 (`Band` — Nomadic/Early Group, ~2–30 people):** Shared camp, pooled food, emergent leader, **Cohesion** score (low cohesion triggers group splits/migration).
   - **Tier 2 (`Settlement / Village / City`):** Permanent housing, stockpiles, role specialization (farmers, smiths, guards, scholars), territory radius, local laws.
   - **Tier 3 (`Polity / Country`):** Multi-settlement borders, governance type (emerges from leader traits + social tech), taxation, diplomacy (`trade`, `truce`, `alliance`, `war`).
+- **Decoupled Grouping & Affiliation Model (Civic vs. Informal vs. Military):**
+  - A person's **civic residency** (`BandId` / `SettlementId` / `PolityId`) is stored separately from their **active affiliations** so settled citizens can still form temporary pairs, join street mobs, belong to gangs, or enlist in armies without corrupting settlement census or LOD totals:
+    - **Informal Groups (`InformalGroupId`):** Organic, bottom-up associations—`Pair`s, `HuntingParty` / `RaidingParty` groups, volatile emotion-driven `Mob`s, and persistent `Gang`s—governed by social graph edges, emotion contagion, and shared personal/illicit goals.
+    - **Military Units (`MilitaryUnitId`):** Institutional `Polity`-owned formations (`Army` $\rightarrow$ `Company` $\rightarrow$ `Squad`) governed by conscription/enlistment, formal rank/command, doctrine, and state logistics (detailed in [combat_and_warfare.md](combat_and_warfare.md)).
+  - **Priority & Invariant Rule:** Active military deployment takes precedence over informal mob/gang participation; both informal groups and military squads share the same low-level micro tactical movement/combat loop (`TacticalUnit`) without merging their organizational rules.
 - **Hybrid LOD Sync:**
-  - **Dehydrate (Micro $\rightarrow$ Macro):** Compresses out-of-focus individuals into statistical histograms (ages, traits, skills, knowledge) while preserving **Notable Individuals** (leaders, inventors, generals).
-  - **Hydrate (Macro $\rightarrow$ Micro):** Instantiates representative individuals matching stored distributions + restores preserved Notable Individuals when zooming back in.
+  - **Dehydrate (Micro $\rightarrow$ Macro):** Compresses out-of-focus individuals into statistical histograms (ages, traits, skills, knowledge) while preserving **Notable Individuals** (leaders, inventors, generals, prominent gang bosses). Transient `Pair`s/`Mob`s fold into `Settlement` unrest/crime rates; `Army` formations persist as Tier 3 macro entities.
+  - **Hydrate (Macro $\rightarrow$ Micro):** Instantiates representative individuals matching stored distributions, restores preserved Notable Individuals, and re-expands active `Army` `Squad`s when zooming back in.
 
 ## Connections to Other Systems
-- **Personality (`personality.md`):** Drives pair bonding, leader emergence, governance style, and schisms.
+- **Personality (`personality.md`):** Drives pair bonding, leader emergence, mob contagion, gang loyalty, governance style, and schisms.
 - **Power Levels & Eras (`era_progression.md`):** Each `Band`, `Settlement`, and `Polity` computes a local `PowerLevel` and `EraId` from its knowledge and resources, unlocking Era occupations and phasing out obsolete roles gradually.
 - **Stats & Chronicle (`stats_and_chronicle.md`):** Rolls up battle/kill/crime/wealth counters into Tier 1–3 rates and preserves Notable Individual stats across Dehydrate/Hydrate.
-- **Combat (`combat_and_warfare.md`):** Escalates from Tier 1 skirmishes to Tier 3 wars.
+- **Notoriety & Renown ([notoriety_and_reputation.md](notoriety_and_reputation.md)):** Governs gang-internal `respect`/power progression from respected crimes (even when unwitnessed publicly), `Authority` resource/security privileges, event-driven weighted group notoriety rollups on membership/milestone events, and automatic `Tier 2+` Notable Individual conservation.
+- **Communication & Media ([communication_and_media.md](communication_and_media.md)):** Enforces `KnownLocation` addressing (with forwarding trails for moving targets), inter-group supply request/dispatch latency, and `Band`/`Settlement`/`Polity` diplomatic courier & telecom networks.
+- **Combat (`combat_and_warfare.md`):** Houses the shared tactical layer plus the separate rules for `InformalGroup` conflict (pairs, mobs, gangs, raids) and `Polity` military warfare.
 
 ## Implementation Checklist
 - [ ] Social relationship graph & pair-bonding/reproduction rules
 - [ ] Tier 1 `Band` formation, leadership selection, and cohesion splitting
-- [ ] Tier 2 `Settlement` founding, stockpiles, and job specialization
-- [ ] Dehydrate / Hydrate round-trip tests (headcount & notable figure conservation)
-- [ ] Tier 3 `Polity` borders, governance emergence, and diplomacy
+- [ ] Decoupled `InformalGroupId` (`Pair` / `Mob` / `Gang`) and `MilitaryUnitId` affiliation slots on `PersonStorage`
+- [ ] Tier 2 `Settlement` founding, stockpiles, and job specialization (plus unrest/crime rollup)
+- [ ] Dehydrate / Hydrate round-trip tests (headcount, army, & notable figure conservation)
+- [ ] Tier 3 `Polity` borders, governance emergence, diplomacy, and institutional military linkage
 
 ## Brainstorm Notes
-- See [culture.md](culture.md) for deferred (Phase 2–5+) culture, language, religion/ideology, and subgroup subculture ideas.
-- *(Add law/crime or governance emergence ideas here.)*
+- See [culture.md](culture.md) for deferred (Phase 2–5+) culture, language, religion/ideology, and subgroup subculture ideas (including `SubcultureOverlay` for gangs, guilds, and military orders).
+- *(Add law/crime, gang extortion/turf, or governance emergence ideas here.)*

@@ -26,6 +26,7 @@ Models shared **values, rituals, taboos, language, religion, and ideology** acro
 - **Social (`social_and_hierarchy.md`):** `Band`, `Settlement`, and `Polity` host `CultureId` and subgroup `SubcultureOverlay` records; cultural friction affects cohesion and diplomacy.
 - **Combat (`combat_and_warfare.md`):** Military subcultures shape Tier 0 soldier equipment/tactics and Tier 3 army doctrine and battle modifiers.
 - **Knowledge (`knowledge_and_education.md`):** Shared language accelerates oral `Teach`; `Writing` and `Books` stabilize doctrines and languages against rapid drift.
+- **Communication & Media ([communication_and_media.md](communication_and_media.md)):** `LanguageId` comprehension penalties govern `Tier 1` speech and `Tier 4+` letters/broadcasts until translators or `Writing` bridge the gap, while `Tier 0` gestures and basic `Tier 2` alarm signals work across unshared tongues.
 
 ## Implementation Checklist *(Future)*
 - [ ] Phase 2–3: `CultureId`, `TabooMask`, `ValueWeights`, and `GroupNorm` hook into Utility AI `AppraisalLens`
