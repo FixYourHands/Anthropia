@@ -8,7 +8,8 @@ Governs how individuals bond, reproduce, form informal and institutional groups,
 - **4-Tier Civic Hierarchy:**
   - **Tier 0 (`Person`):** Individual micro simulation (active in zoomed-in camera bubble).
   - **Tier 1 (`Band` — Nomadic/Early Group, ~2–30 people):** Shared camp, pooled food, emergent leader, **Cohesion** score (low cohesion triggers group splits/migration).
-  - **Tier 2 (`Settlement / Village / City`):** Permanent housing, stockpiles, role specialization (farmers, smiths, guards, scholars), territory radius, local laws.
+  - **Tier 2 (`Settlement / Village / City`):** Permanent housing (`Hut`), `Hearth`, `Granary` stockpiles (`food`, `timber`, `stone`, `flint`, `clay`), `CropPlot`s, `Workshop`s, territory footprints (`WorldGrid` tile ownership), role specialization (`Farm`, `GatherMaterial`, `Build`, `Craft`), local laws, and `EraId`/`PowerLevel` tracking.
+    - **Phase 3A Founding & Residency Migration:** A nomadic `Band` (`>= 6` members, `cohesion >= 0.55f`) possessing `Agriculture Lv 1` or `PrimitiveConstruction Lv 1` near fresh water and fertile land founds a `Settlement`, migrating its members cleanly from `BandId` to `SettlementId` (mutually exclusive civic residency), transferring `pooled_food` into `StockpileInventory::food`, and retiring the `Band`. Unsettled adults nearby can immigrate into existing settlements with spare capacity.
   - **Tier 3 (`Polity / Country`):** Multi-settlement borders, governance type (emerges from leader traits + social tech), taxation, diplomacy (`trade`, `truce`, `alliance`, `war`).
 - **Decoupled Grouping & Affiliation Model (Civic vs. Informal vs. Military):**
   - A person's **civic residency** (`BandId` / `SettlementId` / `PolityId`) is stored separately from their **active affiliations** so settled citizens can still form temporary pairs, join street mobs, belong to gangs, or enlist in armies without corrupting settlement census or LOD totals:
@@ -26,13 +27,14 @@ Governs how individuals bond, reproduce, form informal and institutional groups,
 - **Notoriety & Renown ([notoriety_and_reputation.md](notoriety_and_reputation.md)):** Governs gang-internal `respect`/power progression from respected crimes (even when unwitnessed publicly), `Authority` resource/security privileges, event-driven weighted group notoriety rollups on membership/milestone events, and automatic `Tier 2+` Notable Individual conservation.
 - **Communication & Media ([communication_and_media.md](communication_and_media.md)):** Enforces `KnownLocation` addressing (with forwarding trails for moving targets), inter-group supply request/dispatch latency, and `Band`/`Settlement`/`Polity` diplomatic courier & telecom networks.
 - **Naming & Lineages ([naming_and_lineages.md](naming_and_lineages.md)):** Governs cultural offspring name inheritance, mixed-culture household rules, `Toponymic` settlement naming, and `Dehydrate`/`Hydrate` clan-frequency conservation.
+- **Crisis & Collapse ([crisis_and_collapse.md](crisis_and_collapse.md)):** Tracks institutional legitimacy, succession vacuums, polity fragmentation, and de-urbanization of failing settlements back into nomadic `Band`s.
 - **Combat (`combat_and_warfare.md`):** Houses the shared tactical layer plus the separate rules for `InformalGroup` conflict (pairs, mobs, gangs, raids) and `Polity` military warfare.
 
 ## Implementation Checklist
-- [ ] Social relationship graph & pair-bonding/reproduction rules
-- [ ] Tier 1 `Band` formation, leadership selection, and cohesion splitting
+- [x] Social relationship graph & pair-bonding/reproduction rules
+- [x] Tier 1 `Band` formation, leadership selection, and cohesion splitting
 - [ ] Decoupled `InformalGroupId` (`Pair` / `Mob` / `Gang`) and `MilitaryUnitId` affiliation slots on `PersonStorage`
-- [ ] Tier 2 `Settlement` founding, stockpiles, and job specialization (plus unrest/crime rollup)
+- [x] Phase 3A: Tier 2 `Settlement` founding (`BandId` -> `SettlementId` migration), territory footprints, multi-resource stockpiles (`food`, `timber`, `stone`, `flint`, `clay`), and early structures (`Hearth`, `Hut`, `Granary`, `CropPlot`, `Workshop`)
 - [ ] Dehydrate / Hydrate round-trip tests (headcount, army, & notable figure conservation)
 - [ ] Tier 3 `Polity` borders, governance emergence, diplomacy, and institutional military linkage
 

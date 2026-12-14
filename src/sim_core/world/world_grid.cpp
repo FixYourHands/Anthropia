@@ -167,6 +167,8 @@ WorldGrid::WorldGrid(std::int32_t width, std::int32_t height, bool wrap_x)
     m_fertility.assign(total_tiles, 0.5f);
     m_flora.assign(total_tiles, 0.4f);
     m_flora_max.assign(total_tiles, 0.4f);
+    m_settlement_owners.assign(total_tiles, SettlementId{});
+    m_tile_structures.assign(total_tiles, StructureKind::None);
     m_chunk_summaries.assign(total_chunks, ChunkSummary{});
     recompute_all_chunk_summaries();
 }
@@ -217,6 +219,8 @@ void WorldGrid::generate_procedural(std::uint64_t seed) {
             m_flora_max[idx] = max_flora;
             m_flora[idx] = max_flora * 0.85f;
             m_minerals[idx] = roll_mineral(b, hash_2d(x, y, min_seed));
+            m_settlement_owners[idx] = SettlementId{};
+            m_tile_structures[idx] = StructureKind::None;
         }
     }
 
@@ -303,6 +307,16 @@ float WorldGrid::flora(TileCoord pos) const noexcept {
 float WorldGrid::flora_max(TileCoord pos) const noexcept {
     const auto norm{normalize_coord(pos)};
     return norm.has_value() ? m_flora_max[flat_tile_index(*norm)] : 0.0f;
+}
+
+SettlementId WorldGrid::settlement_owner(TileCoord pos) const noexcept {
+    const auto norm{normalize_coord(pos)};
+    return norm.has_value() ? m_settlement_owners[flat_tile_index(*norm)] : SettlementId{};
+}
+
+StructureKind WorldGrid::tile_structure(TileCoord pos) const noexcept {
+    const auto norm{normalize_coord(pos)};
+    return norm.has_value() ? m_tile_structures[flat_tile_index(*norm)] : StructureKind::None;
 }
 
 bool WorldGrid::is_water(TileCoord pos) const noexcept {
@@ -453,6 +467,98 @@ float WorldGrid::harvest_flora(TileCoord pos, float requested_amount) noexcept {
     return harvested;
 }
 
+bool WorldGrid::set_settlement_owner(TileCoord pos, SettlementId owner) noexcept {
+    const auto norm{normalize_coord(pos)};
+    if (!norm.has_value()) {
+        return false;
+    }
+    const std::size_t idx{flat_tile_index(*norm)};
+    if (m_settlement_owners[idx] == owner) {
+        return true;
+    }
+    m_settlement_owners[idx] = owner;
+    const ChunkCoord chunk{tile_to_chunk(*norm)};
+    recompute_chunk_summary(chunk);
+    m_chunk_summaries[flat_chunk_index(chunk)].dirty_render = true;
+    return true;
+}
+
+bool WorldGrid::set_tile_structure(TileCoord pos, StructureKind structure) noexcept {
+    const auto norm{normalize_coord(pos)};
+    if (!norm.has_value()) {
+        return false;
+    }
+    const std::size_t idx{flat_tile_index(*norm)};
+    if (m_tile_structures[idx] == structure) {
+        return true;
+    }
+    m_tile_structures[idx] = structure;
+    const ChunkCoord chunk{tile_to_chunk(*norm)};
+    recompute_chunk_summary(chunk);
+    m_chunk_summaries[flat_chunk_index(chunk)].dirty_render = true;
+    return true;
+}
+
+void WorldGrid::claim_territory_disc(TileCoord center, std::int32_t radius,
+                                     SettlementId owner) noexcept {
+    if (!owner.is_valid() || radius < 0) {
+        return;
+    }
+    const std::int64_t r_sq{static_cast<std::int64_t>(radius) * static_cast<std::int64_t>(radius)};
+    for (std::int32_t dy{-radius}; dy <= radius; ++dy) {
+        for (std::int32_t dx{-radius}; dx <= radius; ++dx) {
+            const std::int64_t d_sq{(static_cast<std::int64_t>(dx) * dx) +
+                                    (static_cast<std::int64_t>(dy) * dy)};
+            if (d_sq > r_sq) {
+                continue;
+            }
+            const auto norm{normalize_coord(TileCoord{center.x + dx, center.y + dy})};
+            if (!norm.has_value() || !is_walkable(*norm)) {
+                continue;
+            }
+            const std::size_t idx{flat_tile_index(*norm)};
+            if (!m_settlement_owners[idx].is_valid()) {
+                m_settlement_owners[idx] = owner;
+            }
+        }
+    }
+    recompute_all_chunk_summaries();
+}
+
+void WorldGrid::clear_settlement_territory(SettlementId owner) noexcept {
+    if (!owner.is_valid()) {
+        return;
+    }
+    bool any_changed{false};
+    const std::size_t total{m_settlement_owners.size()};
+    for (std::size_t i{0u}; i < total; ++i) {
+        if (m_settlement_owners[i] == owner) {
+            m_settlement_owners[i] = SettlementId{};
+            m_tile_structures[i] = StructureKind::None;
+            any_changed = true;
+        }
+    }
+    if (any_changed) {
+        recompute_all_chunk_summaries();
+        for (ChunkSummary& s : m_chunk_summaries) {
+            s.dirty_render = true;
+        }
+    }
+}
+
+bool WorldGrid::degrade_fertility(TileCoord pos, float amount) noexcept {
+    if (amount <= 0.0f) {
+        return false;
+    }
+    const auto norm{normalize_coord(pos)};
+    if (!norm.has_value()) {
+        return false;
+    }
+    const std::size_t idx{flat_tile_index(*norm)};
+    m_fertility[idx] = std::max(0.10f, m_fertility[idx] - amount);
+    return true;
+}
+
 const ChunkSummary& WorldGrid::chunk_summary(ChunkCoord chunk) const noexcept {
     static constexpr ChunkSummary EMPTY_SUMMARY{};
     if (!is_valid_chunk(chunk)) {
@@ -541,6 +647,51 @@ std::optional<TileCoord> WorldGrid::find_nearest_flora(TileCoord origin, std::in
     });
 }
 
+bool WorldGrid::is_territory_clear(TileCoord center, std::int32_t radius) const noexcept {
+    if (radius < 0) {
+        return false;
+    }
+    for (std::int32_t dy{-radius}; dy <= radius; ++dy) {
+        for (std::int32_t dx{-radius}; dx <= radius; ++dx) {
+            const auto norm{normalize_coord(TileCoord{center.x + dx, center.y + dy})};
+            if (!norm.has_value()) {
+                continue;
+            }
+            if (m_settlement_owners[flat_tile_index(*norm)].is_valid()) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+std::optional<TileCoord> WorldGrid::find_nearest_mineral(TileCoord origin, std::int32_t radius,
+                                                         ResourceKind kind) const noexcept {
+    return find_nearest_tile(origin, radius, [this, kind](TileCoord norm) noexcept {
+        return m_minerals[flat_tile_index(norm)] == kind;
+    });
+}
+
+std::optional<TileCoord> WorldGrid::find_nearest_forest_flora(TileCoord origin,
+                                                              std::int32_t radius,
+                                                              float min_flora) const noexcept {
+    return find_nearest_tile(origin, radius, [this, min_flora](TileCoord norm) noexcept {
+        const std::size_t idx{flat_tile_index(norm)};
+        return m_biomes[idx] == BiomeType::Forest && m_flora[idx] >= min_flora;
+    });
+}
+
+std::optional<TileCoord> WorldGrid::find_nearest_clay_source(TileCoord origin,
+                                                             std::int32_t radius) const noexcept {
+    return find_nearest_tile(origin, radius, [this](TileCoord norm) noexcept {
+        const std::size_t idx{flat_tile_index(norm)};
+        if (m_minerals[idx] == ResourceKind::Clay) {
+            return true;
+        }
+        return is_walkable(norm) && !is_water(norm) && has_adjacent_water(norm);
+    });
+}
+
 std::size_t WorldGrid::flat_tile_index(TileCoord norm) const noexcept {
     return (static_cast<std::size_t>(norm.y) * static_cast<std::size_t>(m_width)) +
            static_cast<std::size_t>(norm.x);
@@ -576,6 +727,8 @@ void WorldGrid::recompute_chunk_summary(ChunkCoord chunk) noexcept {
     float total_flora{0.0f};
     std::uint16_t water_tiles{0u};
     std::uint16_t edible_tiles{0u};
+    std::uint16_t settled_tiles{0u};
+    std::uint16_t structure_tiles{0u};
 
     for (std::int32_t y{start_y}; y < end_y; ++y) {
         for (std::int32_t x{start_x}; x < end_x; ++x) {
@@ -589,6 +742,12 @@ void WorldGrid::recompute_chunk_summary(ChunkCoord chunk) noexcept {
             if (f >= MIN_HARVESTABLE_FLORA) {
                 ++edible_tiles;
             }
+            if (m_settlement_owners[idx].is_valid()) {
+                ++settled_tiles;
+            }
+            if (m_tile_structures[idx] != StructureKind::None) {
+                ++structure_tiles;
+            }
         }
     }
 
@@ -596,6 +755,8 @@ void WorldGrid::recompute_chunk_summary(ChunkCoord chunk) noexcept {
     summary.total_flora = total_flora;
     summary.water_tiles = water_tiles;
     summary.edible_tiles = edible_tiles;
+    summary.settled_tiles = settled_tiles;
+    summary.structure_tiles = structure_tiles;
 }
 
 } // namespace sim

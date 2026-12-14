@@ -5,6 +5,7 @@
 #include "sim_core/knowledge/knowledge_registry.hpp"
 #include "sim_core/social/band_storage.hpp"
 #include "sim_core/social/name_table.hpp"
+#include "sim_core/social/settlement_storage.hpp"
 #include "sim_core/social/social_graph.hpp"
 #include "sim_core/world/chunk_grid.hpp"
 #include "sim_core/world/wildlife_storage.hpp"
@@ -81,6 +82,8 @@ public:
     [[nodiscard]] SocialGraph& social_graph_mut() noexcept { return m_social_graph; }
     [[nodiscard]] const BandStorage& bands() const noexcept { return m_bands; }
     [[nodiscard]] BandStorage& bands_mut() noexcept { return m_bands; }
+    [[nodiscard]] const SettlementStorage& settlements() const noexcept { return m_settlements; }
+    [[nodiscard]] SettlementStorage& settlements_mut() noexcept { return m_settlements; }
     [[nodiscard]] const KnowledgeRegistry& knowledge_registry() const noexcept {
         return m_knowledge_registry;
     }
@@ -102,6 +105,11 @@ private:
     void step_wildlife();
     void step_people();
     void step_social_and_bands();
+    void step_settlements();
+    [[nodiscard]] bool try_found_settlement_from_band(BandId band_id);
+    [[nodiscard]] std::optional<TileCoord> find_founding_site(TileCoord origin) const noexcept;
+    [[nodiscard]] std::optional<TileCoord> find_settlement_build_tile(
+        const SettlementData& settlement, bool prefer_fertile) const noexcept;
     void prune_dead_entities() noexcept;
     [[nodiscard]] NearbyWildlife scan_nearby_wildlife(TileCoord pos,
                                                         std::int32_t max_radius);
@@ -109,6 +117,9 @@ private:
     [[nodiscard]] bool has_teachable_peer(std::size_t teacher_idx) const noexcept;
     void perform_experiment(std::size_t dense_idx);
     void perform_teach(std::size_t teacher_idx);
+    void perform_farm(std::size_t dense_idx);
+    void perform_gather_material(std::size_t dense_idx);
+    void perform_settlement_build(std::size_t dense_idx);
     void grant_xp_with_memory(PersonId pid, KnowledgeDomain domain, float delta_xp, TileCoord pos);
     [[nodiscard]] std::optional<TileCoord> random_walkable_step(TileCoord from);
 
@@ -121,18 +132,21 @@ private:
     NameTable m_name_table{};
     SocialGraph m_social_graph{};
     BandStorage m_bands{};
+    SettlementStorage m_settlements{};
     KnowledgeRegistry m_knowledge_registry{};
     std::vector<PersonId> m_scratch_neighbors{};
     std::vector<WildlifeId> m_scratch_wildlife{};
     std::vector<PersonId> m_scratch_dead_people{};
     std::vector<WildlifeId> m_scratch_dead_wildlife{};
     std::vector<BandId> m_scratch_band_ids{};
+    std::vector<SettlementId> m_scratch_settlement_ids{};
     std::vector<std::pair<PersonId, PersonId>> m_scratch_birth_pairs{};
     std::uint64_t m_tick{0};
     float m_delta_hours{0.25f};
     KnowledgePreset m_knowledge_preset{KnowledgePreset::BasicInstincts};
     std::uint8_t m_default_naming_rule_id{NameTable::RULE_TWO_PART_PATRILINEAL};
     std::uint8_t m_next_band_color{0u};
+    std::uint8_t m_next_settlement_color{0u};
 };
 
 } // namespace sim

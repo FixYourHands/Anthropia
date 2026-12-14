@@ -82,6 +82,15 @@ int ObserverApp::run() {
         m_visual_tracker.update(m_engine.people(), m_engine.wildlife(), dt, tick_duration,
                                 snap_motion);
 
+        if (m_director.request_focus_tile.has_value()) {
+            if (!m_selected_person.has_value()) {
+                m_director.follow_selected = false;
+            }
+            m_camera.center_on_tile(*m_director.request_focus_tile, m_backend->screen_width(),
+                                    m_backend->screen_height());
+            m_director.request_focus_tile.reset();
+        }
+
         if (m_director.follow_selected && m_selected_person.has_value()) {
             if (const auto idx{m_engine.people().dense_index(*m_selected_person)};
                 idx.has_value()) {
@@ -98,18 +107,21 @@ int ObserverApp::run() {
         m_backend->begin_frame(ColorRgba{18u, 24u, 32u, 255u});
         m_backend->begin_world_2d(m_camera.state());
         m_world_renderer.render(*m_backend, m_engine.world(), m_engine.people(),
-                                m_engine.wildlife(), m_engine.bands(), m_engine.name_table(),
-                                m_visual_tracker, m_camera, m_director.map_mode, m_selected_person,
+                                m_engine.wildlife(), m_engine.bands(), m_engine.settlements(),
+                                m_engine.name_table(), m_visual_tracker, m_camera,
+                                m_director.map_mode, m_selected_person, m_selected_settlement,
                                 m_selected_tile, hovered_tile, show_brush_preview,
-                                brush_preview_color(m_director.brush), dt);
+                                brush_preview_color(m_director.brush), m_director.highlight_group,
+                                dt);
         m_backend->end_world_2d();
 
         m_backend->begin_imgui();
-        m_inspector.draw(m_engine, m_director, m_selected_person, m_selected_tile,
-                         m_camera.zoom_tier(), m_backend->current_fps(),
+        m_inspector.draw(m_engine, m_director, m_selected_person, m_selected_settlement,
+                         m_selected_tile, m_camera.zoom_tier(), m_backend->current_fps(),
                          m_world_renderer.visible_chunks_last_frame());
         m_minimap.draw(*m_backend, m_engine.world(), m_engine.people(), m_engine.wildlife(),
-                       m_camera, m_director.map_mode, m_selected_person, m_director.show_minimap);
+                       m_engine.settlements(), m_camera, m_director.map_mode, m_selected_person,
+                       m_director.show_minimap);
         m_backend->end_imgui();
 
         m_backend->end_frame();
@@ -127,6 +139,7 @@ void ObserverApp::reset_world(std::uint64_t seed) {
     m_visual_tracker.reset();
     m_minimap.invalidate();
     m_selected_person.reset();
+    m_selected_settlement.reset();
     m_selected_tile.reset();
     m_tick_accumulator = 0.0f;
     m_spawn_counter = 0u;
@@ -252,12 +265,23 @@ void ObserverApp::handle_world_interaction(const InputState& input,
         const auto picked{pick_person_at(mouse_world, hovered_tile)};
         if (picked.has_value()) {
             m_selected_person = picked;
+            m_selected_settlement.reset();
             if (const auto idx{m_engine.people().dense_index(*picked)}; idx.has_value()) {
                 m_selected_tile = m_engine.people().positions()[*idx];
             }
         } else {
             m_selected_person.reset();
             m_selected_tile = hovered_tile;
+            if (hovered_tile.has_value()) {
+                const SettlementId owner{m_engine.world().settlement_owner(*hovered_tile)};
+                if (m_engine.settlements().is_alive(owner)) {
+                    m_selected_settlement = owner;
+                } else {
+                    m_selected_settlement.reset();
+                }
+            } else {
+                m_selected_settlement.reset();
+            }
         }
         break;
     }

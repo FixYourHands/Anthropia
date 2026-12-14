@@ -12,6 +12,7 @@
 
 namespace sim {
 class PersonStorage;
+class SettlementStorage;
 class WildlifeStorage;
 class WorldGrid;
 } // namespace sim
@@ -36,13 +37,15 @@ public:
 
     /// Renders the minimap window when visible is true and handles click-to-pan interaction.
     void draw(IRenderBackend& backend, const WorldGrid& world, const PersonStorage& people,
-              const WildlifeStorage& wildlife, IsoCamera& camera, MapMode map_mode,
-              std::optional<PersonId> selected_person, bool& visible);
+              const WildlifeStorage& wildlife, const SettlementStorage& settlements,
+              IsoCamera& camera, MapMode map_mode, std::optional<PersonId> selected_person,
+              bool& visible);
 
 private:
     void rebuild_terrain_cache(const WorldGrid& world, MapMode map_mode);
     void upload_composite_texture(IRenderBackend& backend, const WorldGrid& world,
-                                  const PersonStorage& people, const WildlifeStorage& wildlife);
+                                  const PersonStorage& people, const WildlifeStorage& wildlife,
+                                  const SettlementStorage& settlements);
 
     std::vector<std::uint8_t> m_terrain_pixels_rgba{};
     std::vector<std::uint8_t> m_composite_pixels_rgba{};
@@ -52,6 +55,7 @@ private:
     MapMode m_cached_mode{MapMode::Terrain};
     std::size_t m_cached_pop_count{0u};
     std::size_t m_cached_wildlife_count{0u};
+    std::size_t m_cached_settlement_count{0u};
     std::uint64_t m_last_refresh_frame{0u};
     ViewportLayoutState m_layout{};
     bool m_dirty{true};

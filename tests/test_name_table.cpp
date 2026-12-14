@@ -118,3 +118,35 @@ TEST_CASE("PersonStorage wires NameTokens deterministically across spawn and off
     CHECK(store_a.family_name_ids()[*store_a.dense_index(kid_a)] ==
           store_a.family_name_ids()[*store_a.dense_index(dad_a)]);
 }
+
+TEST_CASE("NameTable generates deterministic settlement names and Toponymic surnames") {
+    sim::NameTable names_a{};
+    sim::NameTable names_b{};
+    std::mt19937_64 rng_a{707u};
+    std::mt19937_64 rng_b{707u};
+
+    const std::uint32_t fam{names_a.intern("Oak")};
+    const std::uint32_t giv{names_a.intern("Kael")};
+    (void)names_b.intern("Oak");
+    (void)names_b.intern("Kael");
+
+    const std::uint32_t place_a{
+        names_a.generate_settlement_name(fam, giv, sim::BiomeType::Forest, true, rng_a)};
+    const std::uint32_t place_b{
+        names_b.generate_settlement_name(fam, giv, sim::BiomeType::Forest, true, rng_b)};
+    CHECK(place_a != sim::NameTable::EMPTY_TOKEN_ID);
+    CHECK(names_a.resolve(place_a) == names_b.resolve(place_b));
+
+    const sim::NameTokens parent_a{
+        giv, 0u, fam, 0u, 0u, sim::NameTable::RULE_TWO_PART_TOPONYMIC};
+    const sim::NameTokens parent_b{
+        names_a.intern("Mara"), 0u, fam, 0u, 0u, sim::NameTable::RULE_TWO_PART_TOPONYMIC};
+
+    const sim::NameTokens child{names_a.inherit_offspring_names(
+        parent_a, sim::BiologicalSex::Male, 0.5f, parent_b, sim::BiologicalSex::Female, 0.5f,
+        sim::BiologicalSex::Female, sim::NameTable::RULE_TWO_PART_TOPONYMIC, rng_a, place_a)};
+
+    std::string expected{"of "};
+    expected.append(names_a.resolve(place_a));
+    CHECK(names_a.resolve(child.family_name_id) == expected);
+}

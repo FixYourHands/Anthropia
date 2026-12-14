@@ -2,6 +2,7 @@
 
 #include "sim_core/agents/utility_ai_tables.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
@@ -48,6 +49,7 @@ SimEngine::SimEngine(const SimConfig& config)
     m_scratch_dead_people.reserve(32);
     m_scratch_dead_wildlife.reserve(32);
     m_scratch_band_ids.reserve(32);
+    m_scratch_settlement_ids.reserve(16);
     m_scratch_birth_pairs.reserve(16);
 }
 
@@ -65,26 +67,51 @@ PersonId SimEngine::spawn_offspring(PersonId parent_a, PersonId parent_b, TileCo
     const TileCoord norm_pos{m_world.normalize_coord(pos).value_or(pos)};
     float status_a{0.0f};
     float status_b{0.0f};
+    std::uint32_t settlement_name_id{NameTable::EMPTY_TOKEN_ID};
 
-    if (const auto idx_a{m_people.dense_index(parent_a)}; idx_a.has_value()) {
-        const BandId band_a{m_people.band_ids()[*idx_a]};
-        if (const BandData* b{m_bands.try_get(band_a)}; b != nullptr) {
-            status_a = b->leader_id == parent_a ? 1.0f : 0.2f;
+    auto resolve_status{[this, &settlement_name_id](PersonId pid) -> float {
+        const auto idx{m_people.dense_index(pid)};
+        if (!idx.has_value()) {
+            return 0.0f;
         }
-    }
-    if (const auto idx_b{m_people.dense_index(parent_b)}; idx_b.has_value()) {
-        const BandId band_b{m_people.band_ids()[*idx_b]};
-        if (const BandData* b{m_bands.try_get(band_b)}; b != nullptr) {
-            status_b = b->leader_id == parent_b ? 1.0f : 0.2f;
+        const SettlementId sid{m_people.settlement_ids()[*idx]};
+        if (const SettlementData* s{m_settlements.try_get(sid)}; s != nullptr) {
+            if (settlement_name_id == NameTable::EMPTY_TOKEN_ID) {
+                settlement_name_id = s->name_id;
+            }
+            return s->leader_id == pid ? 1.0f : 0.25f;
         }
-    }
+        const BandId bid{m_people.band_ids()[*idx]};
+        if (const BandData* b{m_bands.try_get(bid)}; b != nullptr) {
+            return b->leader_id == pid ? 1.0f : 0.2f;
+        }
+        return 0.0f;
+    }};
+
+    status_a = resolve_status(parent_a);
+    status_b = resolve_status(parent_b);
 
     const PersonId child{m_people.spawn_offspring(parent_a, parent_b, norm_pos, m_rng,
                                                   &m_name_table, status_a, status_b,
                                                   &m_knowledge_registry, m_knowledge_preset,
-                                                  m_tick)};
+                                                  m_tick, settlement_name_id)};
     m_chunk_grid.insert(child, norm_pos);
     m_social_graph.register_birth(child, parent_a, parent_b, m_tick);
+
+    SettlementId inherited_settlement{};
+    if (const auto idx_a{m_people.dense_index(parent_a)}; idx_a.has_value()) {
+        inherited_settlement = m_people.settlement_ids()[*idx_a];
+    }
+    if (!m_settlements.is_alive(inherited_settlement)) {
+        if (const auto idx_b{m_people.dense_index(parent_b)}; idx_b.has_value()) {
+            inherited_settlement = m_people.settlement_ids()[*idx_b];
+        }
+    }
+    if (m_settlements.is_alive(inherited_settlement) &&
+        m_settlements.add_resident(inherited_settlement, child)) {
+        (void)m_people.set_settlement(child, inherited_settlement);
+        return child;
+    }
 
     BandId inherited_band{};
     if (const auto idx_a{m_people.dense_index(parent_a)}; idx_a.has_value()) {
@@ -109,6 +136,7 @@ bool SimEngine::despawn_person(PersonId id) noexcept {
     }
     const TileCoord pos{m_people.positions()[*idx]};
     const BandId band_id{m_people.band_ids()[*idx]};
+    const SettlementId settlement_id{m_people.settlement_ids()[*idx]};
 
     if (const KinshipRecord* kin{m_social_graph.kinship(id)}; kin != nullptr) {
         auto apply_grief{[this](PersonId rel, float grief_delta) {
@@ -134,6 +162,13 @@ bool SimEngine::despawn_person(PersonId id) noexcept {
     if (band_id.is_valid() && m_bands.remove_member(band_id, id)) {
         if (const BandData* b{m_bands.try_get(band_id)}; b != nullptr && b->members.empty()) {
             (void)m_bands.erase_band(band_id);
+        }
+    }
+    if (settlement_id.is_valid() && m_settlements.remove_resident(settlement_id, id)) {
+        if (const SettlementData* s{m_settlements.try_get(settlement_id)};
+            s != nullptr && s->residents.empty()) {
+            m_world.clear_settlement_territory(settlement_id);
+            (void)m_settlements.erase_settlement(settlement_id);
         }
     }
 
@@ -318,13 +353,41 @@ void SimEngine::step_people() {
 
         if (m_people.action_lock_ticks()[i] == 0u) {
             m_chunk_grid.query_chunk_radius(pos, 1, m_scratch_neighbors);
+            const SettlementId sid{m_people.settlement_ids()[i]};
+            const SettlementData* settlement{m_settlements.try_get(sid)};
             const bool has_company{m_scratch_neighbors.size() > 1u};
+            const bool has_hut{settlement != nullptr &&
+                               m_settlements.has_built_structure(sid, StructureKind::Hut)};
             const bool food_nearby{m_world.has_flora_in_chunk_radius(pos, 1) ||
-                                   nearby.prey_id.is_valid()};
+                                   nearby.prey_id.is_valid() ||
+                                   (settlement != nullptr && settlement->stockpile.food >= 0.25f)};
             const bool water_nearby{m_world.has_water_in_chunk_radius(pos, 1)};
             const bool can_teach{has_company && has_teachable_peer(i)};
+            const bool has_crop_plots{
+                settlement != nullptr &&
+                m_settlements.count_structures(sid, StructureKind::CropPlot) > 0u};
+            const bool can_plant_crop{
+                settlement != nullptr &&
+                m_people.knowledge()[i].level(KnowledgeDomain::Agriculture) >= 1u &&
+                m_settlements.can_afford(sid, StructureKind::CropPlot)};
+            const bool can_farm{has_crop_plots || can_plant_crop};
+            const bool can_gather{
+                settlement != nullptr &&
+                (settlement->stockpile.timber < 20.0f || settlement->stockpile.stone < 20.0f ||
+                 settlement->stockpile.flint < 20.0f || settlement->stockpile.clay < 20.0f)};
+            bool can_build_now{true};
+            if (settlement != nullptr) {
+                const bool has_pending{m_settlements.find_pending_structure(sid).has_value()};
+                const bool can_afford_next{
+                    m_settlements.can_afford(sid, StructureKind::CropPlot) ||
+                    m_settlements.can_afford(sid, StructureKind::Hut) ||
+                    m_settlements.can_afford(sid, StructureKind::Granary) ||
+                    m_settlements.can_afford(sid, StructureKind::Workshop)};
+                can_build_now = has_pending || can_afford_next;
+            }
             const ActionId chosen{m_people.evaluate_utility_action(
-                i, threat_nearby, food_nearby, water_nearby, has_company, can_teach)};
+                i, threat_nearby, food_nearby, water_nearby, has_company || has_hut, can_teach,
+                can_farm, can_gather, can_build_now)};
             m_people.set_action(pid, chosen, ACTION_METADATA[to_index(chosen)].min_lock_ticks);
         }
 
@@ -394,7 +457,18 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
         break;
     case ActionId::Forage: {
         const BandId band_id{m_people.band_ids()[dense_idx]};
-        if (m_people.hunger()[dense_idx] >= 0.45f && m_bands.is_alive(band_id)) {
+        const SettlementId sid{m_people.settlement_ids()[dense_idx]};
+        if (m_people.hunger()[dense_idx] >= 0.45f) {
+            if (const SettlementData* s{m_settlements.try_get(sid)};
+                s != nullptr && s->stockpile.food >= 0.25f &&
+                m_world.chebyshev_distance(pos, s->center_pos) <= s->territory_radius) {
+                const float drawn{
+                    m_settlements.withdraw_resource(sid, SettlementResource::Food, 0.35f)};
+                if (drawn > 0.0f) {
+                    (void)m_people.relieve_hunger(pid, drawn);
+                    break;
+                }
+            }
             if (const BandData* band{m_bands.try_get(band_id)};
                 band != nullptr && band->pooled_food >= 0.25f &&
                 m_world.chebyshev_distance(pos, band->camp_pos) <= 6) {
@@ -419,8 +493,13 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
                                                    KnowledgeDomain::Botany)) {
                     grant_xp_with_memory(pid, KnowledgeDomain::Botany, 0.22f * m_delta_hours, pos);
                 }
-                if (m_bands.is_alive(band_id) && m_people.hunger()[dense_idx] < 0.35f) {
-                    (void)m_bands.deposit_food(band_id, yielded * 0.6f);
+                if (m_people.hunger()[dense_idx] < 0.35f) {
+                    if (m_settlements.is_alive(sid)) {
+                        (void)m_settlements.deposit_resource(sid, SettlementResource::Food,
+                                                             yielded * 0.6f);
+                    } else if (m_bands.is_alive(band_id)) {
+                        (void)m_bands.deposit_food(band_id, yielded * 0.6f);
+                    }
                 }
                 if (was_hungry) {
                     m_people.record_memory(
@@ -444,7 +523,10 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
                 if (p_idx.has_value() && m_wildlife.health()[*p_idx] <= 0.0f) {
                     m_people.relieve_hunger(pid, 0.45f);
                     const BandId band_id{m_people.band_ids()[dense_idx]};
-                    if (m_bands.is_alive(band_id)) {
+                    const SettlementId sid{m_people.settlement_ids()[dense_idx]};
+                    if (m_settlements.is_alive(sid)) {
+                        (void)m_settlements.deposit_resource(sid, SettlementResource::Food, 0.40f);
+                    } else if (m_bands.is_alive(band_id)) {
                         (void)m_bands.deposit_food(band_id, 0.40f);
                     }
                     if (m_knowledge_registry.can_learn(m_people.knowledge()[dense_idx],
@@ -466,9 +548,18 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
             (void)move_toward_opt(m_world.find_nearest_flora(pos, LOCAL_SEARCH_RADIUS));
         }
         break;
-    case ActionId::Rest:
+    case ActionId::Rest: {
         m_people.recover_rest(pid, m_delta_hours);
+        const SettlementId sid{m_people.settlement_ids()[dense_idx]};
+        if (const SettlementData* s{m_settlements.try_get(sid)};
+            s != nullptr &&
+            m_world.chebyshev_distance(pos, s->center_pos) <= s->territory_radius &&
+            (m_settlements.has_built_structure(sid, StructureKind::Hut) ||
+             m_settlements.has_built_structure(sid, StructureKind::Hearth))) {
+            m_people.recover_rest(pid, m_delta_hours * 0.35f);
+        }
         break;
+    }
     case ActionId::Flee:
         if (nearby.predator_id.is_valid()) {
             if (const auto next{m_world.step_away(pos, nearby.predator_pos)}; next.has_value()) {
@@ -554,7 +645,8 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
         break;
     case ActionId::ShareFood: {
         const BandId band_id{m_people.band_ids()[dense_idx]};
-        if (m_bands.is_alive(band_id)) {
+        const SettlementId sid{m_people.settlement_ids()[dense_idx]};
+        if (m_bands.is_alive(band_id) || m_settlements.is_alive(sid)) {
             m_chunk_grid.query_chunk_radius(pos, 1, m_scratch_neighbors);
             for (const PersonId other : m_scratch_neighbors) {
                 if (other == pid) {
@@ -567,12 +659,17 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
                 if (m_world.chebyshev_distance(pos, m_people.positions()[*o_idx]) > TEACH_RADIUS) {
                     continue;
                 }
-                const float food{m_bands.withdraw_food(band_id, 0.30f)};
+                const float food{
+                    m_settlements.is_alive(sid)
+                        ? m_settlements.withdraw_resource(sid, SettlementResource::Food, 0.30f)
+                        : m_bands.withdraw_food(band_id, 0.30f)};
                 if (food > 0.0f) {
                     (void)m_people.relieve_hunger(other, food);
                     m_social_graph.adjust_link(other, pid, 0.12f, 0.10f, 0.0f, 0.06f, m_tick);
                     m_social_graph.adjust_link(pid, other, 0.06f, 0.04f, 0.0f, 0.02f, m_tick);
-                    (void)m_bands.adjust_cohesion(band_id, 0.02f);
+                    if (m_bands.is_alive(band_id)) {
+                        (void)m_bands.adjust_cohesion(band_id, 0.02f);
+                    }
                     break;
                 }
             }
@@ -580,28 +677,39 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
         break;
     }
     case ActionId::Build:
-        if (m_knowledge_registry.can_learn(m_people.knowledge()[dense_idx],
-                                           KnowledgeDomain::PrimitiveConstruction)) {
-            grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction,
-                                 0.40f * m_delta_hours, pos);
-        } else {
-            grant_xp_with_memory(pid, KnowledgeDomain::NaturalShelter, 0.30f * m_delta_hours, pos);
-        }
+        perform_settlement_build(dense_idx);
         break;
-    case ActionId::Craft:
+    case ActionId::Craft: {
+        const SettlementId sid{m_people.settlement_ids()[dense_idx]};
         if (m_knowledge_registry.can_learn(m_people.knowledge()[dense_idx],
                                            KnowledgeDomain::Pottery)) {
             grant_xp_with_memory(pid, KnowledgeDomain::Pottery, 0.40f * m_delta_hours, pos);
+            if (m_settlements.is_alive(sid)) {
+                (void)m_settlements.withdraw_resource(sid, SettlementResource::Clay,
+                                                      0.10f * m_delta_hours);
+            }
         } else {
             grant_xp_with_memory(pid, KnowledgeDomain::Toolmaking, 0.30f * m_delta_hours, pos);
         }
         break;
-    case ActionId::SeekShelter:
-        if ((m_tick + dense_idx) % 4u == 0u) {
+    }
+    case ActionId::SeekShelter: {
+        const SettlementId sid{m_people.settlement_ids()[dense_idx]};
+        if (const SettlementData* s{m_settlements.try_get(sid)};
+            s != nullptr && m_world.chebyshev_distance(pos, s->center_pos) > 2) {
+            (void)move_toward_opt(s->center_pos);
+        } else if ((m_tick + dense_idx) % 4u == 0u) {
             if (const auto next{random_walkable_step(pos)}; next.has_value()) {
                 move_person(pid, *next);
             }
         }
+        break;
+    }
+    case ActionId::Farm:
+        perform_farm(dense_idx);
+        break;
+    case ActionId::GatherMaterial:
+        perform_gather_material(dense_idx);
         break;
     case ActionId::Count:
         break;
@@ -755,10 +863,11 @@ void SimEngine::step_social_and_bands() {
         return;
     }
 
-    // 1. Unbanded adults join nearby Bands or form a new Tier 1 Band together.
+    // 1. Unattached adults immigrate into nearby Settlements, or join/form Tier 1 Bands.
     const std::size_t pop{m_people.size()};
     for (std::size_t i{0u}; i < pop; ++i) {
-        if (m_people.health()[i] <= 0.0f || m_people.band_ids()[i].is_valid()) {
+        if (m_people.health()[i] <= 0.0f || m_people.band_ids()[i].is_valid() ||
+            m_people.settlement_ids()[i].is_valid()) {
             continue;
         }
         if (m_people.ages()[i] < SocialGraph::MIN_ADULT_AGE_YEARS) {
@@ -766,6 +875,23 @@ void SimEngine::step_social_and_bands() {
         }
         const PersonId pid{m_people.ids()[i]};
         const TileCoord pos{m_people.positions()[i]};
+
+        SettlementId nearby_settlement{};
+        for (const SettlementData& s : m_settlements.settlements()) {
+            const std::size_t soft_cap{
+                std::max<std::size_t>(12u, static_cast<std::size_t>(s.housing_capacity) + 4u)};
+            if (s.residents.size() < soft_cap &&
+                m_world.chebyshev_distance(pos, s.center_pos) <=
+                    std::max(BAND_JOIN_RADIUS, s.territory_radius + 4)) {
+                nearby_settlement = s.id;
+                break;
+            }
+        }
+        if (nearby_settlement.is_valid() && m_settlements.add_resident(nearby_settlement, pid)) {
+            (void)m_people.set_settlement(pid, nearby_settlement);
+            continue;
+        }
+
         m_chunk_grid.query_chunk_radius(pos, 1, m_scratch_neighbors);
 
         BandId target_band{};
@@ -828,6 +954,9 @@ void SimEngine::step_social_and_bands() {
             (void)m_bands.erase_band(bid);
             continue;
         }
+        if (try_found_settlement_from_band(bid)) {
+            continue;
+        }
         if (m_bands.should_split(bid)) {
             const TileCoord old_camp{band->camp_pos};
             const TileCoord offset_target{
@@ -855,6 +984,8 @@ void SimEngine::step_social_and_bands() {
             }
         }
     }
+
+    step_settlements();
 
     // 3. Compatible partnered couples reproduce deterministically when healthy & nearby.
     m_scratch_birth_pairs.clear();
@@ -885,6 +1016,383 @@ void SimEngine::step_social_and_bands() {
         if (a_idx.has_value()) {
             (void)spawn_offspring(parent_a, parent_b, m_people.positions()[*a_idx]);
         }
+    }
+}
+
+std::optional<TileCoord> SimEngine::find_founding_site(TileCoord origin) const noexcept {
+    constexpr std::int32_t SITE_SEARCH_RADIUS{8};
+    constexpr std::int32_t WATER_SEARCH_RADIUS{6};
+    constexpr float MIN_FOUNDING_FERTILITY{0.45f};
+
+    std::optional<TileCoord> best{};
+    float best_score{-1e9f};
+
+    for (std::int32_t dy{-SITE_SEARCH_RADIUS}; dy <= SITE_SEARCH_RADIUS; ++dy) {
+        for (std::int32_t dx{-SITE_SEARCH_RADIUS}; dx <= SITE_SEARCH_RADIUS; ++dx) {
+            const auto cand{m_world.normalize_coord(TileCoord{origin.x + dx, origin.y + dy})};
+            if (!cand.has_value() || !m_world.is_walkable(*cand) || m_world.is_water(*cand)) {
+                continue;
+            }
+            const BiomeType biome{m_world.biome(*cand)};
+            if (biome == BiomeType::Mountain || biome == BiomeType::Ocean) {
+                continue;
+            }
+            const float fert{m_world.fertility(*cand)};
+            if (fert < MIN_FOUNDING_FERTILITY) {
+                continue;
+            }
+            const auto water{m_world.find_nearest_water(*cand, WATER_SEARCH_RADIUS)};
+            if (!water.has_value()) {
+                continue;
+            }
+            if (!m_world.is_territory_clear(*cand, SettlementStorage::BASE_TERRITORY_RADIUS + 4)) {
+                continue;
+            }
+            const std::int32_t dist_origin{m_world.chebyshev_distance(origin, *cand)};
+            const std::int32_t dist_water{m_world.chebyshev_distance(*cand, *water)};
+            const float score{fert - (0.04f * static_cast<float>(dist_origin)) -
+                              (0.05f * static_cast<float>(dist_water))};
+            if (score > best_score) {
+                best_score = score;
+                best = *cand;
+            }
+        }
+    }
+    return best;
+}
+
+bool SimEngine::try_found_settlement_from_band(BandId band_id) {
+    const BandData* band{m_bands.try_get(band_id)};
+    if (band == nullptr || band->members.size() < SettlementStorage::MIN_FOUNDING_BAND_SIZE ||
+        band->cohesion < SettlementStorage::MIN_FOUNDING_COHESION) {
+        return false;
+    }
+
+    const bool has_agri{
+        band->knowledge_union.level(KnowledgeDomain::Agriculture) >= 1u};
+    const bool has_const{
+        band->knowledge_union.level(KnowledgeDomain::PrimitiveConstruction) >= 1u};
+    if (!has_agri && !has_const) {
+        return false;
+    }
+
+    const auto site{find_founding_site(band->camp_pos)};
+    if (!site.has_value()) {
+        return false;
+    }
+
+    NameTokens founder_names{};
+    const PersonId founder_id{
+        band->leader_id.is_valid() ? band->leader_id : band->members.front()};
+    if (const auto f_idx{m_people.dense_index(founder_id)}; f_idx.has_value()) {
+        founder_names = m_people.name_tokens(*f_idx);
+    }
+
+    const bool near_river{m_world.find_nearest_water(*site, 4).has_value()};
+    const std::uint32_t settlement_name{m_name_table.generate_settlement_name(
+        founder_names.family_name_id, founder_names.given_name_id, m_world.biome(*site),
+        near_river, m_rng)};
+
+    const SettlementId sid{m_settlements.create_settlement(
+        settlement_name, *site, m_tick, m_next_settlement_color++)};
+    if (!sid.is_valid()) {
+        return false;
+    }
+
+    m_world.claim_territory_disc(*site, SettlementStorage::BASE_TERRITORY_RADIUS, sid);
+    if (m_settlements.place_structure(sid, StructureKind::Hearth, *site, true)) {
+        (void)m_world.set_tile_structure(*site, StructureKind::Hearth);
+    }
+    if (band->pooled_food > 0.0f) {
+        (void)m_settlements.deposit_resource(sid, SettlementResource::Food, band->pooled_food);
+    }
+
+    for (const PersonId member : band->members) {
+        if (m_people.is_alive(member) && m_settlements.add_resident(sid, member)) {
+            (void)m_people.set_settlement(member, sid);
+        }
+    }
+
+    (void)m_settlements.elect_leader(sid, m_people, m_social_graph);
+    m_settlements.refresh_metrics(sid, m_people, m_social_graph, m_world, 0.0f);
+    (void)m_bands.erase_band(band_id);
+    return true;
+}
+
+void SimEngine::step_settlements() {
+    m_scratch_settlement_ids.clear();
+    for (std::size_t i{0u}; i < m_settlements.size(); ++i) {
+        m_scratch_settlement_ids.push_back(m_settlements.handle_at(i));
+    }
+
+    for (const SettlementId sid : m_scratch_settlement_ids) {
+        const std::int32_t prev_radius{
+            m_settlements.try_get(sid) != nullptr ? m_settlements.try_get(sid)->territory_radius
+                                                  : 0};
+        m_settlements.refresh_metrics(sid, m_people, m_social_graph, m_world, m_delta_hours * 4.0f);
+        const SettlementData* s{m_settlements.try_get(sid)};
+        if (s == nullptr) {
+            continue;
+        }
+        if (s->residents.empty()) {
+            m_world.clear_settlement_territory(sid);
+            (void)m_settlements.erase_settlement(sid);
+            continue;
+        }
+        if (s->territory_radius > prev_radius) {
+            m_world.claim_territory_disc(s->center_pos, s->territory_radius, sid);
+        }
+    }
+}
+
+std::optional<TileCoord> SimEngine::find_settlement_build_tile(const SettlementData& settlement,
+                                                                 bool prefer_fertile) const noexcept {
+    const std::int32_t radius{std::min(settlement.territory_radius, 5)};
+    std::optional<TileCoord> best{};
+    float best_score{-1e9f};
+
+    for (std::int32_t dy{-radius}; dy <= radius; ++dy) {
+        for (std::int32_t dx{-radius}; dx <= radius; ++dx) {
+            const auto cand{m_world.normalize_coord(
+                TileCoord{settlement.center_pos.x + dx, settlement.center_pos.y + dy})};
+            if (!cand.has_value() || !m_world.is_walkable(*cand) || m_world.is_water(*cand)) {
+                continue;
+            }
+            if (m_world.tile_structure(*cand) != StructureKind::None) {
+                continue;
+            }
+            if (m_world.settlement_owner(*cand) != settlement.id) {
+                continue;
+            }
+            const float fert{m_world.fertility(*cand)};
+            if (prefer_fertile && fert < 0.35f) {
+                continue;
+            }
+            const std::int32_t dist{m_world.chebyshev_distance(settlement.center_pos, *cand)};
+            const float score{(prefer_fertile ? fert : 0.0f) -
+                              (0.05f * static_cast<float>(dist))};
+            if (score > best_score) {
+                best_score = score;
+                best = *cand;
+            }
+        }
+    }
+    return best;
+}
+
+void SimEngine::perform_farm(std::size_t dense_idx) {
+    const PersonId pid{m_people.ids()[dense_idx]};
+    const TileCoord pos{m_people.positions()[dense_idx]};
+    const SettlementId sid{m_people.settlement_ids()[dense_idx]};
+    const SettlementData* s{m_settlements.try_get(sid)};
+    if (s == nullptr) {
+        return;
+    }
+
+    const KnowledgeMap& kmap{m_people.knowledge()[dense_idx]};
+    if (const auto ripe{m_settlements.find_ripe_crop_plot(sid)}; ripe.has_value()) {
+        if (m_world.chebyshev_distance(pos, *ripe) <= 1) {
+            const std::uint8_t agri_lv{kmap.level(KnowledgeDomain::Agriculture)};
+            const float mult{1.0f + (0.25f * static_cast<float>(agri_lv))};
+            const float yield{m_settlements.harvest_crop_plot(sid, *ripe, mult)};
+            if (yield > 0.0f) {
+                if (agri_lv < 3u) {
+                    (void)m_world.degrade_fertility(*ripe, 0.015f);
+                }
+                grant_xp_with_memory(pid, KnowledgeDomain::Agriculture, 0.45f, *ripe);
+                if (m_people.hunger()[dense_idx] >= 0.35f) {
+                    const float meal{
+                        m_settlements.withdraw_resource(sid, SettlementResource::Food, 0.40f)};
+                    (void)m_people.relieve_hunger(pid, meal);
+                }
+            }
+        } else if (const auto next{m_world.step_toward(pos, *ripe)}; next.has_value()) {
+            move_person(pid, *next);
+        }
+        return;
+    }
+
+    const std::size_t target_plots{
+        std::max<std::size_t>(2u, s->residents.size() / 2u)};
+    if (kmap.level(KnowledgeDomain::Agriculture) >= 1u &&
+        m_settlements.count_structures(sid, StructureKind::CropPlot) < target_plots &&
+        m_settlements.can_afford(sid, StructureKind::CropPlot)) {
+        if (const auto plot_tile{find_settlement_build_tile(*s, true)}; plot_tile.has_value()) {
+            if (m_world.chebyshev_distance(pos, *plot_tile) <= 1) {
+                if (m_settlements.consume_structure_cost(sid, StructureKind::CropPlot) &&
+                    m_settlements.place_structure(sid, StructureKind::CropPlot, *plot_tile)) {
+                    (void)m_world.set_tile_structure(*plot_tile, StructureKind::CropPlot);
+                    grant_xp_with_memory(pid, KnowledgeDomain::Agriculture, 0.35f * m_delta_hours,
+                                         *plot_tile);
+                }
+            } else if (const auto next{m_world.step_toward(pos, *plot_tile)}; next.has_value()) {
+                move_person(pid, *next);
+            }
+            return;
+        }
+    }
+
+    for (const StructureRecord& rec : s->structures) {
+        if (rec.kind == StructureKind::CropPlot) {
+            if (m_world.chebyshev_distance(pos, rec.pos) <= 1) {
+                grant_xp_with_memory(pid, KnowledgeDomain::Agriculture, 0.25f * m_delta_hours,
+                                     rec.pos);
+            } else if (const auto next{m_world.step_toward(pos, rec.pos)}; next.has_value()) {
+                move_person(pid, *next);
+            }
+            return;
+        }
+    }
+}
+
+void SimEngine::perform_gather_material(std::size_t dense_idx) {
+    const PersonId pid{m_people.ids()[dense_idx]};
+    const TileCoord pos{m_people.positions()[dense_idx]};
+    const SettlementId sid{m_people.settlement_ids()[dense_idx]};
+    const SettlementData* s{m_settlements.try_get(sid)};
+    if (s == nullptr) {
+        return;
+    }
+
+    // Select lowest stockpile material below reserve target.
+    SettlementResource target_res{SettlementResource::Timber};
+    float lowest{s->stockpile.timber};
+    if (s->stockpile.stone < lowest) {
+        lowest = s->stockpile.stone;
+        target_res = SettlementResource::Stone;
+    }
+    if (s->stockpile.flint < lowest) {
+        lowest = s->stockpile.flint;
+        target_res = SettlementResource::Flint;
+    }
+    if (s->stockpile.clay < lowest) {
+        target_res = SettlementResource::Clay;
+    }
+
+    std::optional<TileCoord> source{};
+    KnowledgeDomain xp_domain{KnowledgeDomain::Toolmaking};
+
+    constexpr std::int32_t MATERIAL_SEARCH_RADIUS{24};
+    switch (target_res) {
+    case SettlementResource::Timber:
+        source = m_world.find_nearest_forest_flora(pos, LOCAL_SEARCH_RADIUS);
+        if (!source.has_value()) {
+            source = m_world.find_nearest_forest_flora(pos, MATERIAL_SEARCH_RADIUS);
+        }
+        if (!source.has_value()) {
+            source = m_world.find_nearest_flora(pos, LOCAL_SEARCH_RADIUS);
+        }
+        break;
+    case SettlementResource::Stone:
+        source = m_world.find_nearest_mineral(pos, LOCAL_SEARCH_RADIUS, ResourceKind::Stone);
+        if (!source.has_value()) {
+            source = m_world.find_nearest_mineral(pos, MATERIAL_SEARCH_RADIUS, ResourceKind::Stone);
+        }
+        break;
+    case SettlementResource::Flint:
+        source = m_world.find_nearest_mineral(pos, LOCAL_SEARCH_RADIUS, ResourceKind::Flint);
+        if (!source.has_value()) {
+            source = m_world.find_nearest_mineral(pos, MATERIAL_SEARCH_RADIUS, ResourceKind::Flint);
+        }
+        break;
+    case SettlementResource::Clay:
+        source = m_world.find_nearest_clay_source(pos, LOCAL_SEARCH_RADIUS);
+        if (!source.has_value()) {
+            source = m_world.find_nearest_clay_source(pos, MATERIAL_SEARCH_RADIUS);
+        }
+        xp_domain = KnowledgeDomain::Pottery;
+        break;
+    case SettlementResource::Food:
+    case SettlementResource::Count:
+        break;
+    }
+
+    if (source.has_value()) {
+        if (m_world.chebyshev_distance(pos, *source) <= 1) {
+            float gathered{0.65f * m_delta_hours};
+            if (target_res == SettlementResource::Timber) {
+                gathered += m_world.harvest_flora(*source, 0.25f);
+            }
+            (void)m_settlements.deposit_resource(sid, target_res, gathered);
+            grant_xp_with_memory(pid, xp_domain, 0.30f * m_delta_hours, *source);
+        } else if (const auto next{m_world.step_toward(pos, *source)}; next.has_value()) {
+            move_person(pid, *next);
+        }
+        return;
+    }
+
+    // Surface scavenge fallback when rich deposits are absent in search radius.
+    (void)m_settlements.deposit_resource(sid, target_res, 0.25f * m_delta_hours);
+    grant_xp_with_memory(pid, xp_domain, 0.20f * m_delta_hours, pos);
+}
+
+void SimEngine::perform_settlement_build(std::size_t dense_idx) {
+    const PersonId pid{m_people.ids()[dense_idx]};
+    const TileCoord pos{m_people.positions()[dense_idx]};
+    const SettlementId sid{m_people.settlement_ids()[dense_idx]};
+    const SettlementData* s{m_settlements.try_get(sid)};
+
+    if (s == nullptr) {
+        if (m_knowledge_registry.can_learn(m_people.knowledge()[dense_idx],
+                                           KnowledgeDomain::PrimitiveConstruction)) {
+            grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction,
+                                 0.40f * m_delta_hours, pos);
+        } else {
+            grant_xp_with_memory(pid, KnowledgeDomain::NaturalShelter, 0.30f * m_delta_hours, pos);
+        }
+        return;
+    }
+
+    if (const auto pending{m_settlements.find_pending_structure(sid)}; pending.has_value()) {
+        if (m_world.chebyshev_distance(pos, *pending) <= 2) {
+            const float lv_bonus{
+                1.0f + (0.20f * static_cast<float>(
+                                    m_people.knowledge()[dense_idx].level(
+                                        KnowledgeDomain::PrimitiveConstruction)))};
+            (void)m_settlements.advance_structure_work(sid, *pending,
+                                                       0.45f * m_delta_hours * lv_bonus);
+            grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction,
+                                 0.45f * m_delta_hours, *pending);
+        } else if (const auto next{m_world.step_toward(pos, *pending)}; next.has_value()) {
+            move_person(pid, *next);
+        }
+        return;
+    }
+
+    StructureKind desired{StructureKind::None};
+    if (!m_settlements.has_built_structure(sid, StructureKind::Hearth)) {
+        desired = StructureKind::Hearth;
+    } else if (s->housing_capacity < static_cast<std::uint32_t>(s->residents.size())) {
+        desired = StructureKind::Hut;
+    } else if ((s->knowledge_union.level(KnowledgeDomain::Agriculture) >= 1u ||
+                m_people.knowledge()[dense_idx].level(KnowledgeDomain::Agriculture) >= 1u) &&
+               m_settlements.count_structures(sid, StructureKind::CropPlot) <
+                   std::max<std::size_t>(2u, s->residents.size() / 2u)) {
+        desired = StructureKind::CropPlot;
+    } else if (m_settlements.count_structures(sid, StructureKind::Granary) <
+               1u + (s->residents.size() / 12u)) {
+        desired = StructureKind::Granary;
+    } else if (!m_settlements.has_built_structure(sid, StructureKind::Workshop)) {
+        desired = StructureKind::Workshop;
+    }
+
+    if (desired != StructureKind::None && m_settlements.can_afford(sid, desired)) {
+        const bool prefer_fertile{desired == StructureKind::CropPlot};
+        if (const auto tile{find_settlement_build_tile(*s, prefer_fertile)}; tile.has_value()) {
+            if (m_settlements.consume_structure_cost(sid, desired) &&
+                m_settlements.place_structure(sid, desired, *tile)) {
+                (void)m_world.set_tile_structure(*tile, desired);
+                grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction,
+                                     0.35f * m_delta_hours, *tile);
+                return;
+            }
+        }
+    }
+
+    if (m_knowledge_registry.can_learn(m_people.knowledge()[dense_idx],
+                                       KnowledgeDomain::PrimitiveConstruction)) {
+        grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction, 0.30f * m_delta_hours,
+                             pos);
     }
 }
 

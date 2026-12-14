@@ -14,6 +14,7 @@ namespace sim {
 class BandStorage;
 class NameTable;
 class PersonStorage;
+class SettlementStorage;
 class WildlifeStorage;
 class WorldGrid;
 } // namespace sim
@@ -55,13 +56,16 @@ public:
     void prepare_frame(IRenderBackend& backend, WorldGrid& world, const IsoCamera& camera,
                        MapMode map_mode);
 
-    /// Draws the visible terrain chunks, highlights, props, wildlife, people, and band banners.
+    /// Draws the visible terrain chunks, territory footprints, structures, people, and banners.
     void render(IRenderBackend& backend, const WorldGrid& world, const PersonStorage& people,
                 const WildlifeStorage& wildlife, const BandStorage& bands,
-                const NameTable& name_table, const VisualTracker& tracker, const IsoCamera& camera,
-                MapMode map_mode, std::optional<PersonId> selected_person,
+                const SettlementStorage& settlements, const NameTable& name_table,
+                const VisualTracker& tracker, const IsoCamera& camera, MapMode map_mode,
+                std::optional<PersonId> selected_person,
+                std::optional<SettlementId> selected_settlement,
                 std::optional<TileCoord> selected_tile, std::optional<TileCoord> hovered_tile,
-                bool show_brush_preview, ColorRgba brush_preview_color, float dt_seconds);
+                bool show_brush_preview, ColorRgba brush_preview_color, bool highlight_group,
+                float dt_seconds);
 
     /// Marks all cached chunk visuals dirty (e.g., after re-seeding the world).
     void invalidate_cache() noexcept;
@@ -105,6 +109,7 @@ private:
         Tree = 0,
         Rock,
         Bush,
+        Structure,
         Wildlife,
         Person
     };
@@ -120,6 +125,7 @@ private:
         bool is_moving{false};
         bool is_selected{false};
         bool is_hovered{false};
+        bool is_group_highlighted{false};
     };
 
     void ensure_cache_size(IRenderBackend& backend, const WorldGrid& world);
@@ -140,19 +146,34 @@ private:
                                 ColorRgba brush_preview_color) const;
     void render_meso_scene(IRenderBackend& backend, const WorldGrid& world,
                            const PersonStorage& people, const WildlifeStorage& wildlife,
-                           const BandStorage& bands, const NameTable& name_table,
-                           const VisualTracker& tracker, const IsoCamera& camera,
-                           const Rectf& world_bounds, std::optional<PersonId> selected_person,
-                           std::optional<TileCoord> hovered_tile);
+                           const BandStorage& bands, const SettlementStorage& settlements,
+                           const NameTable& name_table, const VisualTracker& tracker,
+                           const IsoCamera& camera, const Rectf& world_bounds,
+                           std::optional<PersonId> selected_person,
+                           std::optional<SettlementId> selected_settlement,
+                           std::optional<TileCoord> hovered_tile, bool highlight_group);
     void build_and_render_micro_scene(IRenderBackend& backend, const WorldGrid& world,
                                       const PersonStorage& people, const WildlifeStorage& wildlife,
+                                      const BandStorage& bands,
+                                      const SettlementStorage& settlements,
                                       const NameTable& name_table, const VisualTracker& tracker,
                                       const Rectf& world_bounds,
                                       std::optional<PersonId> selected_person,
-                                      std::optional<TileCoord> hovered_tile);
+                                      std::optional<TileCoord> hovered_tile,
+                                      bool highlight_group);
+    void draw_settlement_territories(IRenderBackend& backend, const WorldGrid& world,
+                                     const SettlementStorage& settlements,
+                                     const Rectf& world_bounds, SemanticZoomTier zoom_tier,
+                                     std::optional<SettlementId> selected_settlement) const;
     void draw_band_banners(IRenderBackend& backend, const WorldGrid& world,
                            const BandStorage& bands, const NameTable& name_table,
                            const Rectf& world_bounds, SemanticZoomTier zoom_tier) const;
+    void draw_settlement_banners(IRenderBackend& backend, const WorldGrid& world,
+                                 const SettlementStorage& settlements, const NameTable& name_table,
+                                 const Rectf& world_bounds, SemanticZoomTier zoom_tier,
+                                 std::optional<SettlementId> selected_settlement) const;
+    void draw_structure_sprite(IRenderBackend& backend, const SettlementStorage& settlements,
+                               const RenderItem& item, SemanticZoomTier zoom_tier) const;
     void draw_prop_tree(IRenderBackend& backend, const RenderItem& item) const;
     void draw_prop_rock(IRenderBackend& backend, const RenderItem& item) const;
     void draw_prop_bush(IRenderBackend& backend, const RenderItem& item) const;

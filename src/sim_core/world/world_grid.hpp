@@ -43,6 +43,8 @@ struct ChunkSummary {
     float total_flora{0.0f};
     std::uint16_t water_tiles{0u};
     std::uint16_t edible_tiles{0u};
+    std::uint16_t settled_tiles{0u};
+    std::uint16_t structure_tiles{0u};
     bool dirty_render{true};
 };
 
@@ -86,6 +88,8 @@ public:
     [[nodiscard]] float fertility(TileCoord pos) const noexcept;
     [[nodiscard]] float flora(TileCoord pos) const noexcept;
     [[nodiscard]] float flora_max(TileCoord pos) const noexcept;
+    [[nodiscard]] SettlementId settlement_owner(TileCoord pos) const noexcept;
+    [[nodiscard]] StructureKind tile_structure(TileCoord pos) const noexcept;
 
     [[nodiscard]] bool is_water(TileCoord pos) const noexcept;
     [[nodiscard]] bool is_walkable(TileCoord pos) const noexcept;
@@ -109,6 +113,21 @@ public:
     /// Harvests up to requested_amount of wild flora from pos and returns the actual yield.
     [[nodiscard]] float harvest_flora(TileCoord pos, float requested_amount) noexcept;
 
+    /// Sets the Tier 2 settlement owner for a tile and refreshes chunk summary counters.
+    bool set_settlement_owner(TileCoord pos, SettlementId owner) noexcept;
+
+    /// Sets the structure kind on a tile and refreshes chunk summary counters.
+    bool set_tile_structure(TileCoord pos, StructureKind structure) noexcept;
+
+    /// Claims unowned walkable tiles within radius of center for owner.
+    void claim_territory_disc(TileCoord center, std::int32_t radius, SettlementId owner) noexcept;
+
+    /// Releases all territory tiles and clears structures owned by owner.
+    void clear_settlement_territory(SettlementId owner) noexcept;
+
+    /// Reduces soil fertility on pos (e.g., intensive farming without crop rotation).
+    bool degrade_fertility(TileCoord pos, float amount) noexcept;
+
     // --- Spatial & Chunk Queries ---
     [[nodiscard]] const ChunkSummary& chunk_summary(ChunkCoord chunk) const noexcept;
     void clear_dirty_flag(ChunkCoord chunk) noexcept;
@@ -122,6 +141,15 @@ public:
     [[nodiscard]] std::optional<TileCoord> find_nearest_flora(
         TileCoord origin, std::int32_t radius,
         float min_flora = MIN_HARVESTABLE_FLORA) const noexcept;
+    [[nodiscard]] bool is_territory_clear(TileCoord center, std::int32_t radius) const noexcept;
+    [[nodiscard]] std::optional<TileCoord> find_nearest_mineral(TileCoord origin,
+                                                                std::int32_t radius,
+                                                                ResourceKind kind) const noexcept;
+    [[nodiscard]] std::optional<TileCoord> find_nearest_forest_flora(
+        TileCoord origin, std::int32_t radius,
+        float min_flora = MIN_HARVESTABLE_FLORA) const noexcept;
+    [[nodiscard]] std::optional<TileCoord> find_nearest_clay_source(
+        TileCoord origin, std::int32_t radius) const noexcept;
 
     // --- Dimensions & Contiguous Read-Only Spans ---
     [[nodiscard]] std::int32_t width() const noexcept { return m_width; }
@@ -138,6 +166,12 @@ public:
     [[nodiscard]] std::span<const float> temperatures() const noexcept { return m_temperature; }
     [[nodiscard]] std::span<const float> fertilities() const noexcept { return m_fertility; }
     [[nodiscard]] std::span<const float> floras() const noexcept { return m_flora; }
+    [[nodiscard]] std::span<const SettlementId> settlement_owners() const noexcept {
+        return m_settlement_owners;
+    }
+    [[nodiscard]] std::span<const StructureKind> tile_structures() const noexcept {
+        return m_tile_structures;
+    }
     [[nodiscard]] std::span<const ChunkSummary> chunk_summaries() const noexcept {
         return m_chunk_summaries;
     }
@@ -171,6 +205,8 @@ private:
     std::vector<float> m_fertility{};
     std::vector<float> m_flora{};
     std::vector<float> m_flora_max{};
+    std::vector<SettlementId> m_settlement_owners{};
+    std::vector<StructureKind> m_tile_structures{};
 
     // Per-32x32-chunk cached summaries
     std::vector<ChunkSummary> m_chunk_summaries{};

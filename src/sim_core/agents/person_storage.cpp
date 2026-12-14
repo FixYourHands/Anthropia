@@ -33,6 +33,7 @@ void PersonStorage::reserve(std::size_t capacity) {
     m_regnal_numerals.reserve(capacity);
     m_naming_rule_ids.reserve(capacity);
     m_band_ids.reserve(capacity);
+    m_settlement_ids.reserve(capacity);
     m_cognitive_types.reserve(capacity);
     for (auto& col : m_traits) {
         col.reserve(capacity);
@@ -72,6 +73,7 @@ PersonId PersonStorage::push_person(TileCoord pos, CognitiveType type, Biologica
     m_regnal_numerals.push_back(names.regnal_numeral);
     m_naming_rule_ids.push_back(names.naming_rule_id);
     m_band_ids.push_back(BandId{});
+    m_settlement_ids.push_back(SettlementId{});
     m_cognitive_types.push_back(type);
 
     for (std::size_t t{0}; t < TRAIT_COUNT; ++t) {
@@ -130,7 +132,8 @@ PersonId PersonStorage::spawn_offspring(PersonId parent_a, PersonId parent_b, Ti
                                         float status_a, float status_b,
                                         const KnowledgeRegistry* knowledge_reg,
                                         KnowledgePreset knowledge_preset,
-                                        std::uint64_t entry_tick) {
+                                        std::uint64_t entry_tick,
+                                        std::uint32_t settlement_name_id) {
     const auto idx_a{dense_index(parent_a)};
     const auto idx_b{dense_index(parent_b)};
     if (!idx_a.has_value() || !idx_b.has_value()) {
@@ -183,7 +186,7 @@ PersonId PersonStorage::spawn_offspring(PersonId parent_a, PersonId parent_b, Ti
     if (name_table != nullptr) {
         child_names = name_table->inherit_offspring_names(
             name_tokens(*idx_a), m_sexes[*idx_a], status_a, name_tokens(*idx_b), m_sexes[*idx_b],
-            status_b, sex, household_rule, rng);
+            status_b, sex, household_rule, rng, settlement_name_id);
     }
 
     KnowledgeMap child_kmap{};
@@ -218,6 +221,7 @@ bool PersonStorage::despawn(PersonId id) noexcept {
     swap_and_pop_at(m_regnal_numerals, r, s);
     swap_and_pop_at(m_naming_rule_ids, r, s);
     swap_and_pop_at(m_band_ids, r, s);
+    swap_and_pop_at(m_settlement_ids, r, s);
     swap_and_pop_at(m_cognitive_types, r, s);
 
     for (auto& col : m_traits) {
@@ -259,6 +263,7 @@ void PersonStorage::clear() noexcept {
     m_regnal_numerals.clear();
     m_naming_rule_ids.clear();
     m_band_ids.clear();
+    m_settlement_ids.clear();
     m_cognitive_types.clear();
     for (auto& col : m_traits) {
         col.clear();
@@ -391,7 +396,10 @@ void PersonStorage::advance_aging(float delta_hours, std::mt19937_64& rng) noexc
 ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool threat_nearby,
                                                 bool food_nearby, bool water_nearby,
                                                 bool shelter_nearby,
-                                                bool can_teach_nearby) const noexcept {
+                                                bool can_teach_nearby,
+                                                bool can_farm_nearby,
+                                                bool can_gather_material_nearby,
+                                                bool can_build_now) const noexcept {
     std::array<float, TRAIT_COUNT> traits{};
     effective_traits(dense_idx, traits);
 
@@ -469,6 +477,7 @@ ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool thre
             break;
         case ActionId::Build:
             urgency = std::max(warmth_def * 0.7f, 0.20f * calm);
+            context = can_build_now ? 1.0f : 0.20f;
             knowledge_gate =
                 kmap.xp(KnowledgeDomain::NaturalShelter) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.40f;
             break;
@@ -489,6 +498,21 @@ ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool thre
             break;
         case ActionId::Migrate:
             urgency = (!food_nearby && !water_nearby) ? 0.45f : 0.02f;
+            break;
+        case ActionId::Farm:
+            urgency = can_farm_nearby ? std::max(hunger_val * 0.6f, 0.22f * calm) : 0.0f;
+            context = can_farm_nearby ? 1.0f : 0.0f;
+            knowledge_gate = 0.90f + (0.20f * clamp_unit(kmap.xp(KnowledgeDomain::Agriculture) /
+                                                         KNOWLEDGE_LV2_XP));
+            break;
+        case ActionId::GatherMaterial:
+            urgency = can_gather_material_nearby ? (0.24f * calm) : 0.0f;
+            context = can_gather_material_nearby ? 1.0f : 0.0f;
+            knowledge_gate =
+                kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP
+                    ? (1.0f + (0.15f * clamp_unit(kmap.xp(KnowledgeDomain::Toolmaking) /
+                                                  KNOWLEDGE_LV2_XP)))
+                    : 0.65f;
             break;
         case ActionId::Count:
             break;
@@ -607,6 +631,21 @@ bool PersonStorage::set_band(PersonId id, BandId band_id) noexcept {
         return false;
     }
     m_band_ids[*idx] = band_id;
+    if (band_id.is_valid()) {
+        m_settlement_ids[*idx] = SettlementId{};
+    }
+    return true;
+}
+
+bool PersonStorage::set_settlement(PersonId id, SettlementId settlement_id) noexcept {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value()) {
+        return false;
+    }
+    m_settlement_ids[*idx] = settlement_id;
+    if (settlement_id.is_valid()) {
+        m_band_ids[*idx] = BandId{};
+    }
     return true;
 }
 

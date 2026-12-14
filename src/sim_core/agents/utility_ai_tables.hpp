@@ -12,7 +12,7 @@
 
 namespace sim {
 
-inline constexpr std::size_t ACTION_COUNT{17};
+inline constexpr std::size_t ACTION_COUNT{19};
 inline constexpr float ACTIVE_ACTION_MOMENTUM{1.15f};
 inline constexpr float MIN_TRAIT_BIAS{-2.0f};
 inline constexpr float MAX_TRAIT_BIAS{2.0f};
@@ -38,6 +38,8 @@ enum class ActionId : std::uint8_t {
     ShareFood,
     Teach,
     Migrate,
+    Farm,
+    GatherMaterial,
     Count
 };
 
@@ -92,10 +94,12 @@ inline constexpr std::array<ActionMetadata, ACTION_COUNT> ACTION_METADATA{{
     {12u, ActionTag::GroupNorm},                                  // Socialize
     {8u, ActionTag::GroupNorm},                                   // ShareFood
     {18u, ActionTag::GroupNorm | ActionTag::DelayedPayoff},       // Teach
-    {30u, ActionTag::Novel | ActionTag::DelayedPayoff}            // Migrate
+    {30u, ActionTag::Novel | ActionTag::DelayedPayoff},           // Migrate
+    {20u, ActionTag::DelayedPayoff | ActionTag::GroupNorm},       // Farm
+    {18u, ActionTag::ImmediateStimulus | ActionTag::DelayedPayoff} // GatherMaterial
 }};
 
-/// 17 x 16 trait-action weight matrix (1,088 bytes).
+/// 19 x 16 trait-action weight matrix (1,216 bytes).
 /// Columns match TraitId order: Agg, Bold, Alt, Conf, Para, Soc, Def, Veng, Ind, Frug, Pat, Cur,
 /// Hon, Prag, Emp, Amb.
 inline constexpr std::array<std::array<float, TRAIT_COUNT>, ACTION_COUNT> TRAIT_ACTION_WEIGHTS{{
@@ -149,11 +153,17 @@ inline constexpr std::array<std::array<float, TRAIT_COUNT>, ACTION_COUNT> TRAIT_
      0.2f},
     // Migrate
     {0.0f, 0.4f, 0.0f, -0.4f, 0.1f, 0.0f, -0.3f, 0.0f, 0.0f, -0.2f, -0.2f, 0.5f, 0.0f, 0.2f, 0.0f,
-     0.2f}
+     0.2f},
+    // Farm
+    {0.0f, -0.1f, 0.1f, 0.2f, 0.0f, 0.0f, 0.1f, 0.0f, 0.7f, 0.3f, 0.6f, -0.1f, 0.1f, 0.3f, 0.0f,
+     0.1f},
+    // GatherMaterial
+    {0.0f, 0.0f, 0.1f, 0.1f, 0.0f, 0.0f, 0.1f, 0.0f, 0.7f, 0.3f, 0.4f, 0.0f, 0.0f, 0.4f, 0.0f,
+     0.1f}
 }};
 
-static_assert(sizeof(TRAIT_ACTION_WEIGHTS) == 1088,
-              "TRAIT_ACTION_WEIGHTS must remain exactly 1,088 bytes.");
+static_assert(sizeof(TRAIT_ACTION_WEIGHTS) == 1216,
+              "TRAIT_ACTION_WEIGHTS must remain exactly 1,216 bytes.");
 
 /// Computes quadratic need urgency (x * x) for unit-range needs/emotions in [0.0f, 1.0f].
 [[nodiscard]] constexpr float quadratic_urgency(float state) noexcept {
@@ -313,6 +323,10 @@ static_assert(sizeof(TRAIT_ACTION_WEIGHTS) == 1088,
         return "Teach";
     case ActionId::Migrate:
         return "Migrate";
+    case ActionId::Farm:
+        return "Farm";
+    case ActionId::GatherMaterial:
+        return "GatherMaterial";
     case ActionId::Count:
         break;
     }

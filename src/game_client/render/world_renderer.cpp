@@ -7,6 +7,7 @@
 #include "sim_core/agents/utility_ai_tables.hpp"
 #include "sim_core/social/band_storage.hpp"
 #include "sim_core/social/name_table.hpp"
+#include "sim_core/social/settlement_storage.hpp"
 #include "sim_core/world/wildlife_storage.hpp"
 #include "sim_core/world/world_grid.hpp"
 
@@ -159,6 +160,7 @@ constexpr float CHUNK_SIDE_PAD_PX{2.0f};
     case ActionId::Drink:
         return ColorRgba{76u, 196u, 255u, 255u};
     case ActionId::Forage:
+    case ActionId::Farm:
         return ColorRgba{110u, 224u, 96u, 255u};
     case ActionId::Hunt:
         return ColorRgba{236u, 156u, 64u, 255u};
@@ -179,6 +181,7 @@ constexpr float CHUNK_SIDE_PAD_PX{2.0f};
     case ActionId::Experiment:
     case ActionId::Build:
     case ActionId::Craft:
+    case ActionId::GatherMaterial:
     case ActionId::Migrate:
         return ColorRgba{220u, 200u, 140u, 255u};
     case ActionId::Count:
@@ -212,6 +215,20 @@ constexpr float CHUNK_SIDE_PAD_PX{2.0f};
     return ColorRgba{0u, 0u, 0u, 0u};
 }
 
+[[nodiscard]] ColorRgba settlement_color(std::uint8_t color_idx) noexcept {
+    static constexpr std::array<ColorRgba, 8> PALETTE{{
+        ColorRgba{236u, 194u, 72u, 255u},
+        ColorRgba{74u, 206u, 194u, 255u},
+        ColorRgba{224u, 108u, 88u, 255u},
+        ColorRgba{132u, 212u, 96u, 255u},
+        ColorRgba{126u, 168u, 242u, 255u},
+        ColorRgba{216u, 134u, 224u, 255u},
+        ColorRgba{244u, 152u, 66u, 255u},
+        ColorRgba{188u, 214u, 128u, 255u}
+    }};
+    return PALETTE[color_idx % PALETTE.size()];
+}
+
 [[nodiscard]] ColorRgba band_banner_color(std::uint8_t color_idx) noexcept {
     static constexpr std::array<ColorRgba, 8> PALETTE{{
         ColorRgba{78u, 174u, 224u, 255u},
@@ -224,6 +241,56 @@ constexpr float CHUNK_SIDE_PAD_PX{2.0f};
         ColorRgba{168u, 184u, 212u, 255u}
     }};
     return PALETTE[color_idx % PALETTE.size()];
+}
+
+struct LeaderGroupHighlight {
+    BandId band_id{};
+    SettlementId settlement_id{};
+};
+
+[[nodiscard]] LeaderGroupHighlight resolve_leader_group_highlight(
+    const PersonStorage& people, const BandStorage& bands, const SettlementStorage& settlements,
+    std::optional<PersonId> selected_person, bool highlight_group_toggle) noexcept {
+    LeaderGroupHighlight result{};
+    if (!selected_person.has_value()) {
+        return result;
+    }
+    const auto idx{people.dense_index(*selected_person)};
+    if (!idx.has_value()) {
+        return result;
+    }
+    const SettlementId sid{people.settlement_ids()[*idx]};
+    if (const SettlementData* s{settlements.try_get(sid)};
+        s != nullptr && (highlight_group_toggle || s->leader_id == *selected_person)) {
+        result.settlement_id = sid;
+        return result;
+    }
+    const BandId bid{people.band_ids()[*idx]};
+    if (const BandData* b{bands.try_get(bid)};
+        b != nullptr && (highlight_group_toggle || b->leader_id == *selected_person)) {
+        result.band_id = bid;
+    }
+    return result;
+}
+
+[[nodiscard]] bool is_member_of_highlighted_group(
+    PersonId pid, std::size_t dense_idx, std::optional<PersonId> selected_person,
+    const PersonStorage& people, const LeaderGroupHighlight& highlight,
+    bool include_selected) noexcept {
+    if (!selected_person.has_value()) {
+        return false;
+    }
+    if (!include_selected && pid == *selected_person) {
+        return false;
+    }
+    if (highlight.settlement_id.is_valid() &&
+        people.settlement_ids()[dense_idx] == highlight.settlement_id) {
+        return true;
+    }
+    if (highlight.band_id.is_valid() && people.band_ids()[dense_idx] == highlight.band_id) {
+        return true;
+    }
+    return false;
 }
 
 [[nodiscard]] Rectf compute_world_view_bounds(const IRenderBackend& backend,
@@ -694,12 +761,15 @@ ColorRgba WorldRenderer::tile_fill_for_mode(const WorldGrid& world, std::size_t 
 
 void WorldRenderer::render(IRenderBackend& backend, const WorldGrid& world,
                            const PersonStorage& people, const WildlifeStorage& wildlife,
-                           const BandStorage& bands, const NameTable& name_table,
-                           const VisualTracker& tracker, const IsoCamera& camera, MapMode map_mode,
+                           const BandStorage& bands, const SettlementStorage& settlements,
+                           const NameTable& name_table, const VisualTracker& tracker,
+                           const IsoCamera& camera, MapMode map_mode,
                            std::optional<PersonId> selected_person,
+                           std::optional<SettlementId> selected_settlement,
                            std::optional<TileCoord> selected_tile,
                            std::optional<TileCoord> hovered_tile, bool show_brush_preview,
-                           ColorRgba brush_preview_color, float dt_seconds) {
+                           ColorRgba brush_preview_color, bool highlight_group,
+                           float dt_seconds) {
     m_anim_time += dt_seconds;
     if (map_mode == MapMode::PopulationStress) {
         compute_chunk_population_stats(world, people, wildlife);
@@ -712,15 +782,19 @@ void WorldRenderer::render(IRenderBackend& backend, const WorldGrid& world,
     if (zoom_tier == SemanticZoomTier::Micro && map_mode == MapMode::Terrain) {
         render_water_shimmer(backend, world, world_bounds);
     }
+    draw_settlement_territories(backend, world, settlements, world_bounds, zoom_tier,
+                                selected_settlement);
     render_tile_highlights(backend, world, selected_tile, hovered_tile, show_brush_preview,
                            brush_preview_color);
 
     if (zoom_tier == SemanticZoomTier::Micro) {
-        build_and_render_micro_scene(backend, world, people, wildlife, name_table, tracker,
-                                     world_bounds, selected_person, hovered_tile);
+        build_and_render_micro_scene(backend, world, people, wildlife, bands, settlements,
+                                     name_table, tracker, world_bounds, selected_person,
+                                     hovered_tile, highlight_group);
     } else {
-        render_meso_scene(backend, world, people, wildlife, bands, name_table, tracker, camera,
-                          world_bounds, selected_person, hovered_tile);
+        render_meso_scene(backend, world, people, wildlife, bands, settlements, name_table, tracker,
+                          camera, world_bounds, selected_person, selected_settlement, hovered_tile,
+                          highlight_group);
     }
 }
 
@@ -891,12 +965,18 @@ void WorldRenderer::render_tile_highlights(IRenderBackend& backend, const WorldG
 
 void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& world,
                                       const PersonStorage& people, const WildlifeStorage& wildlife,
-                                      const BandStorage& bands, const NameTable& name_table,
-                                      const VisualTracker& tracker, const IsoCamera& camera,
-                                      const Rectf& world_bounds,
+                                      const BandStorage& bands,
+                                      const SettlementStorage& settlements,
+                                      const NameTable& name_table, const VisualTracker& tracker,
+                                      const IsoCamera& camera, const Rectf& world_bounds,
                                       std::optional<PersonId> selected_person,
-                                      std::optional<TileCoord> hovered_tile) {
+                                      std::optional<SettlementId> selected_settlement,
+                                      std::optional<TileCoord> hovered_tile,
+                                      bool highlight_group) {
     const SemanticZoomTier zoom_tier{camera.zoom_tier()};
+    const LeaderGroupHighlight leader_highlight{
+        resolve_leader_group_highlight(people, bands, settlements, selected_person,
+                                       highlight_group)};
     if (zoom_tier == SemanticZoomTier::Macro || m_visible_chunks_last_frame > 36u) {
         const auto w_pos{wildlife.positions()};
         const auto w_kinds{wildlife.kinds()};
@@ -926,8 +1006,14 @@ void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& 
                 continue;
             }
             const bool is_sel{selected_person.has_value() && p_ids[i] == *selected_person};
+            const bool is_grp{is_member_of_highlighted_group(
+                p_ids[i], i, selected_person, people, leader_highlight, highlight_group)};
             const ColorRgba tunic{tunic_color_for_type(p_types[i])};
-            if (dense_crowd && !is_sel) {
+            if (is_grp) {
+                backend.draw_filled_circle(pos, 12.5f, ColorRgba{76u, 236u, 118u, 85u});
+                backend.draw_circle_outline(pos, 12.5f, 2.2f, ColorRgba{86u, 248u, 128u, 240u});
+            }
+            if (dense_crowd && !is_sel && !is_grp) {
                 backend.draw_filled_rect(Rectf{pos.x - 7.0f, pos.y - 7.0f, 14.0f, 14.0f}, tunic);
             } else {
                 backend.draw_filled_circle(pos, 9.0f, tunic);
@@ -945,6 +1031,8 @@ void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& 
             }
         }
         draw_band_banners(backend, world, bands, name_table, world_bounds, zoom_tier);
+        draw_settlement_banners(backend, world, settlements, name_table, world_bounds, zoom_tier,
+                                selected_settlement);
         return;
     }
 
@@ -1001,6 +1089,24 @@ void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& 
         }
     }
 
+    // Meso structures (lightweight silhouettes before wildlife/people)
+    const auto all_settlements{settlements.settlements()};
+    for (std::size_t s_idx{0u}; s_idx < all_settlements.size(); ++s_idx) {
+        const SettlementData& settlement{all_settlements[s_idx]};
+        for (std::size_t r_idx{0u}; r_idx < settlement.structures.size(); ++r_idx) {
+            const StructureRecord& rec{settlement.structures[r_idx]};
+            const Vec2f base{tile_to_world(rec.pos)};
+            if (!point_in_rect(base, world_bounds)) {
+                continue;
+            }
+            const float elev{tile_elevation_px(world, rec.pos)};
+            const RenderItem item{
+                base.y, RenderItemKind::Structure, static_cast<std::uint32_t>(s_idx), r_idx,
+                Vec2f{base.x, base.y - elev}, 0.0f, true, false, false, false};
+            draw_structure_sprite(backend, settlements, item, SemanticZoomTier::Meso);
+        }
+    }
+
     // Wildlife & people in Meso (use crisp GBA/DS silhouettes when zoom >= 0.85f)
     const SemanticZoomTier entity_detail{
         camera.state().zoom >= 0.85f ? SemanticZoomTier::Micro : SemanticZoomTier::Meso};
@@ -1031,10 +1137,12 @@ void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& 
         const float elev{tile_elevation_px(world, p_pos[i])};
         const bool is_sel{selected_person.has_value() && p_ids[i] == *selected_person};
         const bool is_hov{hovered_tile.has_value() && p_pos[i] == *hovered_tile};
+        const bool is_grp{is_member_of_highlighted_group(
+            p_ids[i], i, selected_person, people, leader_highlight, highlight_group)};
         const RenderItem item{
             pose.world_pos.y, RenderItemKind::Person, static_cast<std::uint32_t>(i), 0u,
             Vec2f{pose.world_pos.x, pose.world_pos.y - elev}, pose.bob_offset_px,
-            pose.facing_right, pose.is_moving, is_sel, is_hov};
+            pose.facing_right, pose.is_moving, is_sel, is_hov, is_grp};
         draw_person_sprite(backend, people, item, entity_detail);
         if (is_sel) {
             selected_item = item;
@@ -1049,17 +1157,25 @@ void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& 
         draw_person_nameplate(backend, people, name_table, *selected_item);
     }
     draw_band_banners(backend, world, bands, name_table, world_bounds, zoom_tier);
+    draw_settlement_banners(backend, world, settlements, name_table, world_bounds, zoom_tier,
+                            selected_settlement);
 }
 
 void WorldRenderer::build_and_render_micro_scene(IRenderBackend& backend, const WorldGrid& world,
                                                  const PersonStorage& people,
                                                  const WildlifeStorage& wildlife,
+                                                 const BandStorage& bands,
+                                                 const SettlementStorage& settlements,
                                                  const NameTable& name_table,
                                                  const VisualTracker& tracker,
                                                  const Rectf& world_bounds,
                                                  std::optional<PersonId> selected_person,
-                                                 std::optional<TileCoord> hovered_tile) {
+                                                 std::optional<TileCoord> hovered_tile,
+                                                 bool highlight_group) {
     m_render_queue.clear();
+    const LeaderGroupHighlight leader_highlight{
+        resolve_leader_group_highlight(people, bands, settlements, selected_person,
+                                       highlight_group)};
     const std::int32_t w{world.width()};
     const std::int32_t chunks_x{world.chunks_x()};
     const std::int32_t chunks_y{world.chunks_y()};
@@ -1088,6 +1204,9 @@ void WorldRenderer::build_and_render_micro_scene(IRenderBackend& backend, const 
                     if (!point_in_rect(base, world_bounds)) {
                         continue;
                     }
+                    if (world.tile_structure(TileCoord{x, y}) != StructureKind::None) {
+                        continue;
+                    }
                     const Vec2f pos{base.x, base.y - vis.elev_px};
 
                     if (vis.is_forest && (vis.variant % 5u) != 0u) {
@@ -1106,6 +1225,23 @@ void WorldRenderer::build_and_render_micro_scene(IRenderBackend& backend, const 
                     }
                 }
             }
+        }
+    }
+
+    const auto all_settlements{settlements.settlements()};
+    for (std::size_t s_idx{0u}; s_idx < all_settlements.size(); ++s_idx) {
+        const SettlementData& settlement{all_settlements[s_idx]};
+        for (std::size_t r_idx{0u}; r_idx < settlement.structures.size(); ++r_idx) {
+            const StructureRecord& rec{settlement.structures[r_idx]};
+            const Vec2f base{tile_to_world(rec.pos)};
+            if (!point_in_rect(base, world_bounds)) {
+                continue;
+            }
+            const float elev{tile_elevation_px(world, rec.pos)};
+            const float depth_bias{rec.kind == StructureKind::CropPlot ? 0.02f : 0.28f};
+            m_render_queue.push_back(RenderItem{
+                base.y + depth_bias, RenderItemKind::Structure, static_cast<std::uint32_t>(s_idx),
+                r_idx, Vec2f{base.x, base.y - elev}, 0.0f, true, false, false, false});
         }
     }
 
@@ -1136,9 +1272,11 @@ void WorldRenderer::build_and_render_micro_scene(IRenderBackend& backend, const 
         const Vec2f pos{pose.world_pos.x, pose.world_pos.y - elev};
         const bool is_sel{selected_person.has_value() && p_ids[i] == *selected_person};
         const bool is_hov{hovered_tile.has_value() && p_pos[i] == *hovered_tile};
+        const bool is_grp{is_member_of_highlighted_group(
+            p_ids[i], i, selected_person, people, leader_highlight, highlight_group)};
         m_render_queue.push_back(RenderItem{
             pose.world_pos.y + 0.45f, RenderItemKind::Person, static_cast<std::uint32_t>(i), 0u,
-            pos, pose.bob_offset_px, pose.facing_right, pose.is_moving, is_sel, is_hov});
+            pos, pose.bob_offset_px, pose.facing_right, pose.is_moving, is_sel, is_hov, is_grp});
     }
 
     std::sort(m_render_queue.begin(), m_render_queue.end(),
@@ -1160,6 +1298,9 @@ void WorldRenderer::build_and_render_micro_scene(IRenderBackend& backend, const 
             break;
         case RenderItemKind::Bush:
             draw_prop_bush(backend, item);
+            break;
+        case RenderItemKind::Structure:
+            draw_structure_sprite(backend, settlements, item, SemanticZoomTier::Micro);
             break;
         case RenderItemKind::Wildlife:
             draw_wildlife_sprite(backend, wildlife, item, SemanticZoomTier::Micro);
@@ -1240,6 +1381,330 @@ void WorldRenderer::draw_band_banners(IRenderBackend& backend, const WorldGrid& 
         backend.draw_filled_rect(coh_bg, ColorRgba{18u, 22u, 28u, 220u});
         backend.draw_filled_rect(
             Rectf{coh_bg.x, coh_bg.y, coh_bg.w * clamp_unit(band.cohesion), coh_bg.h}, accent);
+    }
+}
+
+void WorldRenderer::draw_settlement_territories(
+    IRenderBackend& backend, const WorldGrid& world, const SettlementStorage& settlements,
+    const Rectf& world_bounds, SemanticZoomTier zoom_tier,
+    std::optional<SettlementId> selected_settlement) const {
+    if (settlements.empty()) {
+        return;
+    }
+
+    if (zoom_tier == SemanticZoomTier::Macro || m_visible_chunks_last_frame > 36u) {
+        for (const SettlementData& s : settlements.settlements()) {
+            const Vec2f base{tile_to_world(s.center_pos)};
+            const float hw{static_cast<float>(s.territory_radius) * ISO_HALF_WIDTH};
+            const float hh{static_cast<float>(s.territory_radius) * ISO_HALF_HEIGHT};
+            const Rectf disc_aabb{base.x - hw, base.y - hh, hw * 2.0f, hh * 2.0f};
+            if (!rect_intersects(disc_aabb, world_bounds)) {
+                continue;
+            }
+            const bool is_sel{selected_settlement.has_value() && *selected_settlement == s.id};
+            const ColorRgba accent{settlement_color(s.color_index)};
+            backend.draw_filled_diamond(
+                base, hw, hh,
+                ColorRgba{accent.r, accent.g, accent.b,
+                          static_cast<std::uint8_t>(is_sel ? 64u : 38u)});
+            backend.draw_diamond_outline(
+                base, hw, hh, is_sel ? 2.6f : 1.8f,
+                is_sel ? ColorRgba{255u, 244u, 150u, 240u}
+                       : ColorRgba{accent.r, accent.g, accent.b, 200u});
+        }
+        return;
+    }
+
+    const std::int32_t chunks_x{world.chunks_x()};
+    const std::int32_t chunks_y{world.chunks_y()};
+    const std::int32_t chunk_sz{WorldGrid::CHUNK_SIZE};
+
+    for (std::int32_t cy{0}; cy < chunks_y; ++cy) {
+        for (std::int32_t cx{0}; cx < chunks_x; ++cx) {
+            if (world.chunk_summary(ChunkCoord{cx, cy}).settled_tiles == 0u) {
+                continue;
+            }
+            if (!rect_intersects(compute_chunk_world_aabb(world, cx, cy), world_bounds)) {
+                continue;
+            }
+
+            const std::int32_t start_x{cx * chunk_sz};
+            const std::int32_t start_y{cy * chunk_sz};
+            const std::int32_t end_x{std::min(start_x + chunk_sz, world.width())};
+            const std::int32_t end_y{std::min(start_y + chunk_sz, world.height())};
+
+            for (std::int32_t y{start_y}; y < end_y; ++y) {
+                for (std::int32_t x{start_x}; x < end_x; ++x) {
+                    const TileCoord tile{x, y};
+                    const SettlementId owner{world.settlement_owner(tile)};
+                    if (!owner.is_valid()) {
+                        continue;
+                    }
+                    const SettlementData* s{settlements.try_get(owner)};
+                    if (s == nullptr) {
+                        continue;
+                    }
+                    const Vec2f base{tile_to_world(tile)};
+                    if (!point_in_rect(base, world_bounds)) {
+                        continue;
+                    }
+                    const float elev{tile_elevation_px(world, tile)};
+                    const Vec2f c{base.x, base.y - elev};
+                    const bool is_sel{selected_settlement.has_value() && *selected_settlement == owner};
+                    const ColorRgba accent{settlement_color(s->color_index)};
+
+                    backend.draw_filled_diamond(
+                        c, ISO_HALF_WIDTH - 0.5f, ISO_HALF_HEIGHT - 0.25f,
+                        ColorRgba{accent.r, accent.g, accent.b,
+                                  static_cast<std::uint8_t>(is_sel ? 44u : 24u)});
+
+                    const ColorRgba edge_col{
+                        is_sel ? ColorRgba{255u, 240u, 144u, 235u}
+                               : ColorRgba{accent.r, accent.g, accent.b, 195u}};
+                    const float edge_w{is_sel ? 2.1f : 1.5f};
+                    const Vec2f top{c.x, c.y - ISO_HALF_HEIGHT};
+                    const Vec2f right{c.x + ISO_HALF_WIDTH, c.y};
+                    const Vec2f bot{c.x, c.y + ISO_HALF_HEIGHT};
+                    const Vec2f left{c.x - ISO_HALF_WIDTH, c.y};
+
+                    if (world.settlement_owner(TileCoord{x, y - 1}) != owner) {
+                        backend.draw_line(top, right, edge_w, edge_col);
+                    }
+                    if (world.settlement_owner(TileCoord{x + 1, y}) != owner) {
+                        backend.draw_line(right, bot, edge_w, edge_col);
+                    }
+                    if (world.settlement_owner(TileCoord{x, y + 1}) != owner) {
+                        backend.draw_line(bot, left, edge_w, edge_col);
+                    }
+                    if (world.settlement_owner(TileCoord{x - 1, y}) != owner) {
+                        backend.draw_line(left, top, edge_w, edge_col);
+                    }
+                }
+            }
+        }
+    }
+}
+
+void WorldRenderer::draw_settlement_banners(
+    IRenderBackend& backend, const WorldGrid& world, const SettlementStorage& settlements,
+    const NameTable& name_table, const Rectf& world_bounds, SemanticZoomTier zoom_tier,
+    std::optional<SettlementId> selected_settlement) const {
+    for (const SettlementData& s : settlements.settlements()) {
+        if (s.residents.empty()) {
+            continue;
+        }
+        const Vec2f base{tile_to_world(s.center_pos)};
+        if (!point_in_rect(base, world_bounds)) {
+            continue;
+        }
+        const float elev{tile_elevation_px(world, s.center_pos)};
+        const Vec2f c{base.x, base.y - elev};
+        const bool is_sel{selected_settlement.has_value() && *selected_settlement == s.id};
+        const ColorRgba accent{settlement_color(s.color_index)};
+
+        if (zoom_tier == SemanticZoomTier::Macro) {
+            backend.draw_filled_diamond(c, 20.0f, 10.0f,
+                                        ColorRgba{accent.r, accent.g, accent.b, 120u});
+            backend.draw_diamond_outline(
+                c, 20.0f, 10.0f, is_sel ? 2.6f : 2.0f,
+                is_sel ? ColorRgba{255u, 244u, 150u, 255u} : accent);
+        }
+
+        // Civic crest post
+        const Vec2f pole_bot{c.x, c.y - 4.0f};
+        const Vec2f pole_top{c.x, c.y - 30.0f};
+        backend.draw_line(pole_bot, pole_top, 2.4f, ColorRgba{236u, 232u, 212u, 245u});
+        backend.draw_filled_rect(Rectf{pole_top.x - 6.0f, pole_top.y, 12.0f, 9.0f}, accent);
+        backend.draw_rect_outline(Rectf{pole_top.x - 6.0f, pole_top.y, 12.0f, 9.0f}, 1.0f,
+                                  ColorRgba{28u, 24u, 22u, 235u});
+
+        const std::string_view s_name{name_table.resolve(s.name_id)};
+        char label_buf[72]{};
+        std::snprintf(label_buf, sizeof(label_buf), "%.*s (%zu)",
+                      static_cast<int>(s_name.size()),
+                      s_name.empty() ? "Settlement" : s_name.data(), s.residents.size());
+        m_name_scratch.assign(label_buf);
+
+        static constexpr float FONT_SIZE{11.0f};
+        const float text_w{backend.measure_text_width(m_name_scratch, FONT_SIZE)};
+        const float pad_x{7.0f};
+        const float pill_w{text_w + (pad_x * 2.0f)};
+        const float pill_h{17.0f};
+        const float pill_x{c.x - (pill_w * 0.5f)};
+        const float pill_y{pole_top.y - 21.0f};
+
+        const Rectf pill{pill_x, pill_y, pill_w, pill_h};
+        backend.draw_filled_rect(pill, ColorRgba{16u, 22u, 32u, 238u});
+        backend.draw_rect_outline(
+            pill, is_sel ? 2.0f : 1.5f,
+            is_sel ? ColorRgba{255u, 242u, 144u, 255u} : accent);
+        backend.draw_text(m_name_scratch, Vec2f{pill_x + pad_x, pill_y + 2.5f}, FONT_SIZE,
+                          ColorRgba{246u, 248u, 252u, 255u});
+
+        // Stability bar under settlement banner pill
+        const Rectf stab_bg{pill_x + 2.0f, pill_y + pill_h + 1.5f, pill_w - 4.0f, 3.2f};
+        backend.draw_filled_rect(stab_bg, ColorRgba{18u, 22u, 28u, 225u});
+        backend.draw_filled_rect(
+            Rectf{stab_bg.x, stab_bg.y, stab_bg.w * clamp_unit(s.stability), stab_bg.h},
+            s.stability >= 0.45f ? ColorRgba{94u, 212u, 128u, 255u}
+                                 : ColorRgba{232u, 96u, 76u, 255u});
+    }
+}
+
+void WorldRenderer::draw_structure_sprite(IRenderBackend& backend,
+                                          const SettlementStorage& settlements,
+                                          const RenderItem& item,
+                                          SemanticZoomTier zoom_tier) const {
+    const auto all_settlements{settlements.settlements()};
+    if (item.entity_index >= all_settlements.size()) {
+        return;
+    }
+    const SettlementData& s{all_settlements[item.entity_index]};
+    if (item.tile_index >= s.structures.size()) {
+        return;
+    }
+    const StructureRecord& rec{s.structures[item.tile_index]};
+    const Vec2f c{item.world_pos};
+    const ColorRgba accent{settlement_color(s.color_index)};
+    const ColorRgba outline{24u, 20u, 22u, 240u};
+
+    if (zoom_tier == SemanticZoomTier::Meso) {
+        switch (rec.kind) {
+        case StructureKind::CropPlot: {
+            const ColorRgba crop_col{
+                rec.progress >= 1.0f ? ColorRgba{224u, 198u, 72u, 235u}
+                                     : ColorRgba{106u, 156u, 64u, 220u}};
+            backend.draw_filled_diamond(c, 9.0f, 4.5f, crop_col);
+            break;
+        }
+        case StructureKind::Hearth:
+            backend.draw_filled_circle(Vec2f{c.x, c.y - 2.0f}, 3.5f,
+                                       ColorRgba{244u, 146u, 52u, 245u});
+            break;
+        case StructureKind::Hut:
+            backend.draw_filled_rect(Rectf{c.x - 4.5f, c.y - 6.0f, 9.0f, 6.0f},
+                                     ColorRgba{168u, 134u, 88u, 245u});
+            backend.draw_filled_triangle(Vec2f{c.x, c.y - 10.5f}, Vec2f{c.x - 5.5f, c.y - 5.5f},
+                                         Vec2f{c.x + 5.5f, c.y - 5.5f}, accent);
+            break;
+        case StructureKind::Granary:
+            backend.draw_filled_rect(Rectf{c.x - 4.5f, c.y - 8.0f, 9.0f, 8.0f},
+                                     ColorRgba{194u, 166u, 112u, 245u});
+            break;
+        case StructureKind::Workshop:
+            backend.draw_filled_rect(Rectf{c.x - 5.0f, c.y - 6.5f, 10.0f, 6.5f},
+                                     ColorRgba{138u, 118u, 104u, 245u});
+            break;
+        case StructureKind::None:
+        case StructureKind::Count:
+            break;
+        }
+        return;
+    }
+
+    switch (rec.kind) {
+    case StructureKind::CropPlot: {
+        backend.draw_filled_diamond(c, 12.0f, 6.0f, ColorRgba{96u, 68u, 42u, 235u});
+        backend.draw_diamond_outline(c, 12.0f, 6.0f, 1.0f, ColorRgba{68u, 48u, 30u, 230u});
+        const float h{2.0f + (5.5f * clamp_unit(rec.progress))};
+        const ColorRgba stalk{
+            rec.progress >= 1.0f ? ColorRgba{236u, 204u, 74u, 255u}
+                                 : ColorRgba{98u, 178u, 72u, 255u}};
+        for (std::int32_t row{-1}; row <= 1; ++row) {
+            const float rx{static_cast<float>(row) * 4.0f};
+            const float ry{static_cast<float>(row) * 1.4f};
+            backend.draw_line(Vec2f{c.x + rx - 3.0f, c.y + ry},
+                              Vec2f{c.x + rx - 3.0f, c.y + ry - h}, 1.5f, stalk);
+            backend.draw_line(Vec2f{c.x + rx + 2.5f, c.y - ry},
+                              Vec2f{c.x + rx + 2.5f, c.y - ry - h}, 1.5f, stalk);
+        }
+        break;
+    }
+    case StructureKind::Hearth: {
+        backend.draw_filled_ellipse(c, 7.0f, 3.8f, ColorRgba{112u, 114u, 122u, 255u});
+        backend.draw_filled_ellipse(c, 4.6f, 2.4f, ColorRgba{56u, 36u, 28u, 255u});
+        const float flicker{1.2f * std::sin(m_anim_time * 7.5f)};
+        backend.draw_filled_triangle(Vec2f{c.x, c.y - 8.5f - flicker},
+                                     Vec2f{c.x - 3.4f, c.y - 0.5f},
+                                     Vec2f{c.x + 3.4f, c.y - 0.5f},
+                                     ColorRgba{238u, 118u, 42u, 245u});
+        backend.draw_filled_triangle(Vec2f{c.x + 0.5f, c.y - 6.2f + (0.6f * flicker)},
+                                     Vec2f{c.x - 1.8f, c.y - 0.5f},
+                                     Vec2f{c.x + 2.2f, c.y - 0.5f},
+                                     ColorRgba{252u, 214u, 74u, 255u});
+        break;
+    }
+    case StructureKind::Hut: {
+        backend.draw_filled_diamond(Vec2f{c.x + 1.0f, c.y + 1.0f}, 10.5f, 5.2f,
+                                    ColorRgba{0u, 0u, 0u, 80u});
+        if (!rec.built) {
+            backend.draw_rect_outline(Rectf{c.x - 7.0f, c.y - 9.0f, 14.0f, 9.0f}, 1.4f,
+                                      ColorRgba{168u, 128u, 76u, 230u});
+            backend.draw_line(Vec2f{c.x - 7.0f, c.y - 9.0f}, Vec2f{c.x, c.y - 14.0f}, 1.3f,
+                              ColorRgba{168u, 128u, 76u, 230u});
+            backend.draw_line(Vec2f{c.x + 7.0f, c.y - 9.0f}, Vec2f{c.x, c.y - 14.0f}, 1.3f,
+                              ColorRgba{168u, 128u, 76u, 230u});
+        } else {
+            const Rectf wall{c.x - 7.5f, c.y - 10.0f, 15.0f, 10.0f};
+            backend.draw_filled_rect(wall, ColorRgba{178u, 148u, 108u, 255u});
+            backend.draw_rect_outline(wall, 1.0f, outline);
+            backend.draw_filled_rect(Rectf{c.x - 2.0f, c.y - 5.5f, 4.0f, 5.5f},
+                                     ColorRgba{54u, 38u, 28u, 255u});
+            backend.draw_filled_triangle(Vec2f{c.x, c.y - 18.0f}, Vec2f{c.x - 9.5f, c.y - 9.2f},
+                                         Vec2f{c.x + 9.5f, c.y - 9.2f},
+                                         ColorRgba{198u, 162u, 94u, 255u});
+            backend.draw_filled_triangle(Vec2f{c.x, c.y - 17.5f}, Vec2f{c.x - 8.2f, c.y - 9.6f},
+                                         Vec2f{c.x, c.y - 9.6f},
+                                         ColorRgba{222u, 186u, 114u, 255u});
+            backend.draw_filled_rect(Rectf{c.x - 1.5f, c.y - 12.0f, 3.0f, 2.0f}, accent);
+        }
+        break;
+    }
+    case StructureKind::Granary: {
+        backend.draw_filled_diamond(Vec2f{c.x + 1.0f, c.y + 1.0f}, 10.5f, 5.2f,
+                                    ColorRgba{0u, 0u, 0u, 85u});
+        const Rectf stilts{c.x - 6.0f, c.y - 3.0f, 12.0f, 3.0f};
+        backend.draw_filled_rect(stilts, ColorRgba{106u, 74u, 46u, 255u});
+        const Rectf silo{c.x - 7.0f, c.y - 14.0f, 14.0f, 11.5f};
+        backend.draw_filled_rect(silo,
+                                 rec.built ? ColorRgba{204u, 174u, 118u, 255u}
+                                           : ColorRgba{152u, 124u, 82u, 170u});
+        backend.draw_rect_outline(silo, 1.0f, outline);
+        if (rec.built) {
+            backend.draw_filled_triangle(Vec2f{c.x, c.y - 21.5f}, Vec2f{c.x - 8.5f, c.y - 13.5f},
+                                         Vec2f{c.x + 8.5f, c.y - 13.5f}, accent);
+        }
+        break;
+    }
+    case StructureKind::Workshop: {
+        backend.draw_filled_diamond(Vec2f{c.x + 1.0f, c.y + 1.0f}, 11.0f, 5.5f,
+                                    ColorRgba{0u, 0u, 0u, 85u});
+        const Rectf base_box{c.x - 8.5f, c.y - 9.0f, 17.0f, 9.0f};
+        backend.draw_filled_rect(base_box,
+                                 rec.built ? ColorRgba{138u, 118u, 102u, 255u}
+                                           : ColorRgba{138u, 118u, 102u, 160u});
+        backend.draw_rect_outline(base_box, 1.0f, outline);
+        if (rec.built) {
+            backend.draw_filled_rect(Rectf{c.x - 9.5f, c.y - 12.5f, 19.0f, 4.0f},
+                                     ColorRgba{112u, 84u, 62u, 255u});
+            backend.draw_filled_rect(Rectf{c.x - 3.0f, c.y - 5.0f, 6.0f, 3.5f},
+                                     ColorRgba{164u, 168u, 176u, 255u});
+        }
+        break;
+    }
+    case StructureKind::None:
+    case StructureKind::Count:
+        break;
+    }
+
+    if (!rec.built && rec.kind != StructureKind::CropPlot) {
+        const float bar_w{14.0f};
+        const float bar_x{c.x - (bar_w * 0.5f)};
+        const float bar_y{c.y - 17.0f};
+        backend.draw_filled_rect(Rectf{bar_x - 1.0f, bar_y - 1.0f, bar_w + 2.0f, 4.0f},
+                                 ColorRgba{18u, 20u, 24u, 230u});
+        backend.draw_filled_rect(Rectf{bar_x, bar_y, bar_w * clamp_unit(rec.progress), 2.0f},
+                                 accent);
     }
 }
 
@@ -1394,6 +1859,18 @@ void WorldRenderer::draw_person_sprite(IRenderBackend& backend, const PersonStor
     const Vec2f base{item.world_pos};
     const Vec2f c{base.x, base.y + item.bob_px};
 
+    if (item.is_group_highlighted) {
+        const float glow_pulse{0.78f + (0.22f * std::sin(m_anim_time * 4.5f))};
+        backend.draw_filled_diamond(
+            base, ISO_HALF_WIDTH * 0.92f, ISO_HALF_HEIGHT * 0.92f,
+            ColorRgba{64u, 236u, 112u, static_cast<std::uint8_t>(92.0f * glow_pulse)});
+        backend.draw_diamond_outline(
+            base, ISO_HALF_WIDTH * 0.92f, ISO_HALF_HEIGHT * 0.92f, 1.8f,
+            ColorRgba{96u, 252u, 138u, static_cast<std::uint8_t>(235.0f * glow_pulse)});
+        backend.draw_circle_outline(
+            Vec2f{c.x, c.y - 6.5f}, 10.5f, 1.6f,
+            ColorRgba{86u, 248u, 128u, static_cast<std::uint8_t>(185.0f * glow_pulse)});
+    }
     if (item.is_selected) {
         backend.draw_diamond_outline(base, ISO_HALF_WIDTH + 1.5f, ISO_HALF_HEIGHT + 1.0f, 2.2f,
                                      ColorRgba{84u, 242u, 255u, 255u});

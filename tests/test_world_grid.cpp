@@ -103,3 +103,36 @@ TEST_CASE("WorldGrid step_toward and step_away respect obstacles and cylindrical
     CHECK(grid.chebyshev_distance(*flee_step, sim::TileCoord{12, 12}) >
           grid.chebyshev_distance(sim::TileCoord{10, 10}, sim::TileCoord{12, 12}));
 }
+
+TEST_CASE("WorldGrid tracks settlement territory, structures, fertility decay, and resource queries") {
+    sim::WorldGrid grid{64, 64, false};
+    const sim::TileCoord center{20, 20};
+    const sim::SettlementId owner{1u, 1u};
+
+    CHECK(grid.is_territory_clear(center, 6));
+    grid.claim_territory_disc(center, 4, owner);
+    CHECK_FALSE(grid.is_territory_clear(center, 2));
+    CHECK(grid.settlement_owner(center) == owner);
+    CHECK(grid.settlement_owner(sim::TileCoord{24, 20}) == owner);
+    CHECK_FALSE(grid.settlement_owner(sim::TileCoord{26, 20}).is_valid());
+
+    REQUIRE(grid.set_tile_structure(center, sim::StructureKind::Hearth));
+    CHECK(grid.tile_structure(center) == sim::StructureKind::Hearth);
+    CHECK(grid.chunk_summary(grid.tile_to_chunk(center)).settled_tiles > 0u);
+    CHECK(grid.chunk_summary(grid.tile_to_chunk(center)).structure_tiles == 1u);
+
+    REQUIRE(grid.set_biome(sim::TileCoord{21, 20}, sim::BiomeType::Grassland));
+    const float initial_fert{grid.fertility(sim::TileCoord{21, 20})};
+    CHECK(grid.degrade_fertility(sim::TileCoord{21, 20}, 0.15f));
+    CHECK(grid.fertility(sim::TileCoord{21, 20}) == doctest::Approx(initial_fert - 0.15f));
+
+    REQUIRE(grid.set_mineral(sim::TileCoord{18, 20}, sim::ResourceKind::Flint));
+    REQUIRE(grid.set_mineral(sim::TileCoord{19, 20}, sim::ResourceKind::Clay));
+    CHECK(grid.find_nearest_mineral(center, 5, sim::ResourceKind::Flint) ==
+          sim::TileCoord{18, 20});
+    CHECK(grid.find_nearest_clay_source(center, 5) == sim::TileCoord{19, 20});
+
+    grid.clear_settlement_territory(owner);
+    CHECK(grid.is_territory_clear(center, 6));
+    CHECK(grid.tile_structure(center) == sim::StructureKind::None);
+}

@@ -10,6 +10,7 @@
 #include "sim_core/sim_engine.hpp"
 #include "sim_core/social/band_storage.hpp"
 #include "sim_core/social/name_table.hpp"
+#include "sim_core/social/settlement_storage.hpp"
 #include "sim_core/social/social_graph.hpp"
 #include "sim_core/world/wildlife_storage.hpp"
 #include "sim_core/world/world_grid.hpp"
@@ -120,6 +121,100 @@ constexpr std::array<TraitGroupItem, 4> MORAL_TRAITS{{
     return "Unknown";
 }
 
+[[nodiscard]] const char* structure_kind_name(StructureKind kind) noexcept {
+    switch (kind) {
+    case StructureKind::None:
+        return "None";
+    case StructureKind::Hearth:
+        return "Hearth";
+    case StructureKind::Hut:
+        return "Hut";
+    case StructureKind::Granary:
+        return "Granary";
+    case StructureKind::CropPlot:
+        return "Crop Plot";
+    case StructureKind::Workshop:
+        return "Workshop";
+    case StructureKind::Count:
+        break;
+    }
+    return "Unknown";
+}
+
+[[nodiscard]] constexpr std::string_view action_participle(ActionId action) noexcept {
+    switch (action) {
+    case ActionId::Drink:
+        return "Drinking";
+    case ActionId::Forage:
+        return "Foraging";
+    case ActionId::Hunt:
+        return "Hunting";
+    case ActionId::Rest:
+        return "Resting";
+    case ActionId::SeekShelter:
+        return "Seeking Shelter";
+    case ActionId::Flee:
+        return "Fleeing";
+    case ActionId::Defend:
+        return "Defending";
+    case ActionId::Attack:
+        return "Attacking";
+    case ActionId::Rally:
+        return "Rallying";
+    case ActionId::ProtectDependant:
+        return "Protecting Dependant";
+    case ActionId::Experiment:
+        return "Experimenting";
+    case ActionId::Build:
+        return "Building";
+    case ActionId::Craft:
+        return "Crafting";
+    case ActionId::Socialize:
+        return "Socializing";
+    case ActionId::ShareFood:
+        return "Sharing Food";
+    case ActionId::Teach:
+        return "Teaching";
+    case ActionId::Migrate:
+        return "Migrating";
+    case ActionId::Farm:
+        return "Farming";
+    case ActionId::GatherMaterial:
+        return "Gathering Material";
+    case ActionId::Count:
+        break;
+    }
+    return "Idle";
+}
+
+void draw_stockpile_bar(const char* label, float value, float cap, ImVec4 fill_color) {
+    const float ratio{cap > 0.0f ? clamp_unit(value / cap) : 0.0f};
+    char overlay[32]{};
+    std::snprintf(overlay, sizeof(overlay), "%.1f / %.0f", static_cast<double>(value),
+                  static_cast<double>(cap));
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%-7s", label);
+    ImGui::SameLine(72.0f);
+    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, fill_color);
+    ImGui::ProgressBar(ratio, ImVec2{-1.0f, 16.0f}, overlay);
+    ImGui::PopStyleColor();
+}
+
+void select_and_focus_person(const SimEngine& engine, DirectorState& director, PersonId target,
+                             std::optional<PersonId>& selected_person,
+                             std::optional<SettlementId>& selected_settlement) {
+    if (!target.is_valid()) {
+        return;
+    }
+    const auto idx{engine.people().dense_index(target)};
+    if (!idx.has_value()) {
+        return;
+    }
+    selected_person = target;
+    selected_settlement.reset();
+    director.request_focus_tile = engine.people().positions()[*idx];
+}
+
 [[nodiscard]] float estimate_action_urgency(const PersonStorage& people, std::size_t idx,
                                             ActionId action) noexcept {
     const float hunger{people.hunger()[idx]};
@@ -166,6 +261,10 @@ constexpr std::array<TraitGroupItem, 4> MORAL_TRAITS{{
         return 0.15f * calm;
     case ActionId::Migrate:
         return 0.45f;
+    case ActionId::Farm:
+        return std::max(hunger * 0.6f, 0.22f * calm);
+    case ActionId::GatherMaterial:
+        return 0.20f * calm;
     case ActionId::Count:
         break;
     }
@@ -197,10 +296,11 @@ void same_line_if_fits(float next_item_width) {
 
 void InspectorPanel::draw(SimEngine& engine, DirectorState& director,
                           std::optional<PersonId>& selected_person,
+                          std::optional<SettlementId>& selected_settlement,
                           std::optional<TileCoord> selected_tile, SemanticZoomTier zoom_tier,
                           std::int32_t fps, std::size_t visible_chunks) {
     draw_observer_toolbar(engine, director, zoom_tier, fps, visible_chunks);
-    draw_inspector_window(engine, director, selected_person, selected_tile);
+    draw_inspector_window(engine, director, selected_person, selected_settlement, selected_tile);
 }
 
 void InspectorPanel::draw_observer_toolbar(const SimEngine& engine, DirectorState& director,
@@ -234,13 +334,14 @@ void InspectorPanel::draw_observer_toolbar(const SimEngine& engine, DirectorStat
     }
 
     ImGui::TextWrapped(
-        "%.*s %u, Year %d (Day %llu, %02u:%02u) | Tick %llu | Pop: %zu | Bands: %zu | Prey: %zu | Pred: %zu | %s (%d FPS, %zu chunks)",
+        "%.*s %u, Year %d (Day %llu, %02u:%02u) | Tick %llu | Pop: %zu | Bands: %zu | Settlements: %zu | Prey: %zu | Pred: %zu | %s (%d FPS, %zu chunks)",
         static_cast<int>(month_name.size()), month_name.data(),
         static_cast<unsigned>(now_date.day), now_date.year,
         static_cast<unsigned long long>(now_date.world_day),
         static_cast<unsigned>(now_date.hour), static_cast<unsigned>(now_date.minute),
         static_cast<unsigned long long>(tick), engine.people().size(), engine.bands().size(),
-        prey_count, pred_count, zoom_tier_name(zoom_tier), fps, visible_chunks);
+        engine.settlements().size(), prey_count, pred_count, zoom_tier_name(zoom_tier), fps,
+        visible_chunks);
 
     ImGui::Separator();
 
@@ -377,6 +478,7 @@ void InspectorPanel::draw_observer_toolbar(const SimEngine& engine, DirectorStat
 
 void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& director,
                                            std::optional<PersonId>& selected_person,
+                                           std::optional<SettlementId>& selected_settlement,
                                            std::optional<TileCoord> selected_tile) {
     const ImGuiViewport* viewport{ImGui::GetMainViewport()};
     const float def_w{std::clamp(viewport->WorkSize.x * 0.33f, 300.0f, 450.0f)};
@@ -386,7 +488,7 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
     prepare_responsive_window(m_inspector_layout, def_pos, def_size, ImVec2{280.0f, 240.0f},
                               ImVec2{FLT_MAX, FLT_MAX});
 
-    const bool open{ImGui::Begin("Person Inspector")};
+    const bool open{ImGui::Begin("Entity & Settlement Inspector")};
     record_responsive_window(m_inspector_layout);
     if (!open) {
         ImGui::End();
@@ -408,8 +510,14 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
             const bool threatened{has_flag(people.flags()[idx], PersonFlag::ThreatInterrupted)};
             const TileCoord pos{people.positions()[idx]};
             const BandId band_id{people.band_ids()[idx]};
+            const SettlementId settlement_id{people.settlement_ids()[idx]};
 
             engine.resolve_person_name(*selected_person, m_name_scratch);
+            const SettlementData* settlement{engine.settlements().try_get(settlement_id)};
+            const BandData* band{engine.bands().try_get(band_id)};
+            const bool is_group_leader{
+                (settlement != nullptr && settlement->leader_id == *selected_person) ||
+                (settlement == nullptr && band != nullptr && band->leader_id == *selected_person)};
 
             // Concept-matched Header Card: Portrait + Identity + Type & Status Badges
             draw_procedural_portrait(*selected_person, sex, cog_type, gripped, threatened, 64.0f);
@@ -419,7 +527,12 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
             ImGui::SetWindowFontScale(1.18f);
             ImGui::TextUnformatted(m_name_scratch.c_str());
             ImGui::SetWindowFontScale(1.0f);
-            ImGui::SameLine();
+            if (is_group_leader) {
+                same_line_if_fits(66.0f);
+                draw_pill_badge("Leader", IM_COL32(24, 68, 38, 255), IM_COL32(86, 248, 128, 255),
+                                IM_COL32(174, 252, 196, 255));
+            }
+            same_line_if_fits(56.0f);
 
             const ImVec4 type_col{cognitive_badge_color(cog_type)};
             const ImU32 badge_bg{IM_COL32(static_cast<int>(type_col.x * 130.0f),
@@ -444,6 +557,10 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
                                m_sub_name_scratch.c_str(),
                                static_cast<unsigned long long>(entry_date.world_day));
 
+            const std::string_view action_str{action_participle(people.current_actions()[idx])};
+            draw_pill_badge(action_str, IM_COL32(28, 66, 86, 255), IM_COL32(72, 198, 224, 255),
+                            IM_COL32(138, 236, 252, 255));
+
             char stack_buf[48]{};
             std::snprintf(stack_buf, sizeof(stack_buf), "%.*s-%.*s-%.*s-%.*s",
                           static_cast<int>(cognitive_function_name(stack[0]).size()),
@@ -454,9 +571,26 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
                           cognitive_function_name(stack[2]).data(),
                           static_cast<int>(cognitive_function_name(stack[3]).size()),
                           cognitive_function_name(stack[3]).data());
+            same_line_if_fits(ImGui::CalcTextSize(stack_buf).x + 20.0f);
             draw_pill_badge(stack_buf, IM_COL32(34, 46, 62, 255), IM_COL32(62, 82, 106, 255),
                             IM_COL32(182, 212, 232, 255));
 
+            if (settlement != nullptr) {
+                const std::string_view s_name{engine.name_table().resolve(settlement->name_id)};
+                const std::string_view label{
+                    s_name.empty() ? std::string_view{"Settlement"} : s_name};
+                same_line_if_fits(ImGui::CalcTextSize(label.data(), label.data() + label.size()).x +
+                                  20.0f);
+                draw_pill_badge(label, IM_COL32(62, 52, 22, 255), IM_COL32(236, 194, 72, 255),
+                                IM_COL32(252, 232, 162, 255));
+            } else if (band != nullptr) {
+                const std::string_view b_name{engine.name_table().resolve(band->name_id)};
+                const std::string_view label{b_name.empty() ? std::string_view{"Band"} : b_name};
+                same_line_if_fits(ImGui::CalcTextSize(label.data(), label.data() + label.size()).x +
+                                  20.0f);
+                draw_pill_badge(label, IM_COL32(30, 56, 72, 255), IM_COL32(78, 174, 224, 255),
+                                IM_COL32(184, 232, 252, 255));
+            }
             if (gripped) {
                 same_line_if_fits(106.0f);
                 draw_pill_badge("INFERIOR GRIP", IM_COL32(82, 46, 22, 255),
@@ -466,14 +600,6 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
                 same_line_if_fits(66.0f);
                 draw_pill_badge("THREAT", IM_COL32(86, 28, 32, 255),
                                 IM_COL32(236, 76, 76, 255), IM_COL32(252, 178, 178, 255));
-            }
-            if (const BandData* band{engine.bands().try_get(band_id)}; band != nullptr) {
-                const std::string_view b_name{engine.name_table().resolve(band->name_id)};
-                const std::string_view label{b_name.empty() ? std::string_view{"Band"} : b_name};
-                same_line_if_fits(ImGui::CalcTextSize(label.data(), label.data() + label.size()).x +
-                                  20.0f);
-                draw_pill_badge(label, IM_COL32(30, 56, 72, 255), IM_COL32(78, 174, 224, 255),
-                                IM_COL32(184, 232, 252, 255));
             }
 
             ImGui::EndGroup();
@@ -489,6 +615,11 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
                 engine.people_mut().apply_threat_interrupt(*selected_person, 0.75f, 0.25f, pos,
                                                            engine.tick());
             }
+            same_line_if_fits(96.0f);
+            if (ImGui::SmallButton("Snap Camera")) {
+                director.request_focus_tile = pos;
+            }
+            ImGui::Checkbox("Highlight Group", &director.highlight_group);
             same_line_if_fits(120.0f);
             ImGui::Checkbox("Follow Camera", &director.follow_selected);
 
@@ -503,7 +634,8 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("Social")) {
-                    draw_person_social_tab(engine, idx, *selected_person, selected_person);
+                    draw_person_social_tab(engine, director, idx, *selected_person, selected_person,
+                                           selected_settlement);
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("Skills & Tech")) {
@@ -522,14 +654,182 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
         }
     }
 
-    ImGui::TextDisabled("No person selected.");
-    ImGui::TextWrapped("Click any person on the map to inspect Utility AI reasoning, vitals, "
-                       "Jungian cognitive stack, 16 traits, and episodic memories.");
+    if (selected_settlement.has_value()) {
+        if (engine.settlements().is_alive(*selected_settlement)) {
+            draw_settlement_inspector(engine, director, *selected_settlement, selected_person,
+                                      selected_settlement, selected_tile);
+            ImGui::End();
+            return;
+        }
+        selected_settlement.reset();
+    }
+
+    ImGui::TextDisabled("No person or settlement selected.");
+    ImGui::TextWrapped("Click any person or settlement territory on the map to inspect Utility AI "
+                       "reasoning, vitals, stockpiles, structures, and memories.");
+    if (!engine.people().empty() && ImGui::SmallButton("Inspect a Person")) {
+        select_and_focus_person(engine, director, engine.people().ids().front(), selected_person,
+                                selected_settlement);
+    }
+
+    const auto& all_settlements{engine.settlements().settlements()};
+    if (!all_settlements.empty()) {
+        ImGui::Separator();
+        ImGui::TextColored(ImVec4{0.94f, 0.80f, 0.36f, 1.0f}, "Tier 2 Settlements (%zu)",
+                           all_settlements.size());
+        for (std::size_t i{0u}; i < all_settlements.size(); ++i) {
+            const SettlementData& s{all_settlements[i]};
+            const std::string_view s_name{engine.name_table().resolve(s.name_id)};
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::SmallButton(s_name.empty() ? "Settlement" : s_name.data())) {
+                selected_settlement = s.id;
+                director.request_focus_tile = s.center_pos;
+            }
+            same_line_if_fits(140.0f);
+            ImGui::TextDisabled("%zu pop | %zu structs", s.residents.size(), s.structures.size());
+            ImGui::PopID();
+        }
+    }
+
     if (selected_tile.has_value()) {
         ImGui::Separator();
         draw_tile_details(engine, *selected_tile);
     }
     ImGui::End();
+}
+
+void InspectorPanel::draw_settlement_inspector(const SimEngine& engine, DirectorState& director,
+                                               SettlementId settlement_id,
+                                               std::optional<PersonId>& selected_person,
+                                               std::optional<SettlementId>& selected_settlement,
+                                               std::optional<TileCoord> selected_tile) {
+    const SettlementData* s{engine.settlements().try_get(settlement_id)};
+    if (s == nullptr) {
+        return;
+    }
+
+    const std::string_view s_name{engine.name_table().resolve(s->name_id)};
+    ImGui::SetWindowFontScale(1.18f);
+    ImGui::TextColored(ImVec4{0.96f, 0.82f, 0.38f, 1.0f}, "%.*s",
+                       static_cast<int>(s_name.size()), s_name.empty() ? "Settlement" : s_name.data());
+    ImGui::SetWindowFontScale(1.0f);
+    same_line_if_fits(120.0f);
+    draw_pill_badge("TIER 2 SETTLEMENT", IM_COL32(62, 52, 22, 255), IM_COL32(236, 194, 72, 255),
+                    IM_COL32(252, 232, 162, 255));
+
+    const CalendarDate founded_date{
+        calendar_date_from_tick(s->founded_tick, engine.delta_hours())};
+    format_calendar_date(founded_date, m_sub_name_scratch);
+    ImGui::TextWrapped("Center (%d, %d) | Radius %d | Founded %s (Day %llu)", s->center_pos.x,
+                       s->center_pos.y, s->territory_radius, m_sub_name_scratch.c_str(),
+                       static_cast<unsigned long long>(founded_date.world_day));
+
+    if (ImGui::SmallButton("Center Camera")) {
+        director.request_focus_tile = s->center_pos;
+    }
+    same_line_if_fits(110.0f);
+    if (ImGui::SmallButton("Clear Selection")) {
+        selected_settlement.reset();
+    }
+
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f}, "Civic Metrics & Governance");
+    ImGui::TextWrapped("Residents: %zu  |  Housing Capacity: %u  |  Avg Stress: %.2f",
+                       s->residents.size(), s->housing_capacity,
+                       static_cast<double>(s->avg_stress));
+    if (s->leader_id.is_valid() && engine.people().is_alive(s->leader_id)) {
+        engine.resolve_person_name(s->leader_id, m_sub_name_scratch);
+        ImGui::Text("Leader: %s", m_sub_name_scratch.c_str());
+        same_line_if_fits(104.0f);
+        if (ImGui::SmallButton("Inspect Leader")) {
+            select_and_focus_person(engine, director, s->leader_id, selected_person,
+                                    selected_settlement);
+            return;
+        }
+    } else {
+        ImGui::TextDisabled("Leader: None");
+    }
+
+    draw_threshold_bar("Stability", s->stability, ImVec4{0.28f, 0.78f, 0.46f, 1.0f}, 0.45f,
+                       "Low", s->stability < 0.45f);
+    draw_threshold_bar("Unrest", s->unrest, ImVec4{0.86f, 0.36f, 0.32f, 1.0f});
+
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f}, "Permanent Stockpiles");
+    draw_stockpile_bar("Food", s->stockpile.food, s->stockpile.food_cap,
+                       ImVec4{0.42f, 0.78f, 0.32f, 1.0f});
+    draw_stockpile_bar("Timber", s->stockpile.timber, s->stockpile.material_cap,
+                       ImVec4{0.68f, 0.48f, 0.24f, 1.0f});
+    draw_stockpile_bar("Stone", s->stockpile.stone, s->stockpile.material_cap,
+                       ImVec4{0.58f, 0.62f, 0.68f, 1.0f});
+    draw_stockpile_bar("Flint", s->stockpile.flint, s->stockpile.material_cap,
+                       ImVec4{0.34f, 0.40f, 0.48f, 1.0f});
+    draw_stockpile_bar("Clay", s->stockpile.clay, s->stockpile.material_cap,
+                       ImVec4{0.76f, 0.44f, 0.28f, 1.0f});
+
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f}, "Structures & Crop Plots (%zu)",
+                       s->structures.size());
+    if (s->structures.empty()) {
+        ImGui::TextDisabled("No structures built yet.");
+    } else {
+        for (const StructureRecord& rec : s->structures) {
+            if (rec.kind == StructureKind::CropPlot) {
+                ImGui::Text("Crop Plot (%d, %d) - %s (%.0f%%)", rec.pos.x, rec.pos.y,
+                            rec.progress >= 1.0f ? "Ripe!" : "Growing",
+                            static_cast<double>(rec.progress * 100.0f));
+            } else {
+                ImGui::Text("%s (%d, %d) - %s (%.0f%%)", structure_kind_name(rec.kind), rec.pos.x,
+                            rec.pos.y, rec.built ? "Built" : "Building",
+                            static_cast<double>(rec.progress * 100.0f));
+            }
+        }
+    }
+
+    ImGui::Separator();
+    if (ImGui::CollapsingHeader("Residents", ImGuiTreeNodeFlags_DefaultOpen)) {
+        for (std::size_t i{0u}; i < s->residents.size(); ++i) {
+            const PersonId pid{s->residents[i]};
+            if (!engine.people().is_alive(pid)) {
+                continue;
+            }
+            engine.resolve_person_name(pid, m_sub_name_scratch);
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::SmallButton(m_sub_name_scratch.c_str())) {
+                select_and_focus_person(engine, director, pid, selected_person,
+                                        selected_settlement);
+                ImGui::PopID();
+                return;
+            }
+            if (const auto r_idx{engine.people().dense_index(pid)}; r_idx.has_value()) {
+                same_line_if_fits(140.0f);
+                const std::string_view act{
+                    action_name(engine.people().current_actions()[*r_idx])};
+                ImGui::TextDisabled("%.*s%s", static_cast<int>(act.size()), act.data(),
+                                    pid == s->leader_id ? " [Leader]" : "");
+            }
+            ImGui::PopID();
+        }
+    }
+
+    if (ImGui::CollapsingHeader("Knowledge Union")) {
+        const KnowledgeRegistry& reg{engine.knowledge_registry()};
+        if (s->knowledge_union.empty()) {
+            ImGui::TextDisabled("No recorded knowledge yet.");
+        } else {
+            for (const KnowledgeEntry& entry : s->knowledge_union.entries()) {
+                const std::string_view d_name{reg.domain_name(entry.domain)};
+                const std::uint8_t lv{mastery_level_from_xp(entry.xp)};
+                draw_skill_progress_bar(d_name, lv, entry.xp, KNOWLEDGE_MAX_XP,
+                                        ImVec4{0.28f, 0.76f, 0.44f, 1.0f});
+            }
+        }
+    }
+
+    if (selected_tile.has_value()) {
+        ImGui::Separator();
+        draw_tile_details(engine, *selected_tile);
+    }
 }
 
 void InspectorPanel::draw_person_overview_tab(const SimEngine& engine, std::size_t dense_idx,
@@ -682,46 +982,105 @@ void InspectorPanel::draw_person_personality_tab(const SimEngine& engine, Direct
                      MORAL_TRAITS.size(), MORAL_TRAITS.data());
 }
 
-void InspectorPanel::draw_person_social_tab(const SimEngine& engine, std::size_t dense_idx,
-                                            PersonId person_id,
-                                            std::optional<PersonId>& selected_person) {
+void InspectorPanel::draw_person_social_tab(const SimEngine& engine, DirectorState& director,
+                                            std::size_t dense_idx, PersonId person_id,
+                                            std::optional<PersonId>& selected_person,
+                                            std::optional<SettlementId>& selected_settlement) {
     const PersonStorage& people{engine.people()};
     const SocialGraph& social{engine.social_graph()};
     const BandId band_id{people.band_ids()[dense_idx]};
+    const SettlementId settlement_id{people.settlement_ids()[dense_idx]};
 
     ImGui::Spacing();
-    ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f}, "Tier 1 Band Membership");
-    if (const BandData* band{engine.bands().try_get(band_id)}; band != nullptr) {
-        const std::string_view b_name{engine.name_table().resolve(band->name_id)};
-        const bool is_leader{band->leader_id == person_id};
-        ImGui::TextWrapped("%.*s (%zu members)  |  %s",
-                           static_cast<int>(b_name.size()), b_name.empty() ? "Band" : b_name.data(),
-                           band->members.size(), is_leader ? "Leader" : "Member");
-        ImGui::TextWrapped("Camp (%d, %d)  |  Pooled Food: %.2f",
-                           band->camp_pos.x, band->camp_pos.y,
-                           static_cast<double>(band->pooled_food));
-        if (band->leader_id.is_valid() && band->leader_id != person_id) {
-            engine.resolve_person_name(band->leader_id, m_sub_name_scratch);
-            ImGui::TextWrapped("Leader: %s", m_sub_name_scratch.c_str());
-            if (people.is_alive(band->leader_id)) {
-                same_line_if_fits(104.0f);
-                if (ImGui::SmallButton("Inspect Leader")) {
-                    selected_person = band->leader_id;
-                }
+    if (const SettlementData* settlement{engine.settlements().try_get(settlement_id)};
+        settlement != nullptr) {
+        ImGui::TextColored(ImVec4{0.94f, 0.80f, 0.36f, 1.0f}, "Tier 2 Settlement Residency");
+        const std::string_view s_name{engine.name_table().resolve(settlement->name_id)};
+        const bool is_leader{settlement->leader_id == person_id};
+        ImGui::TextWrapped("%.*s (%zu residents, cap %u)  |  %s",
+                           static_cast<int>(s_name.size()),
+                           s_name.empty() ? "Settlement" : s_name.data(),
+                           settlement->residents.size(), settlement->housing_capacity,
+                           is_leader ? "Leader" : "Resident");
+        ImGui::TextWrapped("Center (%d, %d)  |  Food: %.1f | Timber: %.1f | Stone: %.1f",
+                           settlement->center_pos.x, settlement->center_pos.y,
+                           static_cast<double>(settlement->stockpile.food),
+                           static_cast<double>(settlement->stockpile.timber),
+                           static_cast<double>(settlement->stockpile.stone));
+        if (ImGui::SmallButton("Inspect Settlement")) {
+            selected_settlement = settlement_id;
+            selected_person.reset();
+            return;
+        }
+        if (settlement->leader_id.is_valid() && settlement->leader_id != person_id &&
+            people.is_alive(settlement->leader_id)) {
+            same_line_if_fits(110.0f);
+            if (ImGui::SmallButton("Inspect Leader")) {
+                select_and_focus_person(engine, director, settlement->leader_id, selected_person,
+                                        selected_settlement);
+                return;
             }
         }
-        draw_threshold_bar("Cohesion", band->cohesion, ImVec4{0.32f, 0.72f, 0.92f, 1.0f},
-                           BandStorage::SPLIT_COHESION_THRESHOLD, "Split",
-                           band->cohesion < BandStorage::SPLIT_COHESION_THRESHOLD);
+        draw_threshold_bar("Stability", settlement->stability, ImVec4{0.28f, 0.78f, 0.46f, 1.0f},
+                           0.45f, "Low", settlement->stability < 0.45f);
     } else {
-        ImGui::TextDisabled("Unbanded lone individual.");
+        ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f}, "Tier 1 Band Membership");
+        if (const BandData* band{engine.bands().try_get(band_id)}; band != nullptr) {
+            const std::string_view b_name{engine.name_table().resolve(band->name_id)};
+            const bool is_leader{band->leader_id == person_id};
+            ImGui::TextWrapped("%.*s (%zu members)  |  %s",
+                               static_cast<int>(b_name.size()),
+                               b_name.empty() ? "Band" : b_name.data(),
+                               band->members.size(), is_leader ? "Leader" : "Member");
+            ImGui::TextWrapped("Camp (%d, %d)  |  Pooled Food: %.2f",
+                               band->camp_pos.x, band->camp_pos.y,
+                               static_cast<double>(band->pooled_food));
+            if (band->leader_id.is_valid() && band->leader_id != person_id) {
+                engine.resolve_person_name(band->leader_id, m_sub_name_scratch);
+                ImGui::TextWrapped("Leader: %s", m_sub_name_scratch.c_str());
+                if (people.is_alive(band->leader_id)) {
+                    same_line_if_fits(104.0f);
+                    if (ImGui::SmallButton("Inspect Leader")) {
+                        select_and_focus_person(engine, director, band->leader_id, selected_person,
+                                                selected_settlement);
+                        return;
+                    }
+                }
+            }
+            draw_threshold_bar("Cohesion", band->cohesion, ImVec4{0.32f, 0.72f, 0.92f, 1.0f},
+                               BandStorage::SPLIT_COHESION_THRESHOLD, "Split",
+                               band->cohesion < BandStorage::SPLIT_COHESION_THRESHOLD);
+            if (ImGui::CollapsingHeader("Band Members")) {
+                for (std::size_t m{0u}; m < band->members.size(); ++m) {
+                    const PersonId mid{band->members[m]};
+                    if (!people.is_alive(mid)) {
+                        continue;
+                    }
+                    engine.resolve_person_name(mid, m_sub_name_scratch);
+                    ImGui::PushID(static_cast<int>(m) + 1000);
+                    if (ImGui::SmallButton(m_sub_name_scratch.c_str())) {
+                        select_and_focus_person(engine, director, mid, selected_person,
+                                                selected_settlement);
+                        ImGui::PopID();
+                        return;
+                    }
+                    if (mid == band->leader_id) {
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("[Leader]");
+                    }
+                    ImGui::PopID();
+                }
+            }
+        } else {
+            ImGui::TextDisabled("Unbanded lone individual.");
+        }
     }
 
     ImGui::Separator();
     ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f}, "Kinship & Family");
     const KinshipRecord* kin{social.kinship(person_id)};
-    auto render_kin_row{[this, &engine, &people, &selected_person](const char* role,
-                                                                   PersonId rel_id, int btn_id) {
+    auto render_kin_row{[this, &engine, &director, &people, &selected_person,
+                         &selected_settlement](const char* role, PersonId rel_id, int btn_id) {
         if (!rel_id.is_valid()) {
             return;
         }
@@ -738,7 +1097,8 @@ void InspectorPanel::draw_person_social_tab(const SimEngine& engine, std::size_t
             ImGui::SameLine();
             ImGui::PushID(btn_id);
             if (ImGui::SmallButton("Inspect")) {
-                selected_person = rel_id;
+                select_and_focus_person(engine, director, rel_id, selected_person,
+                                        selected_settlement);
             }
             ImGui::PopID();
         } else {
@@ -775,7 +1135,8 @@ void InspectorPanel::draw_person_social_tab(const SimEngine& engine, std::size_t
         engine.resolve_person_name(link.target, m_sub_name_scratch);
         ImGui::PushID(static_cast<int>(i));
         if (ImGui::SmallButton(m_sub_name_scratch.c_str())) {
-            selected_person = link.target;
+            select_and_focus_person(engine, director, link.target, selected_person,
+                                    selected_settlement);
         }
         same_line_if_fits(220.0f);
         ImGui::TextWrapped("Aff %+.2f | Tru %+.2f | Fer %.2f | Rsp %+.2f",
@@ -831,8 +1192,21 @@ void InspectorPanel::draw_person_knowledge_tab(const SimEngine& engine, std::siz
         }
     }
 
+    const SettlementId settlement_id{people.settlement_ids()[dense_idx]};
     const BandId band_id{people.band_ids()[dense_idx]};
-    if (const BandData* band{engine.bands().try_get(band_id)}; band != nullptr) {
+    if (const SettlementData* settlement{engine.settlements().try_get(settlement_id)};
+        settlement != nullptr) {
+        ImGui::Separator();
+        ImGui::TextColored(ImVec4{0.94f, 0.80f, 0.36f, 1.0f},
+                           "Settlement Knowledge Union (%zu domains)",
+                           settlement->knowledge_union.size());
+        for (const KnowledgeEntry& entry : settlement->knowledge_union.entries()) {
+            const std::string_view d_name{reg.domain_name(entry.domain)};
+            const std::uint8_t lv{mastery_level_from_xp(entry.xp)};
+            draw_skill_progress_bar(d_name, lv, entry.xp, KNOWLEDGE_MAX_XP,
+                                    ImVec4{0.28f, 0.76f, 0.44f, 1.0f});
+        }
+    } else if (const BandData* band{engine.bands().try_get(band_id)}; band != nullptr) {
         ImGui::Separator();
         ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f},
                            "Band Knowledge Union (%zu domains)",
@@ -893,6 +1267,18 @@ void InspectorPanel::draw_tile_details(const SimEngine& engine, TileCoord tile) 
                        static_cast<double>(world.moisture(*norm)),
                        static_cast<double>(world.temperature(*norm)),
                        static_cast<double>(world.fertility(*norm)));
+
+    const SettlementId owner{world.settlement_owner(*norm)};
+    const StructureKind tile_struct{world.tile_structure(*norm)};
+    if (const SettlementData* s{engine.settlements().try_get(owner)}; s != nullptr) {
+        const std::string_view s_name{engine.name_table().resolve(s->name_id)};
+        ImGui::TextWrapped("Territory: %.*s | Structure: %s",
+                           static_cast<int>(s_name.size()),
+                           s_name.empty() ? "Settlement" : s_name.data(),
+                           structure_kind_name(tile_struct));
+    } else if (tile_struct != StructureKind::None) {
+        ImGui::TextWrapped("Structure: %s", structure_kind_name(tile_struct));
+    }
 }
 
 } // namespace sim::client

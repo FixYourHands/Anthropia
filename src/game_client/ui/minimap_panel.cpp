@@ -3,6 +3,7 @@
 #include "game_client/render/iso_camera.hpp"
 #include "game_client/render/iso_projection.hpp"
 #include "sim_core/agents/person_storage.hpp"
+#include "sim_core/social/settlement_storage.hpp"
 #include "sim_core/world/wildlife_storage.hpp"
 #include "sim_core/world/world_grid.hpp"
 
@@ -133,13 +134,35 @@ void MinimapPanel::rebuild_terrain_cache(const WorldGrid& world, MapMode map_mod
 
 void MinimapPanel::upload_composite_texture(IRenderBackend& backend, const WorldGrid& world,
                                             const PersonStorage& people,
-                                            const WildlifeStorage& wildlife) {
+                                            const WildlifeStorage& wildlife,
+                                            const SettlementStorage& settlements) {
     m_composite_pixels_rgba.resize(m_terrain_pixels_rgba.size());
     std::memcpy(m_composite_pixels_rgba.data(), m_terrain_pixels_rgba.data(),
                 m_terrain_pixels_rgba.size());
 
     const std::int32_t w{world.width()};
     const std::int32_t h{world.height()};
+
+    if (!settlements.empty()) {
+        for (std::int32_t gy{0}; gy < GRID_RES; ++gy) {
+            const std::int32_t ty{std::min(h - 1, (gy * h) / GRID_RES)};
+            for (std::int32_t gx{0}; gx < GRID_RES; ++gx) {
+                const std::int32_t tx{std::min(w - 1, (gx * w) / GRID_RES)};
+                if (world.settlement_owner(TileCoord{tx, ty}).is_valid()) {
+                    const std::size_t idx{
+                        (static_cast<std::size_t>(gy) * static_cast<std::size_t>(GRID_RES) +
+                         static_cast<std::size_t>(gx)) *
+                        4u};
+                    m_composite_pixels_rgba[idx + 0u] = static_cast<std::uint8_t>(
+                        (static_cast<std::uint16_t>(m_composite_pixels_rgba[idx + 0u]) + 236u) / 2u);
+                    m_composite_pixels_rgba[idx + 1u] = static_cast<std::uint8_t>(
+                        (static_cast<std::uint16_t>(m_composite_pixels_rgba[idx + 1u]) + 194u) / 2u);
+                    m_composite_pixels_rgba[idx + 2u] = static_cast<std::uint8_t>(
+                        (static_cast<std::uint16_t>(m_composite_pixels_rgba[idx + 2u]) + 72u) / 2u);
+                }
+            }
+        }
+    }
 
     const auto w_pos{wildlife.positions()};
     const auto w_kinds{wildlife.kinds()};
@@ -159,6 +182,14 @@ void MinimapPanel::upload_composite_texture(IRenderBackend& backend, const World
         stamp_pixel(m_composite_pixels_rgba, GRID_RES, w, h, p_pos[i], col);
     }
 
+    for (const SettlementData& s : settlements.settlements()) {
+        stamp_pixel(m_composite_pixels_rgba, GRID_RES, w, h, s.center_pos,
+                    ColorRgba{252u, 214u, 78u, 255u});
+        stamp_pixel(m_composite_pixels_rgba, GRID_RES, w, h,
+                    TileCoord{std::min(w - 1, s.center_pos.x + 1), s.center_pos.y},
+                    ColorRgba{252u, 214u, 78u, 255u});
+    }
+
     if (!m_texture.is_valid()) {
         m_texture =
             backend.create_rgba_texture(GRID_RES, GRID_RES, m_composite_pixels_rgba.data());
@@ -167,11 +198,12 @@ void MinimapPanel::upload_composite_texture(IRenderBackend& backend, const World
     }
     m_cached_pop_count = people.size();
     m_cached_wildlife_count = wildlife.size();
+    m_cached_settlement_count = settlements.size();
 }
 
 void MinimapPanel::draw(IRenderBackend& backend, const WorldGrid& world,
                         const PersonStorage& people, const WildlifeStorage& wildlife,
-                        IsoCamera& camera, MapMode map_mode,
+                        const SettlementStorage& settlements, IsoCamera& camera, MapMode map_mode,
                         std::optional<PersonId> selected_person, bool& visible) {
     if (!visible) {
         return;
@@ -188,9 +220,10 @@ void MinimapPanel::draw(IRenderBackend& backend, const WorldGrid& world,
     const bool entities_stale{terrain_stale || !m_texture.is_valid() ||
                               m_cached_pop_count != people.size() ||
                               m_cached_wildlife_count != wildlife.size() ||
+                              m_cached_settlement_count != settlements.size() ||
                               (m_last_refresh_frame % ENTITY_REFRESH_FRAMES) == 0u};
     if (entities_stale) {
-        upload_composite_texture(backend, world, people, wildlife);
+        upload_composite_texture(backend, world, people, wildlife, settlements);
     }
 
     const ImGuiViewport* viewport{ImGui::GetMainViewport()};

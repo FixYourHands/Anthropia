@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sim_core/core/sim_types.hpp"
+#include "sim_core/world/world_grid.hpp"
 
 #include <cstdint>
 #include <random>
@@ -32,7 +33,8 @@ enum class FamilyNameSource : std::uint8_t {
     HigherStatusParent,
     Patronymic,
     Matronymic,
-    Bilateral
+    Bilateral,
+    Toponymic
 };
 
 /// Rule governing how a child acquires a middle name token.
@@ -74,6 +76,7 @@ public:
     static constexpr std::uint8_t RULE_TWO_PART_FAMILY_FIRST{3u};
     static constexpr std::uint8_t RULE_TWO_PART_PATRONYMIC{4u};
     static constexpr std::uint8_t RULE_THREE_PART{5u};
+    static constexpr std::uint8_t RULE_TWO_PART_TOPONYMIC{6u};
 
     NameTable();
 
@@ -97,12 +100,22 @@ public:
     [[nodiscard]] NameTokens inherit_offspring_names(
         const NameTokens& parent_a, BiologicalSex sex_a, float status_a,
         const NameTokens& parent_b, BiologicalSex sex_b, float status_b,
-        BiologicalSex child_sex, std::uint8_t household_rule_id, std::mt19937_64& rng);
+        BiologicalSex child_sex, std::uint8_t household_rule_id, std::mt19937_64& rng,
+        std::uint32_t settlement_name_id = EMPTY_TOKEN_ID);
 
     /// Generates an interned Band name ID (e.g., "Stone Band") from a founder's roots.
     [[nodiscard]] std::uint32_t generate_band_name(std::uint32_t founder_family_id,
                                                    std::uint32_t founder_given_id,
                                                    std::mt19937_64& rng);
+
+    /// Generates an interned Tier 2 Settlement name ID from geography, biome, and founder roots.
+    [[nodiscard]] std::uint32_t generate_settlement_name(std::uint32_t founder_family_id,
+                                                         std::uint32_t founder_given_id,
+                                                         BiomeType biome, bool near_river,
+                                                         std::mt19937_64& rng);
+
+    /// Interns a toponymic surname (e.g., "of Riverford") from a Settlement name ID.
+    [[nodiscard]] std::uint32_t make_toponymic_surname(std::uint32_t settlement_name_id);
 
     /// Formats a full display name lazily into out (reusing out's capacity).
     void format_name(const NameTokens& tokens, std::string& out) const;
@@ -130,6 +143,7 @@ private:
     std::vector<std::uint32_t> m_male_given_ids{};
     std::vector<std::uint32_t> m_family_root_ids{};
     std::vector<std::uint32_t> m_band_suffix_ids{};
+    std::vector<std::uint32_t> m_settlement_suffix_ids{};
     std::string m_compound_scratch{};
 };
 

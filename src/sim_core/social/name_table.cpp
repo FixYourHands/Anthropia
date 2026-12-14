@@ -32,6 +32,10 @@ constexpr std::array<std::string_view, 4> BAND_SUFFIXES{{
     "Band", "Clan", "Kin", "Hearth"
 }};
 
+constexpr std::array<std::string_view, 8> SETTLEMENT_SUFFIXES{{
+    "ford", "stead", "haven", "vale", "hollow", "crossing", "hold", "field"
+}};
+
 constexpr std::array<std::string_view, 6> EPITHET_SEEDS{{
     "the Swift", "the Bold", "the Wise", "the Red", "Stonehand", "Pathfinder"
 }};
@@ -86,6 +90,9 @@ NameTable::NameTable() {
     m_rules.push_back(NamingRule{
         NameStructure::ThreePart, NameOrder::GivenFirst, FamilyNameSource::Patrilineal,
         MiddleNameSource::OtherParentClan});
+    m_rules.push_back(NamingRule{
+        NameStructure::TwoPart, NameOrder::GivenFirst, FamilyNameSource::Toponymic,
+        MiddleNameSource::None});
 
     seed_default_pools();
 }
@@ -109,6 +116,11 @@ void NameTable::seed_default_pools() {
     m_band_suffix_ids.reserve(BAND_SUFFIXES.size());
     for (const std::string_view s : BAND_SUFFIXES) {
         m_band_suffix_ids.push_back(intern(s));
+    }
+
+    m_settlement_suffix_ids.reserve(SETTLEMENT_SUFFIXES.size());
+    for (const std::string_view s : SETTLEMENT_SUFFIXES) {
+        m_settlement_suffix_ids.push_back(intern(s));
     }
 
     for (const std::string_view s : EPITHET_SEEDS) {
@@ -199,7 +211,7 @@ NameTokens NameTable::generate_person_names(BiologicalSex sex, std::uint8_t nami
 NameTokens NameTable::inherit_offspring_names(
     const NameTokens& parent_a, BiologicalSex sex_a, float status_a, const NameTokens& parent_b,
     BiologicalSex sex_b, float status_b, BiologicalSex child_sex, std::uint8_t household_rule_id,
-    std::mt19937_64& rng) {
+    std::mt19937_64& rng, std::uint32_t settlement_name_id) {
     const std::uint8_t clamped_rule{
         household_rule_id < m_rules.size() ? household_rule_id : RULE_MONONYM};
     const NamingRule active_rule{m_rules[clamped_rule]};
@@ -273,6 +285,13 @@ NameTokens NameTable::inherit_offspring_names(
         }
         break;
     }
+    case FamilyNameSource::Toponymic:
+        if (settlement_name_id != EMPTY_TOKEN_ID) {
+            child.family_name_id = make_toponymic_surname(settlement_name_id);
+        } else {
+            child.family_name_id = fallback_family(father->family_name_id, mother->family_name_id);
+        }
+        break;
     }
 
     if (active_rule.structure == NameStructure::ThreePart) {
@@ -316,6 +335,72 @@ std::uint32_t NameTable::generate_band_name(std::uint32_t founder_family_id,
     m_compound_scratch.assign(root);
     m_compound_scratch.push_back(' ');
     m_compound_scratch.append(suffix);
+    return intern(m_compound_scratch);
+}
+
+std::uint32_t NameTable::generate_settlement_name(std::uint32_t founder_family_id,
+                                                  std::uint32_t founder_given_id, BiomeType biome,
+                                                  bool near_river, std::mt19937_64& rng) {
+    std::string_view root{};
+    if (near_river) {
+        root = "River";
+    } else {
+        switch (biome) {
+        case BiomeType::Forest:
+            root = "Oak";
+            break;
+        case BiomeType::Grassland:
+            root = "Meadow";
+            break;
+        case BiomeType::Savanna:
+            root = "Sun";
+            break;
+        case BiomeType::Tundra:
+            root = "Frost";
+            break;
+        case BiomeType::Mountain:
+            root = "Crag";
+            break;
+        case BiomeType::Desert:
+            root = "Amber";
+            break;
+        case BiomeType::River:
+            root = "Brook";
+            break;
+        case BiomeType::Ocean:
+        case BiomeType::Count:
+            root = "Haven";
+            break;
+        }
+    }
+
+    // Mix founder clan/given roots ~40% of the time for lineage-flavored place names.
+    std::uniform_int_distribution<std::size_t> mode_dist{0u, 9u};
+    if (mode_dist(rng) < 4u) {
+        const std::string_view fam_root{resolve(founder_family_id)};
+        const std::string_view given_root{resolve(founder_given_id)};
+        if (!fam_root.empty()) {
+            root = fam_root;
+        } else if (!given_root.empty()) {
+            root = given_root;
+        }
+    }
+
+    std::uniform_int_distribution<std::size_t> suf_dist{0u, m_settlement_suffix_ids.size() - 1u};
+    const std::string_view suffix{resolve(m_settlement_suffix_ids[suf_dist(rng)])};
+
+    m_compound_scratch.assign(root);
+    m_compound_scratch.append(suffix);
+    return intern(m_compound_scratch);
+}
+
+std::uint32_t NameTable::make_toponymic_surname(std::uint32_t settlement_name_id) {
+    const std::string_view place{resolve(settlement_name_id)};
+    if (place.empty()) {
+        return EMPTY_TOKEN_ID;
+    }
+    m_compound_scratch.assign("of ");
+    m_compound_scratch.append(place);
     return intern(m_compound_scratch);
 }
 

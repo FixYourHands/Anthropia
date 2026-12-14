@@ -50,6 +50,8 @@ int main(int argc, char** argv) {
 
     std::cout << "sim_cli completed " << engine.tick() << " ticks (population="
               << engine.people().size() << ", wildlife=" << engine.wildlife().size()
+              << ", bands=" << engine.bands().size()
+              << ", settlements=" << engine.settlements().size()
               << ", chunk_occupants=" << engine.chunk_grid().total_occupants() << ")\n";
     return 0;
 }

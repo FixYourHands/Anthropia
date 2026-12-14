@@ -5,7 +5,7 @@ Models gradual, decentralized learning from ground zero (or basic survival insti
 
 ## Core Data & Mechanics
 - **Domains & Mastery XP (`0.0` to `100.0`):**
-  - Each domain (`Agriculture`, `Toolmaking`, `Firecraft`, `Construction`, `Medicine`, `Writing`, `Metallurgy`, `Governance`, `Computing`, etc.) unlocks tiered capabilities at thresholds (e.g., `Agriculture Lv 1` at `10 XP` = single-tile planting; `Lv 2` at `35 XP` = irrigation; `Lv 3` at `75 XP` = crop rotation).
+  - Each domain (`Agriculture`, `Toolmaking`, `Firecraft`, `PrimitiveConstruction`, `Medicine`, `Writing`, `Metallurgy`, `Governance`, `Computing`, etc.) unlocks tiered capabilities at thresholds (e.g., `Agriculture Lv 1` at `10 XP` = founding gate & `CropPlot` planting/harvesting; `Lv 2` at `35 XP` = improved yield & moisture resilience; `Lv 3` at `75 XP` = fertility-preserving crop rotation; `PrimitiveConstruction Lv 1` at `10 XP` = founding gate & `Hearth`/`Hut`/`Granary`/`Workshop` construction).
 - **Starting Presets:**
   - **Basic Instincts (First Focus):** Starter survival domains begin at `Lv 1`.
   - **Zero Knowledge:** All domains begin at `0.0 XP`; survival requires Curiosity-driven trial-and-error and observation.
@@ -22,12 +22,14 @@ Models gradual, decentralized learning from ground zero (or basic survival insti
 - **Social (`social_and_hierarchy.md`):** Settlement & Polity tiers track aggregate knowledge histograms and libraries/media infrastructure.
 - **Notoriety & Renown ([notoriety_and_reputation.md](notoriety_and_reputation.md)):** High Mastery XP, discoveries, and authored books raise `Scholarly` notoriety; `RecognitionScope` spreads along Oral $\rightarrow$ Books $\rightarrow$ Mass Media $\rightarrow$ Internet channels, unlocking `Teach` attraction and foreign poaching (peaceful recruitment offers first, escalating to raids/abduction on refusal).
 - **Communication & Media ([communication_and_media.md](communication_and_media.md)):** Gates `Tier 0–7` communication channels (gestures/speech $\rightarrow$ `Writing` letters $\rightarrow$ `Postal`/`Print` $\rightarrow$ `Telegraph`/`Radio`/`Internet`), enforces `Writing` literacy / `scribe_archivist` requirements, and ties transmission speed to active physical infrastructure.
+- **Crisis & Collapse ([crisis_and_collapse.md](crisis_and_collapse.md)):** Specialist mortality, foreign brain drain, and library destruction cause Dark Age knowledge loss, while surviving `Book`s and ruins speed later rediscovery.
 
 ## Implementation Checklist
 - [ ] Data-driven `knowledge.json` schema (domains, thresholds, prerequisites, materials)
-- [ ] Person `KnowledgeMap` + practice XP drip + Curiosity `Experiment` action
-- [ ] Face-to-face `Teach` and passive `Observe` actions
-- [ ] `Book` artifact & Library storage (Phase 3)
+- [x] Person `KnowledgeMap` + practice XP drip + Curiosity `Experiment` action
+- [x] Face-to-face `Teach` and passive `Observe` actions
+- [x] **Phase 3A:** `Agriculture` (`CropPlot` lifecycle + `Lv 3` fertility preservation) and `PrimitiveConstruction` (`Hearth`/`Hut`/`Granary`/`Workshop`) execution gates
+- [ ] `Book` artifact & Library storage (Phase 3B+)
 - [ ] Mass Media & Internet macro diffusion hooks (Phase 5)
 
 ## Brainstorm Notes

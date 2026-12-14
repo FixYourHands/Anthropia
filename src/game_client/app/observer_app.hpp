@@ -47,6 +47,7 @@ private:
     MinimapPanel m_minimap{};
     DirectorState m_director{};
     std::optional<PersonId> m_selected_person{};
+    std::optional<SettlementId> m_selected_settlement{};
     std::optional<TileCoord> m_selected_tile{};
     float m_tick_accumulator{0.0f};
     std::uint64_t m_spawn_counter{0u};

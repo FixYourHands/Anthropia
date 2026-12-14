@@ -11,7 +11,7 @@ Governs how individuals (`Person`), families/dynasties, gangs, and places (`Sett
 Rather than relying solely on fixed static lists that repeat or freeze across millennia, each `LanguageId` ([culture.md](culture.md)) combines two inputs:
 - **Curated Seed Banks (`data/names.json`):** Starter cultures can specify curated given names, clan roots, and meaningful morphemes (e.g., *Stone*, *River*, *Wolf*, *Iron*, *Sun*) tagged by Era flavor—early Era bands favor nature/animal roots, while later Eras unlock occupational, urban, and abstract virtue names.
 - **Phonetic & Syllable Grammar:** Each `LanguageId` defines consonant/vowel weights, syllable templates (`CV`, `CVC`, `VCV`), and gender/status suffixes. When a `Band` or `Polity` splits and `LanguageId` diverges over generations, mutating a few consonant/vowel probabilities automatically produces distinct-yet-related daughter-dialect names (*Kaelen* $\rightarrow$ *Gaelar* / *Kalin*).
-- **Settlement & Polity Place Naming:** Uses the founding culture's `LanguageId` phonology combined with geography or founder morphemes (*"Kael's Ford"*, *"Ironhold"*), with optional drift or renaming on conquest.
+- **Settlement & Polity Place Naming:** Uses the founding culture's `LanguageId` phonology combined with geography, biome/river context, or founder morphemes (*"Riverford"*, *"Kael's Stead"*, *"Oakvale"*), with optional drift or renaming on conquest. `NameTable::generate_settlement_name()` interns Tier 2 place names deterministically, and `FamilyNameSource::Toponymic` lets un-clanned settlers adopt their settlement's root surname.
 
 ### 2. Layer 2 — Cultural `NamingRule` Grammar & Offspring Inheritance
 Every `CultureId` (and optional `SubcultureOverlay` for noble houses, religious orders, or street gangs) defines a compact POD `NamingRule`:
@@ -58,8 +58,9 @@ Every `CultureId` (and optional `SubcultureOverlay` for noble houses, religious 
 ---
 
 ## Implementation Checklist
-- [ ] **Phase 2:** Interned `NameTable` + compact `NameToken` SoA columns in `PersonStorage`, `data/names.json` seed banks, `Mononym` / `TwoPart` / `ThreePart` `NamingRule`s, and offspring inheritance
-- [ ] **Phase 3:** `LanguageId` syllable/morpheme generator, mixed-culture household rules, `Toponymic`/occupational surnames, `Gang` aliases, and `Settlement` naming
+- [x] **Phase 2:** Interned `NameTable` + compact `NameToken` SoA columns in `PersonStorage`, `data/names.json` seed banks, `Mononym` / `TwoPart` / `ThreePart` `NamingRule`s, and offspring inheritance
+- [x] **Phase 3A:** `NameTable::generate_settlement_name()` + `FamilyNameSource::Toponymic` (`RULE_TWO_PART_TOPONYMIC`) for headless `Settlement` naming and settler naturalization
+- [ ] **Phase 3B+:** `LanguageId` syllable/morpheme generator, mixed-culture household rules, occupational surnames, and `Gang` aliases
 - [ ] **Phase 4:** Hybrid LOD `family_name_id` frequency conservation across `Dehydrate`/`Hydrate` + `LanguageId` phonetic drift on `Band` splits
 - [ ] **Phase 5:** `Notoriety` `Tier 2+` epithets and `Authority` Tier 3 `regnal_numeral` tracking for ruling dynasties
 

@@ -169,7 +169,8 @@ public:
         NameTable* name_table = nullptr, float status_a = 0.0f, float status_b = 0.0f,
         const KnowledgeRegistry* knowledge_reg = nullptr,
         KnowledgePreset knowledge_preset = KnowledgePreset::BasicInstincts,
-        std::uint64_t entry_tick = 0u);
+        std::uint64_t entry_tick = 0u,
+        std::uint32_t settlement_name_id = NameTable::EMPTY_TOKEN_ID);
 
     /// Removes a person via swap-and-pop across all SoA arrays, invalidating stale handles.
     bool despawn(PersonId id) noexcept;
@@ -208,7 +209,10 @@ public:
     [[nodiscard]] ActionId evaluate_utility_action(std::size_t dense_idx, bool threat_nearby,
                                                    bool food_nearby, bool water_nearby,
                                                    bool shelter_nearby,
-                                                   bool can_teach_nearby = false) const noexcept;
+                                                   bool can_teach_nearby = false,
+                                                   bool can_farm_nearby = false,
+                                                   bool can_gather_material_nearby = false,
+                                                   bool can_build_now = true) const noexcept;
 
     /// Computes an on-demand explanation for the UI inspector (never call in hot tick loops).
     [[nodiscard]] std::optional<DecisionExplanation> explain_decision(
@@ -250,6 +254,9 @@ public:
     }
     [[nodiscard]] std::span<const MemoryRingBuffer> memories() const noexcept { return m_memories; }
     [[nodiscard]] std::span<const BandId> band_ids() const noexcept { return m_band_ids; }
+    [[nodiscard]] std::span<const SettlementId> settlement_ids() const noexcept {
+        return m_settlement_ids;
+    }
     [[nodiscard]] std::span<const KnowledgeMap> knowledge() const noexcept { return m_knowledge; }
     [[nodiscard]] std::span<const std::uint32_t> given_name_ids() const noexcept {
         return m_given_name_ids;
@@ -278,6 +285,7 @@ public:
     bool set_age(PersonId id, float age_years) noexcept;
     bool set_trait(PersonId id, TraitId trait, float value) noexcept;
     bool set_band(PersonId id, BandId band_id) noexcept;
+    bool set_settlement(PersonId id, SettlementId settlement_id) noexcept;
     bool set_name_tokens(PersonId id, const NameTokens& tokens) noexcept;
     bool add_knowledge_xp(PersonId id, KnowledgeDomain domain, float delta_xp);
     [[nodiscard]] KnowledgeMap* knowledge_mut(PersonId id) noexcept;
@@ -327,8 +335,9 @@ private:
     std::vector<std::uint8_t> m_regnal_numerals{};
     std::vector<std::uint8_t> m_naming_rule_ids{};
 
-    // Tier 1 Civic Residency
+    // Tier 1 & Tier 2 Civic Residency (mutually exclusive)
     std::vector<BandId> m_band_ids{};
+    std::vector<SettlementId> m_settlement_ids{};
 
     // Layer 1: Cold cognitive archetype (1 byte/person)
     std::vector<CognitiveType> m_cognitive_types{};

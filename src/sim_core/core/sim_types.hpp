@@ -41,6 +41,27 @@ enum class BiologicalSex : std::uint8_t {
     Male = 1
 };
 
+/// Resource types stored in Tier 2 Settlement stockpiles.
+enum class SettlementResource : std::uint8_t {
+    Food = 0,
+    Timber,
+    Stone,
+    Flint,
+    Clay,
+    Count
+};
+
+/// Permanent and early-era settlement structures placed on WorldGrid tiles.
+enum class StructureKind : std::uint8_t {
+    None = 0,
+    Hearth,
+    Hut,
+    Granary,
+    CropPlot,
+    Workshop,
+    Count
+};
+
 /// Discrete 2D world tile coordinate.
 struct TileCoord {
     std::int32_t x{0};

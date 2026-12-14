@@ -216,7 +216,91 @@ TEST_CASE("Phase 2 multi-tick loop: Bands form, couples pair & reproduce determi
 
     CHECK(engine_a.people().size() == engine_b.people().size());
     CHECK(engine_a.people().size() > 16u);
-    CHECK(engine_a.bands().size() >= 1u);
+    CHECK((engine_a.bands().size() + engine_a.settlements().size()) >= 1u);
     CHECK(engine_a.bands().size() == engine_b.bands().size());
+    CHECK(engine_a.settlements().size() == engine_b.settlements().size());
     CHECK(engine_a.chunk_grid().total_occupants() == engine_a.people().size());
+}
+
+TEST_CASE("Phase 3A: Band founds Tier 2 Settlement, migrates residency, builds, farms, and cleans up") {
+    const sim::SimConfig cfg{3030u, 64, 64, false, 0.25f};
+    sim::SimEngine engine_a{cfg};
+    sim::SimEngine engine_b{cfg};
+
+    auto setup_valley{[](sim::SimEngine& eng) {
+        for (std::int32_t y{0}; y < 64; ++y) {
+            for (std::int32_t x{0}; x < 64; ++x) {
+                const sim::TileCoord tile{x, y};
+                if (x == 32) {
+                    (void)eng.world_mut().set_biome(tile, sim::BiomeType::River);
+                    (void)eng.world_mut().set_mineral(tile, sim::ResourceKind::Clay);
+                } else if (x < 24) {
+                    (void)eng.world_mut().set_biome(tile, sim::BiomeType::Forest);
+                } else {
+                    (void)eng.world_mut().set_biome(tile, sim::BiomeType::Grassland);
+                }
+            }
+        }
+        (void)eng.world_mut().set_mineral(sim::TileCoord{27, 29}, sim::ResourceKind::Stone);
+        (void)eng.world_mut().set_mineral(sim::TileCoord{28, 29}, sim::ResourceKind::Flint);
+
+        for (std::size_t i{0u}; i < 8u; ++i) {
+            const sim::PersonId pid{eng.spawn_person(sim::PersonSpawnDesc{
+                sim::TileCoord{28 + static_cast<std::int32_t>(i % 3u),
+                               28 + static_cast<std::int32_t>(i / 3u)},
+                static_cast<sim::CognitiveType>(i % sim::COGNITIVE_TYPE_COUNT),
+                (i % 2u == 0u) ? sim::BiologicalSex::Female : sim::BiologicalSex::Male,
+                24.0f,
+                0.05f,
+                sim::NameTable::RULE_TWO_PART_TOPONYMIC
+            })};
+            if (i < 3u) {
+                (void)eng.people_mut().add_knowledge_xp(pid, sim::KnowledgeDomain::Agriculture, 15.0f);
+                (void)eng.people_mut().add_knowledge_xp(
+                    pid, sim::KnowledgeDomain::PrimitiveConstruction, 15.0f);
+            }
+        }
+    }};
+
+    setup_valley(engine_a);
+    setup_valley(engine_b);
+
+    // Step 12 ticks: Band forms on tick 4 and founds a Tier 2 Settlement cleanly.
+    engine_a.step(12u);
+    engine_b.step(12u);
+
+    REQUIRE(engine_a.settlements().size() == 1u);
+    REQUIRE(engine_b.settlements().size() == 1u);
+    CHECK(engine_a.bands().empty());
+
+    const sim::SettlementData& s_a{engine_a.settlements().settlements()[0]};
+    const sim::SettlementData& s_b{engine_b.settlements().settlements()[0]};
+    CHECK(engine_a.name_table().resolve(s_a.name_id) ==
+          engine_b.name_table().resolve(s_b.name_id));
+    CHECK_FALSE(engine_a.name_table().resolve(s_a.name_id).empty());
+    CHECK(s_a.residents.size() == 8u);
+    CHECK(s_a.leader_id.is_valid());
+    CHECK(engine_a.world().settlement_owner(s_a.center_pos) == s_a.id);
+    CHECK(engine_a.world().tile_structure(s_a.center_pos) == sim::StructureKind::Hearth);
+
+    for (std::size_t i{0u}; i < engine_a.people().size(); ++i) {
+        CHECK_FALSE(engine_a.people().band_ids()[i].is_valid());
+        CHECK(engine_a.people().settlement_ids()[i] == s_a.id);
+    }
+
+    // Step further so residents gather materials, construct buildings/crops, and farm.
+    engine_a.step(240u);
+    const sim::SettlementData* s_after{engine_a.settlements().try_get(s_a.id)};
+    REQUIRE(s_after != nullptr);
+    const float total_materials{s_after->stockpile.timber + s_after->stockpile.stone +
+                                s_after->stockpile.flint + s_after->stockpile.clay};
+    CHECK((total_materials > 0.0f || s_after->structures.size() > 1u));
+
+    // Despawning all residents cleans up SettlementStorage and WorldGrid territory.
+    std::vector<sim::PersonId> all_ids{engine_a.people().ids().begin(), engine_a.people().ids().end()};
+    for (const sim::PersonId pid : all_ids) {
+        CHECK(engine_a.despawn_person(pid));
+    }
+    CHECK(engine_a.settlements().empty());
+    CHECK(engine_a.world().is_territory_clear(s_a.center_pos, 6));
 }

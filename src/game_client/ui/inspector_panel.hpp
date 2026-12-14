@@ -41,17 +41,21 @@ struct DirectorState {
     MapMode map_mode{MapMode::Terrain};
     int spawn_cognitive_type_idx{-1};
     bool follow_selected{false};
+    bool highlight_group{false};
     bool show_effective_traits{true};
     bool show_minimap{true};
+    std::optional<TileCoord> request_focus_tile{};
 };
 
-/// Dear ImGui Observer toolbar, Director brush controls, and Person Inspector panel.
+/// Dear ImGui Observer toolbar, Director brush controls, and Person/Settlement Inspector panel.
 class InspectorPanel final {
 public:
     /// Draws all Observer/Director ImGui windows for the current frame.
     void draw(SimEngine& engine, DirectorState& director,
-              std::optional<PersonId>& selected_person, std::optional<TileCoord> selected_tile,
-              SemanticZoomTier zoom_tier, std::int32_t fps, std::size_t visible_chunks);
+              std::optional<PersonId>& selected_person,
+              std::optional<SettlementId>& selected_settlement,
+              std::optional<TileCoord> selected_tile, SemanticZoomTier zoom_tier,
+              std::int32_t fps, std::size_t visible_chunks);
 
 private:
     void draw_observer_toolbar(const SimEngine& engine, DirectorState& director,
@@ -59,13 +63,21 @@ private:
                                std::size_t visible_chunks);
     void draw_inspector_window(SimEngine& engine, DirectorState& director,
                                std::optional<PersonId>& selected_person,
+                               std::optional<SettlementId>& selected_settlement,
                                std::optional<TileCoord> selected_tile);
+    void draw_settlement_inspector(const SimEngine& engine, DirectorState& director,
+                                   SettlementId settlement_id,
+                                   std::optional<PersonId>& selected_person,
+                                   std::optional<SettlementId>& selected_settlement,
+                                   std::optional<TileCoord> selected_tile);
     void draw_person_overview_tab(const SimEngine& engine, std::size_t dense_idx,
                                   PersonId person_id);
     void draw_person_personality_tab(const SimEngine& engine, DirectorState& director,
                                      std::size_t dense_idx);
-    void draw_person_social_tab(const SimEngine& engine, std::size_t dense_idx,
-                                PersonId person_id, std::optional<PersonId>& selected_person);
+    void draw_person_social_tab(const SimEngine& engine, DirectorState& director,
+                                std::size_t dense_idx, PersonId person_id,
+                                std::optional<PersonId>& selected_person,
+                                std::optional<SettlementId>& selected_settlement);
     void draw_person_knowledge_tab(const SimEngine& engine, std::size_t dense_idx);
     void draw_person_memory_and_tile_tab(const SimEngine& engine, std::size_t dense_idx,
                                          TileCoord person_pos,

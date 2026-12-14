@@ -5,7 +5,10 @@
 #include <array>
 
 TEST_CASE("Utility AI matrix size and quadratic urgency curve") {
-    CHECK(sizeof(sim::TRAIT_ACTION_WEIGHTS) == 1088);
+    CHECK(sizeof(sim::TRAIT_ACTION_WEIGHTS) == 1216);
+    CHECK(sim::ACTION_COUNT == 19u);
+    CHECK(sim::action_name(sim::ActionId::Farm) == "Farm");
+    CHECK(sim::action_name(sim::ActionId::GatherMaterial) == "GatherMaterial");
     CHECK(sim::quadratic_urgency(0.1f) == doctest::Approx(0.01f));
     CHECK(sim::quadratic_urgency(0.9f) == doctest::Approx(0.81f));
     CHECK(sim::quadratic_urgency(1.5f) == doctest::Approx(1.0f));
