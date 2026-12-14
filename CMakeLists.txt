@@ -46,13 +46,16 @@ if(MINGW)
     target_link_options(sim_cli PRIVATE -static)
 endif()
 
+if(SOCIETY_SIM_BUILD_TESTS OR SOCIETY_SIM_BUILD_CLIENT)
+    set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL
+        "Avoid network checks once dependencies are populated")
+    include(FetchContent)
+endif()
+
 if(SOCIETY_SIM_BUILD_TESTS)
     include(CTest)
     enable_testing()
 
-    set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL
-        "Avoid network checks once dependencies are populated")
-    include(FetchContent)
     FetchContent_Declare(
         doctest
         GIT_REPOSITORY https://github.com/doctest/doctest.git
@@ -80,4 +83,74 @@ if(SOCIETY_SIM_BUILD_TESTS)
         target_link_options(sim_core_tests PRIVATE -static)
     endif()
     add_test(NAME sim_core_tests COMMAND sim_core_tests)
+endif()
+
+if(SOCIETY_SIM_BUILD_CLIENT)
+    set(BUILD_EXAMPLES OFF CACHE BOOL "Build raylib examples" FORCE)
+    set(BUILD_TESTING OFF CACHE BOOL "Build third-party tests" FORCE)
+
+    FetchContent_Declare(
+        raylib
+        GIT_REPOSITORY https://github.com/raysan5/raylib.git
+        GIT_TAG 5.5
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_Declare(
+        imgui
+        GIT_REPOSITORY https://github.com/ocornut/imgui.git
+        GIT_TAG v1.92.7
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_Declare(
+        rlimgui
+        GIT_REPOSITORY https://github.com/raylib-extras/rlImGui.git
+        GIT_TAG Raylib_5_5
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(raylib imgui rlimgui)
+
+    add_library(imgui STATIC
+        ${imgui_SOURCE_DIR}/imgui.cpp
+        ${imgui_SOURCE_DIR}/imgui_draw.cpp
+        ${imgui_SOURCE_DIR}/imgui_tables.cpp
+        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(imgui
+        SYSTEM PUBLIC
+            ${imgui_SOURCE_DIR}
+    )
+
+    add_library(rlimgui STATIC
+        ${rlimgui_SOURCE_DIR}/rlImGui.cpp
+    )
+    target_include_directories(rlimgui
+        SYSTEM PUBLIC
+            ${rlimgui_SOURCE_DIR}
+    )
+    target_compile_definitions(rlimgui PUBLIC NO_FONT_AWESOME)
+    target_link_libraries(rlimgui PUBLIC raylib imgui)
+
+    add_executable(game_client
+        src/game_client/main.cpp
+        src/game_client/app/observer_app.cpp
+        src/game_client/render/iso_camera.cpp
+        src/game_client/render/raylib_render_backend.cpp
+        src/game_client/render/world_renderer.cpp
+        src/game_client/ui/inspector_panel.cpp
+    )
+    target_include_directories(game_client
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(game_client
+        PRIVATE
+            sim_core
+            sim_strict_warnings
+            raylib
+            imgui
+            rlimgui
+    )
+    if(MINGW)
+        target_link_options(game_client PRIVATE -static)
+    endif()
 endif()
