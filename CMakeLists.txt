@@ -28,6 +28,7 @@ add_library(sim_core STATIC
     src/sim_core/agents/person_storage.cpp
     src/sim_core/sim_engine.cpp
     src/sim_core/world/chunk_grid.cpp
+    src/sim_core/world/world_grid.cpp
 )
 target_include_directories(sim_core
     PUBLIC
@@ -66,6 +67,7 @@ if(SOCIETY_SIM_BUILD_TESTS)
         tests/test_sim_engine.cpp
         tests/test_slot_map.cpp
         tests/test_utility_ai.cpp
+        tests/test_world_grid.cpp
     )
     target_link_libraries(sim_core_tests
         PRIVATE

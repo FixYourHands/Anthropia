@@ -1,0 +1,515 @@
+#include "sim_core/world/world_grid.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <random>
+
+namespace sim {
+
+namespace {
+
+[[nodiscard]] std::int32_t positive_mod(std::int32_t value, std::int32_t divisor) noexcept {
+    const std::int32_t rem{value % divisor};
+    return rem < 0 ? rem + divisor : rem;
+}
+
+[[nodiscard]] std::uint64_t hash_2d(std::int32_t x, std::int32_t y, std::uint64_t seed) noexcept {
+    std::uint64_t h{seed ^ (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) *
+                            0x9E3779B185EBCA87ull)};
+    h ^= static_cast<std::uint64_t>(static_cast<std::uint32_t>(y)) * 0xC2B2AE3D27D4EB4Full;
+    h ^= h >> 33u;
+    h *= 0xFF51AFD7ED558CCDull;
+    h ^= h >> 33u;
+    h *= 0xC4CEB9FE1A85EC53ull;
+    h ^= h >> 33u;
+    return h;
+}
+
+[[nodiscard]] float hash_unit(std::int32_t x, std::int32_t y, std::uint64_t seed) noexcept {
+    const std::uint64_t bits{hash_2d(x, y, seed) >> 40u};
+    return static_cast<float>(bits) / static_cast<float>(1ull << 24u);
+}
+
+[[nodiscard]] float smoothstep(float t) noexcept {
+    return t * t * (3.0f - (2.0f * t));
+}
+
+[[nodiscard]] float lerp(float a, float b, float t) noexcept {
+    return a + (t * (b - a));
+}
+
+[[nodiscard]] float value_noise_2d(float fx, float fy, std::uint64_t seed,
+                                   std::int32_t period_x) noexcept {
+    const std::int32_t ix{static_cast<std::int32_t>(std::floor(fx))};
+    const std::int32_t iy{static_cast<std::int32_t>(std::floor(fy))};
+    const float tx{smoothstep(fx - static_cast<float>(ix))};
+    const float ty{smoothstep(fy - static_cast<float>(iy))};
+
+    const std::int32_t x0{period_x > 0 ? positive_mod(ix, period_x) : ix};
+    const std::int32_t x1{period_x > 0 ? positive_mod(ix + 1, period_x) : (ix + 1)};
+
+    const float c00{hash_unit(x0, iy, seed)};
+    const float c10{hash_unit(x1, iy, seed)};
+    const float c01{hash_unit(x0, iy + 1, seed)};
+    const float c11{hash_unit(x1, iy + 1, seed)};
+
+    return lerp(lerp(c00, c10, tx), lerp(c01, c11, tx), ty);
+}
+
+[[nodiscard]] float fbm_2d(float x, float y, std::uint64_t seed, std::int32_t base_period_x) {
+    float sum{0.0f};
+    float amp{0.55f};
+    float freq{1.0f};
+    float norm{0.0f};
+    for (int oct{0}; oct < 4; ++oct) {
+        const std::int32_t period{base_period_x > 0
+                                      ? (base_period_x * static_cast<std::int32_t>(freq))
+                                      : 0};
+        sum += amp * value_noise_2d(x * freq, y * freq, seed + static_cast<std::uint64_t>(oct),
+                                    period);
+        norm += amp;
+        amp *= 0.5f;
+        freq *= 2.0f;
+    }
+    return clamp_unit(sum / norm);
+}
+
+[[nodiscard]] BiomeType classify_biome(float elev, float moist, float temp) noexcept {
+    if (elev < 0.28f) {
+        return BiomeType::Ocean;
+    }
+    if (elev > 0.78f) {
+        return BiomeType::Mountain;
+    }
+    if (temp < 0.25f) {
+        return BiomeType::Tundra;
+    }
+    if (moist < 0.28f) {
+        return BiomeType::Desert;
+    }
+    if (moist > 0.62f && temp > 0.35f) {
+        return BiomeType::Forest;
+    }
+    if (temp > 0.68f && moist < 0.48f) {
+        return BiomeType::Savanna;
+    }
+    return BiomeType::Grassland;
+}
+
+[[nodiscard]] float biome_base_fertility(BiomeType biome) noexcept {
+    switch (biome) {
+    case BiomeType::Grassland:
+        return 0.75f;
+    case BiomeType::Forest:
+        return 0.85f;
+    case BiomeType::Savanna:
+        return 0.55f;
+    case BiomeType::River:
+        return 0.95f;
+    case BiomeType::Tundra:
+        return 0.25f;
+    case BiomeType::Desert:
+        return 0.12f;
+    case BiomeType::Mountain:
+        return 0.15f;
+    case BiomeType::Ocean:
+    case BiomeType::Count:
+        return 0.0f;
+    }
+    return 0.0f;
+}
+
+[[nodiscard]] ResourceKind roll_mineral(BiomeType biome, std::uint64_t h) noexcept {
+    const std::uint64_t roll{h % 1000u};
+    if (biome == BiomeType::Mountain) {
+        if (roll < 25u) {
+            return ResourceKind::Iron;
+        }
+        if (roll < 45u) {
+            return ResourceKind::Copper;
+        }
+        if (roll < 60u) {
+            return ResourceKind::Tin;
+        }
+        if (roll < 90u) {
+            return ResourceKind::Stone;
+        }
+        if (roll < 110u) {
+            return ResourceKind::Coal;
+        }
+    } else if (biome == BiomeType::River && roll < 30u) {
+        return ResourceKind::Clay;
+    } else if (biome != BiomeType::Ocean && roll < 12u) {
+        return ResourceKind::Flint;
+    }
+    return ResourceKind::None;
+}
+
+} // namespace
+
+WorldGrid::WorldGrid(std::int32_t width, std::int32_t height, bool wrap_x)
+    : m_width{std::max(CHUNK_SIZE, width)},
+      m_height{std::max(CHUNK_SIZE, height)},
+      m_chunks_x{(m_width + CHUNK_SIZE - 1) / CHUNK_SIZE},
+      m_chunks_y{(m_height + CHUNK_SIZE - 1) / CHUNK_SIZE},
+      m_wrap_x{wrap_x} {
+    const std::size_t total_tiles{static_cast<std::size_t>(m_width) *
+                                  static_cast<std::size_t>(m_height)};
+    const std::size_t total_chunks{static_cast<std::size_t>(m_chunks_x) *
+                                   static_cast<std::size_t>(m_chunks_y)};
+
+    m_biomes.assign(total_tiles, BiomeType::Grassland);
+    m_minerals.assign(total_tiles, ResourceKind::None);
+    m_elevation.assign(total_tiles, 0.5f);
+    m_moisture.assign(total_tiles, 0.5f);
+    m_temperature.assign(total_tiles, 0.5f);
+    m_fertility.assign(total_tiles, 0.5f);
+    m_flora.assign(total_tiles, 0.4f);
+    m_flora_max.assign(total_tiles, 0.4f);
+    m_chunk_summaries.assign(total_chunks, ChunkSummary{});
+    recompute_all_chunk_summaries();
+}
+
+void WorldGrid::generate_procedural(std::uint64_t seed) {
+    std::mt19937_64 rng{seed};
+    const std::uint64_t elev_seed{rng()};
+    const std::uint64_t moist_seed{rng()};
+    const std::uint64_t temp_seed{rng()};
+    const std::uint64_t min_seed{rng()};
+
+    constexpr float NOISE_SCALE{0.025f};
+    const std::int32_t period_x{
+        m_wrap_x ? std::max(1, static_cast<std::int32_t>(std::round(
+                                   static_cast<float>(m_width) * NOISE_SCALE)))
+                 : 0};
+
+    for (std::int32_t y{0}; y < m_height; ++y) {
+        const float lat_norm{static_cast<float>(y) / static_cast<float>(std::max(1, m_height - 1))};
+        // Equator warmest at mid-map, cooler toward north/south edges.
+        const float lat_temp{1.0f - std::abs((lat_norm * 2.0f) - 1.0f)};
+
+        for (std::int32_t x{0}; x < m_width; ++x) {
+            const float nx{static_cast<float>(x) * NOISE_SCALE};
+            const float ny{static_cast<float>(y) * NOISE_SCALE};
+            const float elev{fbm_2d(nx, ny, elev_seed, period_x)};
+            const float moist{fbm_2d(nx, ny, moist_seed, period_x)};
+            const float temp_noise{fbm_2d(nx, ny, temp_seed, period_x)};
+            const float temp{clamp_unit((0.65f * lat_temp) + (0.35f * temp_noise) -
+                                        (0.25f * std::max(0.0f, elev - 0.5f)))};
+
+            BiomeType b{classify_biome(elev, moist, temp)};
+            // Carve freshwater rivers along moist mid-elevation channels.
+            if (b != BiomeType::Ocean && b != BiomeType::Mountain && moist > 0.72f &&
+                elev >= 0.28f && elev < 0.42f) {
+                b = BiomeType::River;
+            }
+
+            const float fert{biome_base_fertility(b)};
+            const float max_flora{b == BiomeType::Ocean || b == BiomeType::River ? 0.0f : fert};
+
+            const std::size_t idx{flat_tile_index(TileCoord{x, y})};
+            m_elevation[idx] = elev;
+            m_moisture[idx] = moist;
+            m_temperature[idx] = temp;
+            m_biomes[idx] = b;
+            m_fertility[idx] = fert;
+            m_flora_max[idx] = max_flora;
+            m_flora[idx] = max_flora * 0.85f;
+            m_minerals[idx] = roll_mineral(b, hash_2d(x, y, min_seed));
+        }
+    }
+
+    recompute_all_chunk_summaries();
+}
+
+void WorldGrid::advance_ecology(float delta_hours) noexcept {
+    if (delta_hours <= 0.0f) {
+        return;
+    }
+
+    const std::size_t count{m_flora.size()};
+    for (std::size_t i{0}; i < count; ++i) {
+        const float cap{m_flora_max[i]};
+        const float cur{m_flora[i]};
+        if (cap <= 0.0f || cur >= cap) {
+            continue;
+        }
+        // Logistic-style regrowth: recovers slower when nearly stripped bare.
+        const float base{std::max(0.05f, cur / cap)};
+        const float growth{FLORA_REGROWTH_PER_HOUR * delta_hours * m_fertility[i] * base *
+                           (1.0f - (cur / cap))};
+        m_flora[i] = std::min(cap, cur + growth);
+    }
+
+    recompute_all_chunk_summaries();
+}
+
+std::optional<TileCoord> WorldGrid::normalize_coord(TileCoord pos) const noexcept {
+    if (pos.y < 0 || pos.y >= m_height) {
+        return std::nullopt;
+    }
+    if (m_wrap_x) {
+        return TileCoord{positive_mod(pos.x, m_width), pos.y};
+    }
+    if (pos.x < 0 || pos.x >= m_width) {
+        return std::nullopt;
+    }
+    return pos;
+}
+
+ChunkCoord WorldGrid::tile_to_chunk(TileCoord pos) const noexcept {
+    const std::int32_t tx{m_wrap_x ? positive_mod(pos.x, m_width)
+                                   : std::clamp(pos.x, 0, m_width - 1)};
+    const std::int32_t ty{std::clamp(pos.y, 0, m_height - 1)};
+    return ChunkCoord{tx / CHUNK_SIZE, ty / CHUNK_SIZE};
+}
+
+BiomeType WorldGrid::biome(TileCoord pos) const noexcept {
+    const auto norm{normalize_coord(pos)};
+    return norm.has_value() ? m_biomes[flat_tile_index(*norm)] : BiomeType::Ocean;
+}
+
+ResourceKind WorldGrid::mineral(TileCoord pos) const noexcept {
+    const auto norm{normalize_coord(pos)};
+    return norm.has_value() ? m_minerals[flat_tile_index(*norm)] : ResourceKind::None;
+}
+
+float WorldGrid::elevation(TileCoord pos) const noexcept {
+    const auto norm{normalize_coord(pos)};
+    return norm.has_value() ? m_elevation[flat_tile_index(*norm)] : 0.0f;
+}
+
+float WorldGrid::moisture(TileCoord pos) const noexcept {
+    const auto norm{normalize_coord(pos)};
+    return norm.has_value() ? m_moisture[flat_tile_index(*norm)] : 0.0f;
+}
+
+float WorldGrid::temperature(TileCoord pos) const noexcept {
+    const auto norm{normalize_coord(pos)};
+    return norm.has_value() ? m_temperature[flat_tile_index(*norm)] : 0.0f;
+}
+
+float WorldGrid::fertility(TileCoord pos) const noexcept {
+    const auto norm{normalize_coord(pos)};
+    return norm.has_value() ? m_fertility[flat_tile_index(*norm)] : 0.0f;
+}
+
+float WorldGrid::flora(TileCoord pos) const noexcept {
+    const auto norm{normalize_coord(pos)};
+    return norm.has_value() ? m_flora[flat_tile_index(*norm)] : 0.0f;
+}
+
+float WorldGrid::flora_max(TileCoord pos) const noexcept {
+    const auto norm{normalize_coord(pos)};
+    return norm.has_value() ? m_flora_max[flat_tile_index(*norm)] : 0.0f;
+}
+
+bool WorldGrid::is_water(TileCoord pos) const noexcept {
+    const BiomeType b{biome(pos)};
+    return b == BiomeType::Ocean || b == BiomeType::River;
+}
+
+bool WorldGrid::is_walkable(TileCoord pos) const noexcept {
+    const auto norm{normalize_coord(pos)};
+    if (!norm.has_value()) {
+        return false;
+    }
+    return m_biomes[flat_tile_index(*norm)] != BiomeType::Ocean;
+}
+
+bool WorldGrid::set_biome(TileCoord pos, BiomeType new_biome) noexcept {
+    const auto norm{normalize_coord(pos)};
+    if (!norm.has_value()) {
+        return false;
+    }
+    const std::size_t idx{flat_tile_index(*norm)};
+    m_biomes[idx] = new_biome;
+    const float fert{biome_base_fertility(new_biome)};
+    m_fertility[idx] = fert;
+    m_flora_max[idx] = (new_biome == BiomeType::Ocean || new_biome == BiomeType::River) ? 0.0f
+                                                                                        : fert;
+    m_flora[idx] = std::min(m_flora[idx], m_flora_max[idx]);
+
+    const ChunkCoord chunk{tile_to_chunk(*norm)};
+    recompute_chunk_summary(chunk);
+    m_chunk_summaries[flat_chunk_index(chunk)].dirty_render = true;
+    return true;
+}
+
+bool WorldGrid::set_mineral(TileCoord pos, ResourceKind new_mineral) noexcept {
+    const auto norm{normalize_coord(pos)};
+    if (!norm.has_value()) {
+        return false;
+    }
+    m_minerals[flat_tile_index(*norm)] = new_mineral;
+    m_chunk_summaries[flat_chunk_index(tile_to_chunk(*norm))].dirty_render = true;
+    return true;
+}
+
+float WorldGrid::harvest_flora(TileCoord pos, float requested_amount) noexcept {
+    if (requested_amount <= 0.0f) {
+        return 0.0f;
+    }
+    const auto norm{normalize_coord(pos)};
+    if (!norm.has_value()) {
+        return 0.0f;
+    }
+    const std::size_t idx{flat_tile_index(*norm)};
+    const float harvested{std::min(m_flora[idx], requested_amount)};
+    if (harvested <= 0.0f) {
+        return 0.0f;
+    }
+
+    m_flora[idx] -= harvested;
+    const ChunkCoord chunk{tile_to_chunk(*norm)};
+    recompute_chunk_summary(chunk);
+    m_chunk_summaries[flat_chunk_index(chunk)].dirty_render = true;
+    return harvested;
+}
+
+const ChunkSummary& WorldGrid::chunk_summary(ChunkCoord chunk) const noexcept {
+    static constexpr ChunkSummary EMPTY_SUMMARY{};
+    if (!is_valid_chunk(chunk)) {
+        return EMPTY_SUMMARY;
+    }
+    return m_chunk_summaries[flat_chunk_index(chunk)];
+}
+
+void WorldGrid::clear_dirty_flag(ChunkCoord chunk) noexcept {
+    if (!is_valid_chunk(chunk)) {
+        return;
+    }
+    m_chunk_summaries[flat_chunk_index(chunk)].dirty_render = false;
+}
+
+template <typename Pred>
+bool WorldGrid::any_chunk_in_radius(TileCoord center, std::int32_t chunk_radius,
+                                    Pred&& pred) const noexcept {
+    if (chunk_radius < 0) {
+        return false;
+    }
+    const ChunkCoord c{tile_to_chunk(center)};
+    const std::int32_t min_y{std::max(0, c.y - chunk_radius)};
+    const std::int32_t max_y{std::min(m_chunks_y - 1, c.y + chunk_radius)};
+
+    for (std::int32_t cy{min_y}; cy <= max_y; ++cy) {
+        for (std::int32_t dx{-chunk_radius}; dx <= chunk_radius; ++dx) {
+            const std::int32_t raw_cx{c.x + dx};
+            if (!m_wrap_x && (raw_cx < 0 || raw_cx >= m_chunks_x)) {
+                continue;
+            }
+            const std::int32_t cx{m_wrap_x ? positive_mod(raw_cx, m_chunks_x) : raw_cx};
+            if (pred(m_chunk_summaries[flat_chunk_index(ChunkCoord{cx, cy})])) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+template <typename Pred>
+std::optional<TileCoord> WorldGrid::find_nearest_tile(TileCoord origin, std::int32_t radius,
+                                                      Pred&& pred) const noexcept {
+    std::optional<TileCoord> best{};
+    std::int64_t best_dist_sq{0};
+
+    for (std::int32_t dy{-radius}; dy <= radius; ++dy) {
+        for (std::int32_t dx{-radius}; dx <= radius; ++dx) {
+            const auto norm{normalize_coord(TileCoord{origin.x + dx, origin.y + dy})};
+            if (!norm.has_value() || !pred(*norm)) {
+                continue;
+            }
+            const std::int64_t dist_sq{
+                (static_cast<std::int64_t>(dx) * dx) + (static_cast<std::int64_t>(dy) * dy)};
+            if (!best.has_value() || dist_sq < best_dist_sq) {
+                best = *norm;
+                best_dist_sq = dist_sq;
+            }
+        }
+    }
+    return best;
+}
+
+bool WorldGrid::has_water_in_chunk_radius(TileCoord center,
+                                          std::int32_t chunk_radius) const noexcept {
+    return any_chunk_in_radius(center, chunk_radius,
+                               [](const ChunkSummary& s) noexcept { return s.water_tiles > 0u; });
+}
+
+bool WorldGrid::has_flora_in_chunk_radius(TileCoord center,
+                                          std::int32_t chunk_radius) const noexcept {
+    return any_chunk_in_radius(center, chunk_radius,
+                               [](const ChunkSummary& s) noexcept { return s.edible_tiles > 0u; });
+}
+
+std::optional<TileCoord> WorldGrid::find_nearest_water(TileCoord origin,
+                                                       std::int32_t radius) const noexcept {
+    return find_nearest_tile(origin, radius,
+                             [this](TileCoord norm) noexcept { return is_water(norm); });
+}
+
+std::optional<TileCoord> WorldGrid::find_nearest_flora(TileCoord origin, std::int32_t radius,
+                                                       float min_flora) const noexcept {
+    return find_nearest_tile(origin, radius, [this, min_flora](TileCoord norm) noexcept {
+        return m_flora[flat_tile_index(norm)] >= min_flora;
+    });
+}
+
+std::size_t WorldGrid::flat_tile_index(TileCoord norm) const noexcept {
+    return (static_cast<std::size_t>(norm.y) * static_cast<std::size_t>(m_width)) +
+           static_cast<std::size_t>(norm.x);
+}
+
+std::size_t WorldGrid::flat_chunk_index(ChunkCoord chunk) const noexcept {
+    return (static_cast<std::size_t>(chunk.y) * static_cast<std::size_t>(m_chunks_x)) +
+           static_cast<std::size_t>(chunk.x);
+}
+
+bool WorldGrid::is_valid_chunk(ChunkCoord chunk) const noexcept {
+    return chunk.x >= 0 && chunk.x < m_chunks_x && chunk.y >= 0 && chunk.y < m_chunks_y;
+}
+
+void WorldGrid::recompute_all_chunk_summaries() noexcept {
+    for (std::int32_t cy{0}; cy < m_chunks_y; ++cy) {
+        for (std::int32_t cx{0}; cx < m_chunks_x; ++cx) {
+            recompute_chunk_summary(ChunkCoord{cx, cy});
+        }
+    }
+}
+
+void WorldGrid::recompute_chunk_summary(ChunkCoord chunk) noexcept {
+    if (!is_valid_chunk(chunk)) {
+        return;
+    }
+
+    const std::int32_t start_x{chunk.x * CHUNK_SIZE};
+    const std::int32_t start_y{chunk.y * CHUNK_SIZE};
+    const std::int32_t end_x{std::min(m_width, start_x + CHUNK_SIZE)};
+    const std::int32_t end_y{std::min(m_height, start_y + CHUNK_SIZE)};
+
+    float total_flora{0.0f};
+    std::uint16_t water_tiles{0u};
+    std::uint16_t edible_tiles{0u};
+
+    for (std::int32_t y{start_y}; y < end_y; ++y) {
+        for (std::int32_t x{start_x}; x < end_x; ++x) {
+            const std::size_t idx{flat_tile_index(TileCoord{x, y})};
+            const BiomeType b{m_biomes[idx]};
+            if (b == BiomeType::Ocean || b == BiomeType::River) {
+                ++water_tiles;
+            }
+            const float f{m_flora[idx]};
+            total_flora += f;
+            if (f >= MIN_HARVESTABLE_FLORA) {
+                ++edible_tiles;
+            }
+        }
+    }
+
+    ChunkSummary& summary{m_chunk_summaries[flat_chunk_index(chunk)]};
+    summary.total_flora = total_flora;
+    summary.water_tiles = water_tiles;
+    summary.edible_tiles = edible_tiles;
+}
+
+} // namespace sim

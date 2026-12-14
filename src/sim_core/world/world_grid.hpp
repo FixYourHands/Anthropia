@@ -1,0 +1,192 @@
+#pragma once
+
+#include "sim_core/core/sim_types.hpp"
+#include "sim_core/world/chunk_grid.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <vector>
+
+namespace sim {
+
+/// Physical & ecological biome classification per tile.
+enum class BiomeType : std::uint8_t {
+    Ocean = 0,
+    River,
+    Grassland,
+    Forest,
+    Savanna,
+    Desert,
+    Mountain,
+    Tundra,
+    Count
+};
+
+/// Surface & shallow mineral deposits per tile.
+enum class ResourceKind : std::uint8_t {
+    None = 0,
+    Flint,
+    Stone,
+    Clay,
+    Copper,
+    Tin,
+    Iron,
+    Coal,
+    Oil,
+    Count
+};
+
+/// O(1) aggregate metadata per 32x32 tile chunk for Utility AI, Macro LOD, and rendering.
+struct ChunkSummary {
+    float total_flora{0.0f};
+    std::uint16_t water_tiles{0u};
+    std::uint16_t edible_tiles{0u};
+    bool dirty_render{true};
+};
+
+/// Hybrid Flat-SoA terrain & ecology grid paired with 32x32 ChunkSummary caches.
+/// Flat SoA arrays keep tile ecology updates cache-contiguous, while ChunkSummary caches
+/// allow Utility AI and Macro LOD to inspect 32x32 regions in O(1) without full tile scans.
+class WorldGrid final {
+public:
+    static constexpr std::int32_t CHUNK_SIZE{ChunkGrid::CHUNK_SIZE};
+    static constexpr std::int32_t DEFAULT_WIDTH{256};
+    static constexpr std::int32_t DEFAULT_HEIGHT{256};
+    static constexpr float FLORA_REGROWTH_PER_HOUR{0.015f};
+    static constexpr float MIN_HARVESTABLE_FLORA{0.05f};
+
+    explicit WorldGrid(std::int32_t width = DEFAULT_WIDTH,
+                       std::int32_t height = DEFAULT_HEIGHT,
+                       bool wrap_x = false);
+
+    /// Populates terrain, climate, biomes, flora, and mineral deposits deterministically.
+    void generate_procedural(std::uint64_t seed);
+
+    /// Advances logistic flora regrowth across all tiles by delta_hours.
+    void advance_ecology(float delta_hours) noexcept;
+
+    /// Normalizes a tile coordinate (wrapping X if wrap_x is enabled), or returns nullopt if
+    /// out of bounds on a non-wrapping axis.
+    [[nodiscard]] std::optional<TileCoord> normalize_coord(TileCoord pos) const noexcept;
+
+    [[nodiscard]] bool in_bounds(TileCoord pos) const noexcept {
+        return normalize_coord(pos).has_value();
+    }
+
+    [[nodiscard]] ChunkCoord tile_to_chunk(TileCoord pos) const noexcept;
+
+    // --- Tile Accessors ---
+    [[nodiscard]] BiomeType biome(TileCoord pos) const noexcept;
+    [[nodiscard]] ResourceKind mineral(TileCoord pos) const noexcept;
+    [[nodiscard]] float elevation(TileCoord pos) const noexcept;
+    [[nodiscard]] float moisture(TileCoord pos) const noexcept;
+    [[nodiscard]] float temperature(TileCoord pos) const noexcept;
+    [[nodiscard]] float fertility(TileCoord pos) const noexcept;
+    [[nodiscard]] float flora(TileCoord pos) const noexcept;
+    [[nodiscard]] float flora_max(TileCoord pos) const noexcept;
+
+    [[nodiscard]] bool is_water(TileCoord pos) const noexcept;
+    [[nodiscard]] bool is_walkable(TileCoord pos) const noexcept;
+
+    // --- Tile & Ecology Mutators ---
+    bool set_biome(TileCoord pos, BiomeType new_biome) noexcept;
+    bool set_mineral(TileCoord pos, ResourceKind new_mineral) noexcept;
+
+    /// Harvests up to requested_amount of wild flora from pos and returns the actual yield.
+    [[nodiscard]] float harvest_flora(TileCoord pos, float requested_amount) noexcept;
+
+    // --- Spatial & Chunk Queries ---
+    [[nodiscard]] const ChunkSummary& chunk_summary(ChunkCoord chunk) const noexcept;
+    void clear_dirty_flag(ChunkCoord chunk) noexcept;
+    [[nodiscard]] bool has_water_in_chunk_radius(TileCoord center,
+                                                 std::int32_t chunk_radius) const noexcept;
+    [[nodiscard]] bool has_flora_in_chunk_radius(TileCoord center,
+                                                 std::int32_t chunk_radius) const noexcept;
+
+    [[nodiscard]] std::optional<TileCoord> find_nearest_water(
+        TileCoord origin, std::int32_t radius) const noexcept;
+    [[nodiscard]] std::optional<TileCoord> find_nearest_flora(
+        TileCoord origin, std::int32_t radius,
+        float min_flora = MIN_HARVESTABLE_FLORA) const noexcept;
+
+    // --- Dimensions & Contiguous Read-Only Spans ---
+    [[nodiscard]] std::int32_t width() const noexcept { return m_width; }
+    [[nodiscard]] std::int32_t height() const noexcept { return m_height; }
+    [[nodiscard]] std::int32_t chunks_x() const noexcept { return m_chunks_x; }
+    [[nodiscard]] std::int32_t chunks_y() const noexcept { return m_chunks_y; }
+    [[nodiscard]] bool wrap_x() const noexcept { return m_wrap_x; }
+    [[nodiscard]] std::size_t tile_count() const noexcept { return m_biomes.size(); }
+
+    [[nodiscard]] std::span<const BiomeType> biomes() const noexcept { return m_biomes; }
+    [[nodiscard]] std::span<const ResourceKind> minerals() const noexcept { return m_minerals; }
+    [[nodiscard]] std::span<const float> elevations() const noexcept { return m_elevation; }
+    [[nodiscard]] std::span<const float> moistures() const noexcept { return m_moisture; }
+    [[nodiscard]] std::span<const float> temperatures() const noexcept { return m_temperature; }
+    [[nodiscard]] std::span<const float> fertilities() const noexcept { return m_fertility; }
+    [[nodiscard]] std::span<const float> floras() const noexcept { return m_flora; }
+    [[nodiscard]] std::span<const ChunkSummary> chunk_summaries() const noexcept {
+        return m_chunk_summaries;
+    }
+
+private:
+    template <typename Pred>
+    [[nodiscard]] bool any_chunk_in_radius(TileCoord center, std::int32_t chunk_radius,
+                                           Pred&& pred) const noexcept;
+    template <typename Pred>
+    [[nodiscard]] std::optional<TileCoord> find_nearest_tile(TileCoord origin, std::int32_t radius,
+                                                             Pred&& pred) const noexcept;
+
+    [[nodiscard]] std::size_t flat_tile_index(TileCoord norm) const noexcept;
+    [[nodiscard]] std::size_t flat_chunk_index(ChunkCoord chunk) const noexcept;
+    [[nodiscard]] bool is_valid_chunk(ChunkCoord chunk) const noexcept;
+    void recompute_all_chunk_summaries() noexcept;
+    void recompute_chunk_summary(ChunkCoord chunk) noexcept;
+
+    std::int32_t m_width{DEFAULT_WIDTH};
+    std::int32_t m_height{DEFAULT_HEIGHT};
+    std::int32_t m_chunks_x{DEFAULT_WIDTH / CHUNK_SIZE};
+    std::int32_t m_chunks_y{DEFAULT_HEIGHT / CHUNK_SIZE};
+    bool m_wrap_x{false};
+
+    // Flat SoA tile columns
+    std::vector<BiomeType> m_biomes{};
+    std::vector<ResourceKind> m_minerals{};
+    std::vector<float> m_elevation{};
+    std::vector<float> m_moisture{};
+    std::vector<float> m_temperature{};
+    std::vector<float> m_fertility{};
+    std::vector<float> m_flora{};
+    std::vector<float> m_flora_max{};
+
+    // Per-32x32-chunk cached summaries
+    std::vector<ChunkSummary> m_chunk_summaries{};
+};
+
+/// Returns human-readable name for BiomeType.
+[[nodiscard]] constexpr std::string_view biome_name(BiomeType biome) noexcept {
+    switch (biome) {
+    case BiomeType::Ocean:
+        return "Ocean";
+    case BiomeType::River:
+        return "River";
+    case BiomeType::Grassland:
+        return "Grassland";
+    case BiomeType::Forest:
+        return "Forest";
+    case BiomeType::Savanna:
+        return "Savanna";
+    case BiomeType::Desert:
+        return "Desert";
+    case BiomeType::Mountain:
+        return "Mountain";
+    case BiomeType::Tundra:
+        return "Tundra";
+    case BiomeType::Count:
+        break;
+    }
+    return "Unknown";
+}
+
+} // namespace sim

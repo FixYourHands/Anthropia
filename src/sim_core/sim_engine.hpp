@@ -3,6 +3,7 @@
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/world/chunk_grid.hpp"
+#include "sim_core/world/world_grid.hpp"
 
 #include <cstdint>
 #include <random>
@@ -43,12 +44,15 @@ public:
     [[nodiscard]] PersonStorage& people_mut() noexcept { return m_people; }
 
     [[nodiscard]] const ChunkGrid& chunk_grid() const noexcept { return m_chunk_grid; }
+    [[nodiscard]] const WorldGrid& world() const noexcept { return m_world; }
+    [[nodiscard]] WorldGrid& world_mut() noexcept { return m_world; }
     [[nodiscard]] std::mt19937_64& rng() noexcept { return m_rng; }
 
 private:
     std::mt19937_64 m_rng;
     PersonStorage m_people{};
     ChunkGrid m_chunk_grid;
+    WorldGrid m_world;
     std::vector<PersonId> m_scratch_neighbors{};
     std::uint64_t m_tick{0};
     float m_delta_hours{0.25f};
