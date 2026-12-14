@@ -80,3 +80,26 @@ TEST_CASE("WorldGrid water and flora spatial queries locate nearest matching til
     REQUIRE(nearest_flora.has_value());
     CHECK(*nearest_flora == origin);
 }
+
+TEST_CASE("WorldGrid step_toward and step_away respect obstacles and cylindrical wrap_x") {
+    sim::WorldGrid grid{64, 64, true};
+    // Shortest path from x=2 to x=62 on width 64 wraps west across x=0 -> x=63.
+    const sim::TileCoord near_west{2, 10};
+    const sim::TileCoord near_east{62, 10};
+    const auto wrapped_step{grid.step_toward(near_west, near_east)};
+    REQUIRE(wrapped_step.has_value());
+    CHECK(*wrapped_step == sim::TileCoord{1, 10});
+    CHECK(grid.chebyshev_distance(near_west, near_east) == 4);
+
+    // Block direct diagonal step with Ocean; step_toward must route around via cardinal tile.
+    REQUIRE(grid.set_biome(sim::TileCoord{11, 11}, sim::BiomeType::Ocean));
+    const auto detour{grid.step_toward(sim::TileCoord{10, 10}, sim::TileCoord{15, 15})};
+    REQUIRE(detour.has_value());
+    CHECK(grid.is_walkable(*detour));
+    CHECK(*detour != sim::TileCoord{11, 11});
+
+    const auto flee_step{grid.step_away(sim::TileCoord{10, 10}, sim::TileCoord{12, 12})};
+    REQUIRE(flee_step.has_value());
+    CHECK(grid.chebyshev_distance(*flee_step, sim::TileCoord{12, 12}) >
+          grid.chebyshev_distance(sim::TileCoord{10, 10}, sim::TileCoord{12, 12}));
+}

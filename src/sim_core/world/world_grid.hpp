@@ -89,6 +89,18 @@ public:
 
     [[nodiscard]] bool is_water(TileCoord pos) const noexcept;
     [[nodiscard]] bool is_walkable(TileCoord pos) const noexcept;
+    [[nodiscard]] bool has_adjacent_water(TileCoord pos) const noexcept;
+
+    /// Returns the shortest signed delta (dx, dy) from -> to, respecting cylindrical wrap_x.
+    [[nodiscard]] TileCoord shortest_delta(TileCoord from, TileCoord to) const noexcept;
+    [[nodiscard]] std::int32_t chebyshev_distance(TileCoord a, TileCoord b) const noexcept;
+
+    /// Returns a walkable 1-tile step toward target, or nullopt if at target or blocked.
+    [[nodiscard]] std::optional<TileCoord> step_toward(TileCoord from, TileCoord to) const noexcept;
+
+    /// Returns a walkable 1-tile step away from threat, or nullopt if completely boxed in.
+    [[nodiscard]] std::optional<TileCoord> step_away(TileCoord from,
+                                                       TileCoord threat) const noexcept;
 
     // --- Tile & Ecology Mutators ---
     bool set_biome(TileCoord pos, BiomeType new_biome) noexcept;

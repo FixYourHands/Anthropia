@@ -142,6 +142,13 @@ public:
     static constexpr float ANGER_DECAY_PER_HOUR{0.15f};
     static constexpr float STRESS_DECAY_PER_HOUR{0.06f};
     static constexpr float GRIEF_DECAY_PER_HOUR{0.02f};
+    static constexpr float STARVATION_HEALTH_LOSS_PER_HOUR{0.015f};
+    static constexpr float DEHYDRATION_HEALTH_LOSS_PER_HOUR{0.025f};
+    static constexpr float DRINK_THIRST_RELIEF_PER_HOUR{1.60f};
+    static constexpr float FORAGE_HUNGER_PER_FLORA{1.40f};
+    static constexpr float REST_FATIGUE_RECOVERY_PER_HOUR{0.25f};
+    static constexpr float REST_STRESS_RELIEF_PER_HOUR{0.08f};
+    static constexpr float REST_HEALTH_RECOVERY_PER_HOUR{0.03f};
 
     /// Pre-allocates capacity across all sparse and dense SoA columns.
     void reserve(std::size_t capacity);
@@ -241,6 +248,13 @@ public:
     bool set_grief(PersonId id, float value) noexcept;
     bool set_action(PersonId id, ActionId action, std::uint16_t lock_ticks) noexcept;
     bool record_memory(PersonId id, const MemoryEntry& entry) noexcept;
+    bool clear_threat_interrupt(PersonId id) noexcept;
+    bool apply_damage(PersonId id, float amount) noexcept;
+    bool relieve_hunger(PersonId id, float amount) noexcept;
+    bool relieve_thirst(PersonId id, float amount) noexcept;
+    bool relieve_social(PersonId id, float amount) noexcept;
+    bool relieve_fear_and_stress(PersonId id, float fear_relief, float stress_relief) noexcept;
+    bool recover_rest(PersonId id, float delta_hours) noexcept;
 
 private:
     bool set_unit_column(std::vector<float>& column, PersonId id, float value) noexcept;

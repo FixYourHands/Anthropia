@@ -1,6 +1,7 @@
 #include "sim_core/world/world_grid.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <random>
 
@@ -315,6 +316,91 @@ bool WorldGrid::is_walkable(TileCoord pos) const noexcept {
         return false;
     }
     return m_biomes[flat_tile_index(*norm)] != BiomeType::Ocean;
+}
+
+bool WorldGrid::has_adjacent_water(TileCoord pos) const noexcept {
+    for (std::int32_t dy{-1}; dy <= 1; ++dy) {
+        for (std::int32_t dx{-1}; dx <= 1; ++dx) {
+            if (is_water(TileCoord{pos.x + dx, pos.y + dy})) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+TileCoord WorldGrid::shortest_delta(TileCoord from, TileCoord to) const noexcept {
+    std::int32_t dx{to.x - from.x};
+    if (m_wrap_x && m_width > 0) {
+        dx = positive_mod(to.x, m_width) - positive_mod(from.x, m_width);
+        const std::int32_t half{m_width / 2};
+        if (dx > half) {
+            dx -= m_width;
+        } else if (dx < -half) {
+            dx += m_width;
+        }
+    }
+    return TileCoord{dx, to.y - from.y};
+}
+
+std::int32_t WorldGrid::chebyshev_distance(TileCoord a, TileCoord b) const noexcept {
+    const TileCoord d{shortest_delta(a, b)};
+    return std::max(std::abs(d.x), std::abs(d.y));
+}
+
+std::optional<TileCoord> WorldGrid::step_toward(TileCoord from, TileCoord to) const noexcept {
+    const TileCoord d{shortest_delta(from, to)};
+    if (d.x == 0 && d.y == 0) {
+        return std::nullopt;
+    }
+
+    const std::int32_t sx{d.x > 0 ? 1 : (d.x < 0 ? -1 : 0)};
+    const std::int32_t sy{d.y > 0 ? 1 : (d.y < 0 ? -1 : 0)};
+    const bool x_dominant{std::abs(d.x) >= std::abs(d.y)};
+    const std::array<TileCoord, 3> candidates{
+        TileCoord{sx, sy},
+        x_dominant ? TileCoord{sx, 0} : TileCoord{0, sy},
+        x_dominant ? TileCoord{0, sy} : TileCoord{sx, 0},
+    };
+
+    for (const TileCoord step : candidates) {
+        if (step.x == 0 && step.y == 0) {
+            continue;
+        }
+        const auto norm{normalize_coord(TileCoord{from.x + step.x, from.y + step.y})};
+        if (norm.has_value() && is_walkable(*norm)) {
+            return norm;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<TileCoord> WorldGrid::step_away(TileCoord from, TileCoord threat) const noexcept {
+    const TileCoord away{shortest_delta(threat, from)};
+    const std::int32_t sx{away.x > 0 ? 1 : (away.x < 0 ? -1 : 0)};
+    const std::int32_t sy{away.y > 0 ? 1 : (away.y < 0 ? -1 : 0)};
+
+    const std::array<TileCoord, 8> candidates{
+        TileCoord{sx, sy},
+        TileCoord{sx != 0 ? sx : 1, 0},
+        TileCoord{0, sy != 0 ? sy : 1},
+        TileCoord{sx != 0 ? sx : -1, 0},
+        TileCoord{0, sy != 0 ? sy : -1},
+        TileCoord{1, 1},
+        TileCoord{-1, -1},
+        TileCoord{1, -1},
+    };
+
+    for (const TileCoord step : candidates) {
+        if (step.x == 0 && step.y == 0) {
+            continue;
+        }
+        const auto norm{normalize_coord(TileCoord{from.x + step.x, from.y + step.y})};
+        if (norm.has_value() && is_walkable(*norm)) {
+            return norm;
+        }
+    }
+    return std::nullopt;
 }
 
 bool WorldGrid::set_biome(TileCoord pos, BiomeType new_biome) noexcept {

@@ -24,7 +24,9 @@ namespace {
 
 } // namespace
 
-ChunkGrid::ChunkGrid(std::int32_t width_tiles, std::int32_t height_tiles, bool wrap_x) noexcept
+template <typename IdType>
+SpatialChunkGrid<IdType>::SpatialChunkGrid(std::int32_t width_tiles, std::int32_t height_tiles,
+                                           bool wrap_x) noexcept
     : m_width_tiles{std::max(CHUNK_SIZE, width_tiles)},
       m_height_tiles{std::max(CHUNK_SIZE, height_tiles)},
       m_chunks_x{(m_width_tiles + CHUNK_SIZE - 1) / CHUNK_SIZE},
@@ -32,14 +34,16 @@ ChunkGrid::ChunkGrid(std::int32_t width_tiles, std::int32_t height_tiles, bool w
       m_wrap_x{wrap_x},
       m_buckets(static_cast<std::size_t>(m_chunks_x) * static_cast<std::size_t>(m_chunks_y)) {}
 
-ChunkCoord ChunkGrid::world_to_chunk(TileCoord pos) const noexcept {
+template <typename IdType>
+ChunkCoord SpatialChunkGrid<IdType>::world_to_chunk(TileCoord pos) const noexcept {
     const std::int32_t tile_x{m_wrap_x ? positive_mod(pos.x, m_width_tiles)
                                        : clamp_int(pos.x, 0, m_width_tiles - 1)};
     const std::int32_t tile_y{clamp_int(pos.y, 0, m_height_tiles - 1)};
     return ChunkCoord{tile_x / CHUNK_SIZE, tile_y / CHUNK_SIZE};
 }
 
-void ChunkGrid::insert(PersonId id, TileCoord pos) {
+template <typename IdType>
+void SpatialChunkGrid<IdType>::insert(IdType id, TileCoord pos) {
     if (!id.is_valid()) {
         return;
     }
@@ -47,7 +51,8 @@ void ChunkGrid::insert(PersonId id, TileCoord pos) {
     m_buckets[flat_chunk_index(chunk)].push_back(id);
 }
 
-bool ChunkGrid::remove(PersonId id, TileCoord pos) noexcept {
+template <typename IdType>
+bool SpatialChunkGrid<IdType>::remove(IdType id, TileCoord pos) noexcept {
     if (!id.is_valid()) {
         return false;
     }
@@ -63,7 +68,8 @@ bool ChunkGrid::remove(PersonId id, TileCoord pos) noexcept {
     return false;
 }
 
-void ChunkGrid::move(PersonId id, TileCoord from, TileCoord to) {
+template <typename IdType>
+void SpatialChunkGrid<IdType>::move(IdType id, TileCoord from, TileCoord to) {
     if (!id.is_valid()) {
         return;
     }
@@ -76,15 +82,17 @@ void ChunkGrid::move(PersonId id, TileCoord from, TileCoord to) {
     m_buckets[flat_chunk_index(to_chunk)].push_back(id);
 }
 
-std::span<const PersonId> ChunkGrid::chunk_occupants(ChunkCoord chunk) const noexcept {
+template <typename IdType>
+std::span<const IdType> SpatialChunkGrid<IdType>::chunk_occupants(ChunkCoord chunk) const noexcept {
     if (!is_valid_chunk(chunk)) {
         return {};
     }
     return m_buckets[flat_chunk_index(chunk)];
 }
 
-void ChunkGrid::query_chunk_radius(TileCoord center, std::int32_t chunk_radius,
-                                     std::vector<PersonId>& out_ids) const {
+template <typename IdType>
+void SpatialChunkGrid<IdType>::query_chunk_radius(TileCoord center, std::int32_t chunk_radius,
+                                                  std::vector<IdType>& out_ids) const {
     out_ids.clear();
     if (chunk_radius < 0) {
         return;
@@ -114,13 +122,15 @@ void ChunkGrid::query_chunk_radius(TileCoord center, std::int32_t chunk_radius,
     }
 }
 
-void ChunkGrid::clear() noexcept {
+template <typename IdType>
+void SpatialChunkGrid<IdType>::clear() noexcept {
     for (auto& bucket : m_buckets) {
         bucket.clear();
     }
 }
 
-std::size_t ChunkGrid::total_occupants() const noexcept {
+template <typename IdType>
+std::size_t SpatialChunkGrid<IdType>::total_occupants() const noexcept {
     std::size_t total{0};
     for (const auto& bucket : m_buckets) {
         total += bucket.size();
@@ -128,13 +138,18 @@ std::size_t ChunkGrid::total_occupants() const noexcept {
     return total;
 }
 
-std::size_t ChunkGrid::flat_chunk_index(ChunkCoord chunk) const noexcept {
+template <typename IdType>
+std::size_t SpatialChunkGrid<IdType>::flat_chunk_index(ChunkCoord chunk) const noexcept {
     return (static_cast<std::size_t>(chunk.y) * static_cast<std::size_t>(m_chunks_x)) +
            static_cast<std::size_t>(chunk.x);
 }
 
-bool ChunkGrid::is_valid_chunk(ChunkCoord chunk) const noexcept {
+template <typename IdType>
+bool SpatialChunkGrid<IdType>::is_valid_chunk(ChunkCoord chunk) const noexcept {
     return chunk.x >= 0 && chunk.x < m_chunks_x && chunk.y >= 0 && chunk.y < m_chunks_y;
 }
+
+template class SpatialChunkGrid<PersonId>;
+template class SpatialChunkGrid<WildlifeId>;
 
 } // namespace sim

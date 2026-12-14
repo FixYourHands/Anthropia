@@ -28,6 +28,7 @@ add_library(sim_core STATIC
     src/sim_core/agents/person_storage.cpp
     src/sim_core/sim_engine.cpp
     src/sim_core/world/chunk_grid.cpp
+    src/sim_core/world/wildlife_storage.cpp
     src/sim_core/world/world_grid.cpp
 )
 target_include_directories(sim_core

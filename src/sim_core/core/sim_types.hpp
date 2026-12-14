@@ -27,11 +27,13 @@ struct PersonTag {};
 struct BandTag {};
 struct SettlementTag {};
 struct PolityTag {};
+struct WildlifeTag {};
 
 using PersonId = SlotHandle<PersonTag>;
 using BandId = SlotHandle<BandTag>;
 using SettlementId = SlotHandle<SettlementTag>;
 using PolityId = SlotHandle<PolityTag>;
+using WildlifeId = SlotHandle<WildlifeTag>;
 
 /// Discrete 2D world tile coordinate.
 struct TileCoord {

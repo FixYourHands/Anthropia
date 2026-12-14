@@ -265,6 +265,17 @@ void PersonStorage::advance_needs_and_emotions(float delta_hours) noexcept {
         m_stress[i] = clamp_unit(m_stress[i] - (STRESS_DECAY_PER_HOUR * delta_hours));
         m_grief[i] = clamp_unit(m_grief[i] - (GRIEF_DECAY_PER_HOUR * delta_hours));
 
+        float health_loss{0.0f};
+        if (m_hunger[i] >= 0.99f) {
+            health_loss += STARVATION_HEALTH_LOSS_PER_HOUR * delta_hours;
+        }
+        if (m_thirst[i] >= 0.99f) {
+            health_loss += DEHYDRATION_HEALTH_LOSS_PER_HOUR * delta_hours;
+        }
+        if (health_loss > 0.0f) {
+            m_health[i] = clamp_unit(m_health[i] - health_loss);
+        }
+
         if (m_action_lock_ticks[i] > 0u) {
             --m_action_lock_ticks[i];
         }
@@ -525,6 +536,84 @@ bool PersonStorage::record_memory(PersonId id, const MemoryEntry& entry) noexcep
         return false;
     }
     m_memories[*idx].push(entry);
+    return true;
+}
+
+bool PersonStorage::clear_threat_interrupt(PersonId id) noexcept {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value()) {
+        return false;
+    }
+    const std::uint8_t interrupt_bit{static_cast<std::uint8_t>(PersonFlag::ThreatInterrupted)};
+    m_flags[*idx] &= static_cast<std::uint8_t>(~interrupt_bit);
+    return true;
+}
+
+bool PersonStorage::apply_damage(PersonId id, float amount) noexcept {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value() || amount <= 0.0f) {
+        return false;
+    }
+    m_health[*idx] = clamp_unit(m_health[*idx] - amount);
+    return true;
+}
+
+bool PersonStorage::relieve_hunger(PersonId id, float amount) noexcept {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value() || amount <= 0.0f) {
+        return false;
+    }
+    m_hunger[*idx] = clamp_unit(m_hunger[*idx] - amount);
+    return true;
+}
+
+bool PersonStorage::relieve_thirst(PersonId id, float amount) noexcept {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value() || amount <= 0.0f) {
+        return false;
+    }
+    m_thirst[*idx] = clamp_unit(m_thirst[*idx] - amount);
+    return true;
+}
+
+bool PersonStorage::relieve_social(PersonId id, float amount) noexcept {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value() || amount <= 0.0f) {
+        return false;
+    }
+    m_social_need[*idx] = clamp_unit(m_social_need[*idx] - amount);
+    return true;
+}
+
+bool PersonStorage::relieve_fear_and_stress(PersonId id, float fear_relief,
+                                            float stress_relief) noexcept {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value()) {
+        return false;
+    }
+    const std::size_t i{*idx};
+    if (fear_relief > 0.0f) {
+        m_fear[i] = clamp_unit(m_fear[i] - fear_relief);
+    }
+    if (stress_relief > 0.0f) {
+        m_stress[i] = clamp_unit(m_stress[i] - stress_relief);
+        update_inferior_grip(i);
+    }
+    return true;
+}
+
+bool PersonStorage::recover_rest(PersonId id, float delta_hours) noexcept {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value() || delta_hours <= 0.0f) {
+        return false;
+    }
+    const std::size_t i{*idx};
+    m_fatigue[i] = clamp_unit(m_fatigue[i] - (REST_FATIGUE_RECOVERY_PER_HOUR * delta_hours));
+    m_stress[i] = clamp_unit(m_stress[i] - (REST_STRESS_RELIEF_PER_HOUR * delta_hours));
+    if (m_hunger[i] < 0.70f && m_thirst[i] < 0.70f) {
+        m_health[i] = clamp_unit(m_health[i] + (REST_HEALTH_RECOVERY_PER_HOUR * delta_hours));
+    }
+    update_inferior_grip(i);
     return true;
 }
 
