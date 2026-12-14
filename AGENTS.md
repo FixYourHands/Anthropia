@@ -1,32 +1,32 @@
-# AI Agent Instructions — Society Simulation Game
+# AGENTS.md — Global Rules & Engineering Conventions
 
-Before designing or writing any code in this repository, read:
-1. `game_design_and_architecture_plan.md` — Game vision, 4-tier Hybrid LOD simulation, MBTI + Temperament model, Tiered Knowledge Mastery, and phased roadmap.
-2. `CODING_STANDARDS.md` — Mandatory C++20 style, ownership, naming, and performance rules.
+Follow these rules for every file in **Society Simulation Game**. Detailed examples live in [CODING_STANDARDS.md](CODING_STANDARDS.md); game architecture lives in [docs/gdd.md](docs/gdd.md).
 
-## Non-Negotiable Architecture Rules
+## 1. Repository Boundaries
+- **`sim_core/` (Pure C++20):** Headless simulation only. **Zero** graphics, audio, windowing, or UI headers (`raylib.h`, `SDL.h`, `imgui.h`).
+- **`game_client/` (Rendering & UI):** Isolates rendering/input behind a thin `IRenderBackend` boundary so Raylib can be swapped for SDL3 without touching `sim_core` or Dear ImGui panels.
+- **`features/`:** Per-domain brainstorming docs and checklists; keep raw ideas there rather than cluttering `docs/gdd.md`.
 
-- **Strict Core/Client Separation:** Keep `sim_core` 100% pure C++20 with **zero** graphics, audio, or UI library headers (`raylib.h`, `SDL.h`, `imgui.h`). All simulation logic must run and pass tests headlessly.
-- **Thin Renderer Boundary:** Isolate rendering and input calls in `game_client` behind a small backend interface so Raylib can be swapped for SDL3 later without touching `sim_core`.
-- **Deterministic Simulation:** Never use mutable globals, hidden singletons, or `std::rand()` inside `sim_core`. Pass RNG state explicitly and step by fixed simulation ticks.
+## 2. File & Header Organization
+- **One primary class per `snake_case` `.hpp` / `.cpp` pair** (e.g., `person_needs.hpp` / `person_needs.cpp`).
+- **Exceptions:** Small POD/ECS component structs, tightly coupled `enum class` / typed IDs, and header-only templates.
+- Use `#pragma once`; forward-declare in headers when possible; sort `#include` blocks: own header $\rightarrow$ project (`"..."`) $\rightarrow$ third-party (`<...>`) $\rightarrow$ STL (`<...>`).
 
-## Non-Negotiable C++20 Style Rules
+## 3. Formatting & Naming (`.clang-format` / `.clang-tidy`)
+- **Standard:** ISO C++20 (`-std=c++20`), 4-space indent, 100-char limit, **K&R attached opening braces** (`BreakBeforeBraces: Attach`), `PointerAlignment: Left`.
+- **Classes / Structs / Type Aliases / `enum class` / Enumerators:** `PascalCase`
+- **Namespaces / Files / Functions / Methods / Locals / Public POD Fields:** `snake_case`
+- **Private & Protected Class Members:** `m_snake_case` (e.g., `m_hunger`)
+- **Constants (`constexpr` / `const` globals):** `UPPER_SNAKE_CASE` (e.g., `SPEED_IN_MPH`, `MAX_URGENCY`)
 
-- **File Naming:** `snake_case` filenames (`person_needs.hpp` / `person_needs.cpp`), one primary class per `.hpp`/`.cpp` pair unless grouping small POD structs/enums.
-- **Braces & Layout:** K&R attached opening braces (`BreakBeforeBraces: Attach`), 4-space indentation, matching `.clang-format`.
-- **Naming:**
-  - Classes, Structs, Type Aliases, `enum class`, Enumerators: `PascalCase`
-  - Functions, Methods, Locals, Public Struct Fields: `snake_case`
-  - Private & Protected Class Members: `m_snake_case`
-  - Constants (`constexpr` / `const` globals): `UPPER_SNAKE_CASE` (e.g., `SPEED_IN_MPH`)
-- **Modern C++ Safety & Performance:**
-  - Use `const` and `constexpr` wherever possible, plus `[[nodiscard]]` and `noexcept` on simple getters/helpers.
-  - Prefer brace initialization `{}` over `=` (except `std::vector(count, value)` where `()` is required).
-  - Prefer `static_cast<T>(x)` over C-style casts; avoid `const_cast` and `reinterpret_cast`.
-  - Prefer `enum class` with explicit underlying types over unscoped `enum`.
-  - Never use raw `new`/`delete` or raw owning pointers. Use contiguous value storage + typed IDs for hot sim entities and `std::unique_ptr` for owned subsystems.
+## 4. Modern C++, Safety & Performance
+- **Initialization:** Prefer brace `{}` over `=`; **exception:** use `()` for `(count, value)` on `std::initializer_list` containers (e.g., `std::vector<int>(10, 0)`).
+- **Const & Compile-Time:** Use `const` on all read-only locals/methods/`const T&` params; use `constexpr` / `consteval` for constants and pure helpers; mark getters/math `[[nodiscard]]` and `noexcept`.
+- **Casts & Enums:** Use `static_cast<T>(x)` (no C-style casts, avoid `const_cast`/`reinterpret_cast`); use `enum class` with compact underlying types (`std::uint8_t`/`std::uint16_t`).
+- **Ownership:** Zero raw `new`/`delete` or raw owning pointers. Store hot sim entities by value in contiguous `std::vector`s/ECS pools referenced by typed IDs; use `std::unique_ptr` for owned subsystems; pass `const T&`, `std::span`, or `std::string_view` for non-owning views.
+- **Hot Loops:** Call `reserve()`, reuse scratch buffers across ticks, use spatial chunk queries over $O(N^2)$ scans, and avoid virtual dispatch per agent per tick.
+- **Readability:** Keep functions focused ($\le 50$ lines), use early-return guard clauses ($\le 3$ nesting levels), add `///` docstrings on public APIs, and comment *why* on non-obvious invariants.
 
-## Verification Expectations
-
-- Compile all changes cleanly with zero warnings (`-std=c++20 -Wall -Wextra -Wpedantic -Werror`).
-- Add or update unit tests for every new `sim_core` feature and run them before reporting completion.
+## 5. Determinism & Verification
+- **Deterministic Sim:** No mutable globals, hidden singletons, or `std::rand()` in `sim_core`. Pass explicit PRNG state and step by fixed simulation ticks.
+- **Verification:** Compile warning-free (`-std=c++20 -Wall -Wextra -Wpedantic -Werror` or MSVC `/W4 /WX`) and add/run Catch2/doctest unit tests for every new `sim_core` module.
