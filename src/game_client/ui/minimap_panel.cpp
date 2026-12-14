@@ -194,19 +194,30 @@ void MinimapPanel::draw(IRenderBackend& backend, const WorldGrid& world,
     }
 
     const ImGuiViewport* viewport{ImGui::GetMainViewport()};
-    ImGui::SetNextWindowPos(
-        ImVec2{viewport->WorkPos.x + 12.0f,
-               viewport->WorkPos.y + viewport->WorkSize.y - (CANVAS_SIZE_PX + 48.0f)},
-        ImGuiCond_FirstUseEver);
+    const ImVec2 def_size{CANVAS_SIZE_PX + 28.0f, CANVAS_SIZE_PX + 52.0f};
+    const ImVec2 def_pos{viewport->WorkPos.x + 12.0f,
+                         viewport->WorkPos.y + viewport->WorkSize.y - def_size.y - 12.0f};
+    prepare_responsive_window(m_layout, def_pos, def_size, ImVec2{140.0f, 164.0f},
+                              ImVec2{760.0f, 780.0f});
 
-    const ImGuiWindowFlags flags{ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize};
-    if (!ImGui::Begin("World Minimap [M]", &visible, flags)) {
+    const bool open{ImGui::Begin("World Minimap [M]", &visible)};
+    record_responsive_window(m_layout);
+    if (!open) {
         ImGui::End();
         return;
     }
 
+    const ImVec2 avail{ImGui::GetContentRegionAvail()};
+    const float canvas_sz{std::max(96.0f, std::min(avail.x, avail.y))};
+    const float offset_x{std::max(0.0f, (avail.x - canvas_sz) * 0.5f)};
+    const float offset_y{std::max(0.0f, (avail.y - canvas_sz) * 0.5f)};
+    if (offset_x > 0.0f || offset_y > 0.0f) {
+        ImGui::SetCursorPos(
+            ImVec2{ImGui::GetCursorPosX() + offset_x, ImGui::GetCursorPosY() + offset_y});
+    }
+
     const ImVec2 p0{ImGui::GetCursorScreenPos()};
-    const ImVec2 p1{p0.x + CANVAS_SIZE_PX, p0.y + CANVAS_SIZE_PX};
+    const ImVec2 p1{p0.x + canvas_sz, p0.y + canvas_sz};
     ImDrawList* dl{ImGui::GetWindowDrawList()};
 
     const std::uint64_t tex_id{backend.imgui_texture_id(m_texture)};
@@ -216,8 +227,8 @@ void MinimapPanel::draw(IRenderBackend& backend, const WorldGrid& world,
         dl->AddRectFilled(p0, p1, IM_COL32(28, 36, 48, 255));
     }
 
-    const float inv_w{CANVAS_SIZE_PX / static_cast<float>(std::max(1, world.width()))};
-    const float inv_h{CANVAS_SIZE_PX / static_cast<float>(std::max(1, world.height()))};
+    const float inv_w{canvas_sz / static_cast<float>(std::max(1, world.width()))};
+    const float inv_h{canvas_sz / static_cast<float>(std::max(1, world.height()))};
 
     // O(1) highlight ring for selected person
     if (selected_person.has_value()) {
@@ -251,11 +262,11 @@ void MinimapPanel::draw(IRenderBackend& backend, const WorldGrid& world,
     dl->AddPolyline(corners_mini.data(), 4, IM_COL32(255, 246, 178, 210), ImDrawFlags_Closed, 1.3f);
     dl->AddRect(p0, p1, IM_COL32(72, 92, 114, 255), 2.0f);
 
-    ImGui::InvisibleButton("MinimapCanvas", ImVec2{CANVAS_SIZE_PX, CANVAS_SIZE_PX});
+    ImGui::InvisibleButton("MinimapCanvas", ImVec2{canvas_sz, canvas_sz});
     if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         const ImVec2 mouse{ImGui::GetIO().MousePos};
-        const float nx{std::clamp((mouse.x - p0.x) / CANVAS_SIZE_PX, 0.0f, 0.999f)};
-        const float ny{std::clamp((mouse.y - p0.y) / CANVAS_SIZE_PX, 0.0f, 0.999f)};
+        const float nx{std::clamp((mouse.x - p0.x) / canvas_sz, 0.0f, 0.999f)};
+        const float ny{std::clamp((mouse.y - p0.y) / canvas_sz, 0.0f, 0.999f)};
         const TileCoord target{
             static_cast<std::int32_t>(nx * static_cast<float>(world.width())),
             static_cast<std::int32_t>(ny * static_cast<float>(world.height()))

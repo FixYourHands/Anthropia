@@ -11,6 +11,8 @@
 #include <vector>
 
 namespace sim {
+class BandStorage;
+class NameTable;
 class PersonStorage;
 class WildlifeStorage;
 class WorldGrid;
@@ -53,10 +55,11 @@ public:
     void prepare_frame(IRenderBackend& backend, WorldGrid& world, const IsoCamera& camera,
                        MapMode map_mode);
 
-    /// Draws the visible terrain chunks, highlights, props, wildlife, and people inside 2D world.
+    /// Draws the visible terrain chunks, highlights, props, wildlife, people, and band banners.
     void render(IRenderBackend& backend, const WorldGrid& world, const PersonStorage& people,
-                const WildlifeStorage& wildlife, const VisualTracker& tracker,
-                const IsoCamera& camera, MapMode map_mode, std::optional<PersonId> selected_person,
+                const WildlifeStorage& wildlife, const BandStorage& bands,
+                const NameTable& name_table, const VisualTracker& tracker, const IsoCamera& camera,
+                MapMode map_mode, std::optional<PersonId> selected_person,
                 std::optional<TileCoord> selected_tile, std::optional<TileCoord> hovered_tile,
                 bool show_brush_preview, ColorRgba brush_preview_color, float dt_seconds);
 
@@ -137,14 +140,19 @@ private:
                                 ColorRgba brush_preview_color) const;
     void render_meso_scene(IRenderBackend& backend, const WorldGrid& world,
                            const PersonStorage& people, const WildlifeStorage& wildlife,
+                           const BandStorage& bands, const NameTable& name_table,
                            const VisualTracker& tracker, const IsoCamera& camera,
                            const Rectf& world_bounds, std::optional<PersonId> selected_person,
                            std::optional<TileCoord> hovered_tile);
     void build_and_render_micro_scene(IRenderBackend& backend, const WorldGrid& world,
                                       const PersonStorage& people, const WildlifeStorage& wildlife,
-                                      const VisualTracker& tracker, const Rectf& world_bounds,
+                                      const NameTable& name_table, const VisualTracker& tracker,
+                                      const Rectf& world_bounds,
                                       std::optional<PersonId> selected_person,
                                       std::optional<TileCoord> hovered_tile);
+    void draw_band_banners(IRenderBackend& backend, const WorldGrid& world,
+                           const BandStorage& bands, const NameTable& name_table,
+                           const Rectf& world_bounds, SemanticZoomTier zoom_tier) const;
     void draw_prop_tree(IRenderBackend& backend, const RenderItem& item) const;
     void draw_prop_rock(IRenderBackend& backend, const RenderItem& item) const;
     void draw_prop_bush(IRenderBackend& backend, const RenderItem& item) const;
@@ -153,7 +161,7 @@ private:
     void draw_person_sprite(IRenderBackend& backend, const PersonStorage& people,
                             const RenderItem& item, SemanticZoomTier zoom_tier) const;
     void draw_person_nameplate(IRenderBackend& backend, const PersonStorage& people,
-                               const RenderItem& item) const;
+                               const NameTable& name_table, const RenderItem& item) const;
 
     std::int32_t m_cached_width{0};
     std::int32_t m_cached_height{0};

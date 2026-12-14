@@ -24,7 +24,15 @@ void PersonStorage::reserve(std::size_t capacity) {
     m_positions.reserve(capacity);
     m_sexes.reserve(capacity);
     m_ages.reserve(capacity);
+    m_entry_ticks.reserve(capacity);
     m_flags.reserve(capacity);
+    m_given_name_ids.reserve(capacity);
+    m_middle_name_ids.reserve(capacity);
+    m_family_name_ids.reserve(capacity);
+    m_alias_or_epithet_ids.reserve(capacity);
+    m_regnal_numerals.reserve(capacity);
+    m_naming_rule_ids.reserve(capacity);
+    m_band_ids.reserve(capacity);
     m_cognitive_types.reserve(capacity);
     for (auto& col : m_traits) {
         col.reserve(capacity);
@@ -42,17 +50,28 @@ void PersonStorage::reserve(std::size_t capacity) {
     m_current_actions.reserve(capacity);
     m_action_lock_ticks.reserve(capacity);
     m_memories.reserve(capacity);
+    m_knowledge.reserve(capacity);
 }
 
 PersonId PersonStorage::push_person(TileCoord pos, CognitiveType type, BiologicalSex sex,
-                                    float age_years,
-                                    const std::array<float, TRAIT_COUNT>& traits) {
+                                    float age_years, std::uint64_t entry_tick,
+                                    std::uint8_t initial_flags,
+                                    const std::array<float, TRAIT_COUNT>& traits,
+                                    const NameTokens& names, KnowledgeMap initial_knowledge) {
     const PersonId id{m_slots.allocate_dense()};
     m_ids.push_back(id);
     m_positions.push_back(pos);
     m_sexes.push_back(sex);
     m_ages.push_back(age_years);
-    m_flags.push_back(static_cast<std::uint8_t>(PersonFlag::None));
+    m_entry_ticks.push_back(entry_tick);
+    m_flags.push_back(initial_flags);
+    m_given_name_ids.push_back(names.given_name_id);
+    m_middle_name_ids.push_back(names.middle_name_id);
+    m_family_name_ids.push_back(names.family_name_id);
+    m_alias_or_epithet_ids.push_back(names.alias_or_epithet_id);
+    m_regnal_numerals.push_back(names.regnal_numeral);
+    m_naming_rule_ids.push_back(names.naming_rule_id);
+    m_band_ids.push_back(BandId{});
     m_cognitive_types.push_back(type);
 
     for (std::size_t t{0}; t < TRAIT_COUNT; ++t) {
@@ -74,11 +93,14 @@ PersonId PersonStorage::push_person(TileCoord pos, CognitiveType type, Biologica
     m_current_actions.push_back(ActionId::Rest);
     m_action_lock_ticks.push_back(0u);
     m_memories.emplace_back();
+    m_knowledge.push_back(std::move(initial_knowledge));
 
     return id;
 }
 
-PersonId PersonStorage::spawn(const PersonSpawnDesc& desc, std::mt19937_64& rng) {
+PersonId PersonStorage::spawn(const PersonSpawnDesc& desc, std::mt19937_64& rng,
+                              NameTable* name_table, const KnowledgeRegistry* knowledge_reg,
+                              KnowledgePreset knowledge_preset, std::uint64_t entry_tick) {
     auto traits{compute_base_traits(desc.cognitive_type)};
     if (desc.trait_jitter > 0.0f) {
         std::uniform_real_distribution<float> jitter_dist{-desc.trait_jitter, desc.trait_jitter};
@@ -86,11 +108,29 @@ PersonId PersonStorage::spawn(const PersonSpawnDesc& desc, std::mt19937_64& rng)
             trait = clamp_trait(trait + jitter_dist(rng));
         }
     }
-    return push_person(desc.position, desc.cognitive_type, desc.sex, desc.age_years, traits);
+
+    NameTokens names{};
+    names.naming_rule_id = desc.naming_rule_id;
+    if (name_table != nullptr) {
+        names = name_table->generate_person_names(desc.sex, desc.naming_rule_id, rng);
+    }
+
+    KnowledgeMap kmap{};
+    if (knowledge_reg != nullptr) {
+        knowledge_reg->apply_preset(kmap, knowledge_preset);
+    }
+
+    return push_person(desc.position, desc.cognitive_type, desc.sex, desc.age_years, entry_tick,
+                       static_cast<std::uint8_t>(PersonFlag::None), traits, names,
+                       std::move(kmap));
 }
 
 PersonId PersonStorage::spawn_offspring(PersonId parent_a, PersonId parent_b, TileCoord pos,
-                                        std::mt19937_64& rng) {
+                                        std::mt19937_64& rng, NameTable* name_table,
+                                        float status_a, float status_b,
+                                        const KnowledgeRegistry* knowledge_reg,
+                                        KnowledgePreset knowledge_preset,
+                                        std::uint64_t entry_tick) {
     const auto idx_a{dense_index(parent_a)};
     const auto idx_b{dense_index(parent_b)};
     if (!idx_a.has_value() || !idx_b.has_value()) {
@@ -103,7 +143,7 @@ PersonId PersonStorage::spawn_offspring(PersonId parent_a, PersonId parent_b, Ti
             0.0f,
             DEFAULT_TRAIT_JITTER
         };
-        return spawn(fallback, rng);
+        return spawn(fallback, rng, name_table, knowledge_reg, knowledge_preset, entry_tick);
     }
 
     const CognitiveAxes axes_a{cognitive_axes(m_cognitive_types[*idx_a])};
@@ -135,7 +175,25 @@ PersonId PersonStorage::spawn_offspring(PersonId parent_a, PersonId parent_b, Ti
 
     std::uniform_int_distribution<int> sex_dist{0, 1};
     const BiologicalSex sex{static_cast<BiologicalSex>(sex_dist(rng))};
-    return push_person(pos, child_type, sex, 0.0f, child_traits);
+
+    NameTokens child_names{};
+    const std::uint8_t household_rule{
+        status_a >= status_b ? m_naming_rule_ids[*idx_a] : m_naming_rule_ids[*idx_b]};
+    child_names.naming_rule_id = household_rule;
+    if (name_table != nullptr) {
+        child_names = name_table->inherit_offspring_names(
+            name_tokens(*idx_a), m_sexes[*idx_a], status_a, name_tokens(*idx_b), m_sexes[*idx_b],
+            status_b, sex, household_rule, rng);
+    }
+
+    KnowledgeMap child_kmap{};
+    if (knowledge_reg != nullptr) {
+        knowledge_reg->apply_preset(child_kmap, knowledge_preset);
+    }
+
+    return push_person(pos, child_type, sex, 0.0f, entry_tick,
+                       static_cast<std::uint8_t>(PersonFlag::NativeBorn), child_traits,
+                       child_names, std::move(child_kmap));
 }
 
 bool PersonStorage::despawn(PersonId id) noexcept {
@@ -151,7 +209,15 @@ bool PersonStorage::despawn(PersonId id) noexcept {
     swap_and_pop_at(m_positions, r, s);
     swap_and_pop_at(m_sexes, r, s);
     swap_and_pop_at(m_ages, r, s);
+    swap_and_pop_at(m_entry_ticks, r, s);
     swap_and_pop_at(m_flags, r, s);
+    swap_and_pop_at(m_given_name_ids, r, s);
+    swap_and_pop_at(m_middle_name_ids, r, s);
+    swap_and_pop_at(m_family_name_ids, r, s);
+    swap_and_pop_at(m_alias_or_epithet_ids, r, s);
+    swap_and_pop_at(m_regnal_numerals, r, s);
+    swap_and_pop_at(m_naming_rule_ids, r, s);
+    swap_and_pop_at(m_band_ids, r, s);
     swap_and_pop_at(m_cognitive_types, r, s);
 
     for (auto& col : m_traits) {
@@ -173,6 +239,7 @@ bool PersonStorage::despawn(PersonId id) noexcept {
     swap_and_pop_at(m_current_actions, r, s);
     swap_and_pop_at(m_action_lock_ticks, r, s);
     swap_and_pop_at(m_memories, r, s);
+    swap_and_pop_at(m_knowledge, r, s);
 
     return true;
 }
@@ -183,7 +250,15 @@ void PersonStorage::clear() noexcept {
     m_positions.clear();
     m_sexes.clear();
     m_ages.clear();
+    m_entry_ticks.clear();
     m_flags.clear();
+    m_given_name_ids.clear();
+    m_middle_name_ids.clear();
+    m_family_name_ids.clear();
+    m_alias_or_epithet_ids.clear();
+    m_regnal_numerals.clear();
+    m_naming_rule_ids.clear();
+    m_band_ids.clear();
     m_cognitive_types.clear();
     for (auto& col : m_traits) {
         col.clear();
@@ -201,6 +276,7 @@ void PersonStorage::clear() noexcept {
     m_current_actions.clear();
     m_action_lock_ticks.clear();
     m_memories.clear();
+    m_knowledge.clear();
 }
 
 void PersonStorage::update_inferior_grip(std::size_t dense_idx) noexcept {
@@ -283,9 +359,39 @@ void PersonStorage::advance_needs_and_emotions(float delta_hours) noexcept {
     }
 }
 
+void PersonStorage::advance_aging(float delta_hours, std::mt19937_64& rng) noexcept {
+    if (delta_hours <= 0.0f) {
+        return;
+    }
+    const float delta_years{delta_hours / HOURS_PER_YEAR};
+    std::uniform_real_distribution<float> unit_dist{0.0f, 1.0f};
+
+    const std::size_t count{m_ids.size()};
+    for (std::size_t i{0u}; i < count; ++i) {
+        m_ages[i] += delta_years;
+        if (m_ages[i] >= MAX_NATURAL_LIFESPAN_YEARS) {
+            m_health[i] = 0.0f;
+            continue;
+        }
+        if (m_ages[i] >= OLD_AGE_START_YEARS) {
+            const float over_ratio{
+                (m_ages[i] - OLD_AGE_START_YEARS) /
+                (MAX_NATURAL_LIFESPAN_YEARS - OLD_AGE_START_YEARS)};
+            const float senescence_drain{over_ratio * 0.03f * delta_hours};
+            m_health[i] = clamp_unit(m_health[i] - senescence_drain);
+            const float annual_mortality{over_ratio * over_ratio * 0.35f};
+            const float step_mortality{clamp_unit(annual_mortality * delta_years)};
+            if (unit_dist(rng) < step_mortality) {
+                m_health[i] = 0.0f;
+            }
+        }
+    }
+}
+
 ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool threat_nearby,
                                                 bool food_nearby, bool water_nearby,
-                                                bool shelter_nearby) const noexcept {
+                                                bool shelter_nearby,
+                                                bool can_teach_nearby) const noexcept {
     std::array<float, TRAIT_COUNT> traits{};
     effective_traits(dense_idx, traits);
 
@@ -302,6 +408,7 @@ ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool thre
     const float anger_val{m_anger[dense_idx]};
     const float calm{calm_needs_factor(hunger_val, thirst_val, fear_val)};
     const float mem_threat{m_memories[dense_idx].has_kind(MemoryKind::ThreatSeen) ? 0.5f : 0.0f};
+    const KnowledgeMap& kmap{m_knowledge[dense_idx]};
 
     ActionId best_action{ActionId::Rest};
     float best_score{-1.0f};
@@ -310,7 +417,7 @@ ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool thre
         const ActionId candidate{static_cast<ActionId>(a)};
         float urgency{0.0f};
         float context{1.0f};
-        const float knowledge_gate{1.0f};
+        float knowledge_gate{1.0f};
 
         switch (candidate) {
         case ActionId::Drink:
@@ -320,10 +427,14 @@ ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool thre
         case ActionId::Forage:
             urgency = quadratic_urgency(hunger_val);
             context = food_nearby ? 1.0f : 0.0f;
+            knowledge_gate = 0.80f + (0.20f * clamp_unit(kmap.xp(KnowledgeDomain::Foraging) /
+                                                         KNOWLEDGE_LV2_XP));
             break;
         case ActionId::Hunt:
             urgency = std::max(quadratic_urgency(hunger_val), 0.12f * calm);
             context = food_nearby ? 0.8f : 0.0f;
+            knowledge_gate =
+                kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.45f;
             break;
         case ActionId::Rest:
             urgency = std::max(quadratic_urgency(fatigue_val), 0.08f);
@@ -358,9 +469,13 @@ ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool thre
             break;
         case ActionId::Build:
             urgency = std::max(warmth_def * 0.7f, 0.20f * calm);
+            knowledge_gate =
+                kmap.xp(KnowledgeDomain::NaturalShelter) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.40f;
             break;
         case ActionId::Craft:
             urgency = 0.18f * calm;
+            knowledge_gate =
+                kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.40f;
             break;
         case ActionId::Socialize:
             urgency = quadratic_urgency(social_val);
@@ -369,7 +484,8 @@ ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool thre
             urgency = (hunger_val < 0.35f && food_nearby) ? 0.20f : 0.0f;
             break;
         case ActionId::Teach:
-            urgency = 0.15f * calm;
+            urgency = 0.16f * calm;
+            knowledge_gate = can_teach_nearby ? 1.0f : 0.0f;
             break;
         case ActionId::Migrate:
             urgency = (!food_nearby && !water_nearby) ? 0.45f : 0.02f;
@@ -456,6 +572,17 @@ bool PersonStorage::set_unit_column(std::vector<float>& column, PersonId id, flo
     return true;
 }
 
+NameTokens PersonStorage::name_tokens(std::size_t dense_idx) const noexcept {
+    return NameTokens{
+        m_given_name_ids[dense_idx],
+        m_middle_name_ids[dense_idx],
+        m_family_name_ids[dense_idx],
+        m_alias_or_epithet_ids[dense_idx],
+        m_regnal_numerals[dense_idx],
+        m_naming_rule_ids[dense_idx]
+    };
+}
+
 bool PersonStorage::set_position(PersonId id, TileCoord pos) noexcept {
     const auto idx{dense_index(id)};
     if (!idx.has_value()) {
@@ -463,6 +590,55 @@ bool PersonStorage::set_position(PersonId id, TileCoord pos) noexcept {
     }
     m_positions[*idx] = pos;
     return true;
+}
+
+bool PersonStorage::set_age(PersonId id, float age_years) noexcept {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value()) {
+        return false;
+    }
+    m_ages[*idx] = std::max(0.0f, age_years);
+    return true;
+}
+
+bool PersonStorage::set_band(PersonId id, BandId band_id) noexcept {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value()) {
+        return false;
+    }
+    m_band_ids[*idx] = band_id;
+    return true;
+}
+
+bool PersonStorage::set_name_tokens(PersonId id, const NameTokens& tokens) noexcept {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value()) {
+        return false;
+    }
+    const std::size_t i{*idx};
+    m_given_name_ids[i] = tokens.given_name_id;
+    m_middle_name_ids[i] = tokens.middle_name_id;
+    m_family_name_ids[i] = tokens.family_name_id;
+    m_alias_or_epithet_ids[i] = tokens.alias_or_epithet_id;
+    m_regnal_numerals[i] = tokens.regnal_numeral;
+    m_naming_rule_ids[i] = tokens.naming_rule_id;
+    return true;
+}
+
+bool PersonStorage::add_knowledge_xp(PersonId id, KnowledgeDomain domain, float delta_xp) {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value()) {
+        return false;
+    }
+    return m_knowledge[*idx].add_xp(domain, delta_xp);
+}
+
+KnowledgeMap* PersonStorage::knowledge_mut(PersonId id) noexcept {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value()) {
+        return nullptr;
+    }
+    return &m_knowledge[*idx];
 }
 
 bool PersonStorage::set_trait(PersonId id, TraitId trait, float value) noexcept {

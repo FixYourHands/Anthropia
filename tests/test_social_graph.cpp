@@ -1,0 +1,108 @@
+#include <doctest/doctest.h>
+
+#include "sim_core/agents/person_storage.hpp"
+#include "sim_core/sim_engine.hpp"
+#include "sim_core/social/social_graph.hpp"
+
+#include <random>
+
+TEST_CASE("SocialGraph clamps weights and caps sparse edges while protecting kin") {
+    std::mt19937_64 rng{101u};
+    sim::PersonStorage people{};
+    sim::SocialGraph graph{};
+
+    const sim::PersonId ego{people.spawn({sim::TileCoord{0, 0}, sim::CognitiveType::INTP}, rng)};
+    const sim::PersonId mom{people.spawn({sim::TileCoord{0, 0}, sim::CognitiveType::ISFJ}, rng)};
+    graph.ensure_person(ego);
+    graph.ensure_person(mom);
+    graph.register_birth(ego, mom, sim::PersonId{}, 1u);
+
+    // Add more than MAX_EDGES_PER_PERSON non-kin contacts.
+    for (std::size_t i{0u}; i < sim::SocialGraph::MAX_EDGES_PER_PERSON + 10u; ++i) {
+        const sim::PersonId stranger{
+            people.spawn({sim::TileCoord{1, 1}, sim::CognitiveType::ESTP}, rng)};
+        graph.ensure_person(stranger);
+        graph.adjust_link(ego, stranger, 0.05f, 0.02f, 0.0f, 0.01f, i + 2u);
+    }
+
+    CHECK(graph.links_for(ego).size() == sim::SocialGraph::MAX_EDGES_PER_PERSON);
+    CHECK(graph.get_link(ego, mom).has_value());
+
+    graph.adjust_link(ego, mom, 5.0f, -5.0f, 5.0f, 5.0f, 99u);
+    const auto link{graph.get_link(ego, mom)};
+    REQUIRE(link.has_value());
+    CHECK(link->affection == doctest::Approx(1.0f));
+    CHECK(link->trust == doctest::Approx(-1.0f));
+    CHECK(link->fear == doctest::Approx(1.0f));
+    CHECK(link->respect == doctest::Approx(1.0f));
+}
+
+TEST_CASE("SocialGraph enforces kinship taboos, pairing compatibility, and reproduction gates") {
+    std::mt19937_64 rng{202u};
+    sim::PersonStorage people{};
+    sim::SocialGraph graph{};
+
+    const sim::PersonId alice{people.spawn(
+        {sim::TileCoord{2, 2}, sim::CognitiveType::ENFJ, sim::BiologicalSex::Female, 24.0f}, rng)};
+    const sim::PersonId bob{people.spawn(
+        {sim::TileCoord{2, 2}, sim::CognitiveType::ISTJ, sim::BiologicalSex::Male, 26.0f}, rng)};
+    const sim::PersonId carol{people.spawn(
+        {sim::TileCoord{2, 2}, sim::CognitiveType::INFP, sim::BiologicalSex::Female, 23.0f}, rng)};
+
+    // Insufficient bond initially.
+    CHECK_FALSE(graph.can_pair(people, alice, bob));
+    // Same-sex pairing disallowed for biological reproduction gate.
+    graph.adjust_mutual(alice, carol, 0.8f, 0.8f, 0.0f, 0.5f, 1u);
+    CHECK_FALSE(graph.can_pair(people, alice, carol));
+
+    // Bond alice and bob mutually.
+    graph.adjust_mutual(alice, bob, 0.50f, 0.30f, 0.0f, 0.20f, 2u);
+    CHECK(graph.can_pair(people, alice, bob));
+    CHECK(graph.form_partnership(alice, bob, 10u));
+    CHECK_FALSE(graph.can_pair(people, alice, bob)); // Already partnered.
+
+    // Gestation/cooldown gate blocks immediate birth before tick 10 + 480.
+    CHECK_FALSE(graph.can_reproduce(people, alice, bob, 100u));
+    CHECK(graph.can_reproduce(people, alice, bob, 10u + sim::SocialGraph::REPRODUCTION_COOLDOWN_TICKS));
+
+    // Sibling kinship blocks pairing.
+    const sim::PersonId son{people.spawn(
+        {sim::TileCoord{2, 2}, sim::CognitiveType::INTJ, sim::BiologicalSex::Male, 20.0f}, rng)};
+    const sim::PersonId daughter{people.spawn(
+        {sim::TileCoord{2, 2}, sim::CognitiveType::ENFP, sim::BiologicalSex::Female, 19.0f}, rng)};
+    graph.register_birth(son, alice, bob, 10u);
+    graph.register_birth(daughter, alice, bob, 10u);
+    graph.adjust_mutual(son, daughter, 0.9f, 0.9f, 0.0f, 0.9f, 20u);
+    CHECK(graph.are_close_kin(son, daughter));
+    CHECK_FALSE(graph.can_pair(people, son, daughter));
+}
+
+TEST_CASE("Aging advances lifespan, triggers natural mortality, and applies partner grief") {
+    sim::SimEngine engine{sim::SimConfig{303u, 64, 64, false, 0.25f}};
+    for (std::int32_t y{0}; y < 64; ++y) {
+        for (std::int32_t x{0}; x < 64; ++x) {
+            (void)engine.world_mut().set_biome(sim::TileCoord{x, y}, sim::BiomeType::Forest);
+        }
+    }
+
+    const sim::PersonId elder{engine.spawn_person(sim::PersonSpawnDesc{
+        sim::TileCoord{30, 30}, sim::CognitiveType::ISTJ, sim::BiologicalSex::Male, 94.99f, 0.0f})};
+    const sim::PersonId spouse{engine.spawn_person(sim::PersonSpawnDesc{
+        sim::TileCoord{31, 30}, sim::CognitiveType::ISFJ, sim::BiologicalSex::Female, 30.0f, 0.0f})};
+
+    engine.social_graph_mut().adjust_mutual(elder, spouse, 0.6f, 0.6f, 0.0f, 0.4f, 0u);
+    REQUIRE(engine.social_graph_mut().form_partnership(elder, spouse, 0u));
+
+    // Step 1 year of hours or enough aging to cross MAX_NATURAL_LIFESPAN_YEARS (95.0).
+    engine.people_mut().advance_aging(200.0f, engine.rng());
+    CHECK(engine.people().health()[*engine.people().dense_index(elder)] == 0.0f);
+
+    // Explicitly despawning elder inflicts grief on surviving spouse and clears partner link.
+    CHECK(engine.despawn_person(elder));
+    CHECK_FALSE(engine.people().is_alive(elder));
+    REQUIRE(engine.people().is_alive(spouse));
+    CHECK(engine.people().grief()[*engine.people().dense_index(spouse)] > 0.2f);
+    const auto* spouse_kin{engine.social_graph().kinship(spouse)};
+    REQUIRE(spouse_kin != nullptr);
+    CHECK_FALSE(spouse_kin->partner.is_valid());
+}

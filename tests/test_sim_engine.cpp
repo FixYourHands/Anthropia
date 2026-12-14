@@ -169,3 +169,54 @@ TEST_CASE("Phase 1 predator threat interrupts action lock and drives divergent r
         CHECK(engine.wildlife_grid().total_occupants() == 0u);
     }
 }
+
+TEST_CASE("Phase 2 multi-tick loop: Bands form, couples pair & reproduce deterministically") {
+    const sim::SimConfig cfg{1234u, 64, 64, false, 0.25f};
+    sim::SimEngine engine_a{cfg};
+    sim::SimEngine engine_b{cfg};
+
+    auto paint_habitable{[](sim::SimEngine& eng) {
+        for (std::int32_t y{0}; y < 64; ++y) {
+            for (std::int32_t x{0}; x < 64; ++x) {
+                (void)eng.world_mut().set_biome(
+                    sim::TileCoord{x, y},
+                    (x == 32) ? sim::BiomeType::River : sim::BiomeType::Forest);
+            }
+        }
+    }};
+    paint_habitable(engine_a);
+    paint_habitable(engine_b);
+
+    for (std::size_t i{0u}; i < 16u; ++i) {
+        const sim::PersonSpawnDesc desc{
+            sim::TileCoord{26 + static_cast<std::int32_t>(i % 4u),
+                           26 + static_cast<std::int32_t>(i / 4u)},
+            static_cast<sim::CognitiveType>(i % sim::COGNITIVE_TYPE_COUNT),
+            (i % 2u == 0u) ? sim::BiologicalSex::Female : sim::BiologicalSex::Male,
+            22.0f,
+            sim::PersonStorage::DEFAULT_TRAIT_JITTER
+        };
+        const sim::PersonId a{engine_a.spawn_person(desc)};
+        const sim::PersonId b{engine_b.spawn_person(desc)};
+        CHECK(a == b);
+    }
+
+    // Pre-seed friendly social familiarity so some adults pair early and reproduce past 480 ticks.
+    for (std::size_t i{0u}; i + 1u < 16u; i += 2u) {
+        engine_a.social_graph_mut().adjust_mutual(engine_a.people().ids()[i],
+                                                  engine_a.people().ids()[i + 1u], 0.45f, 0.30f,
+                                                  0.0f, 0.20f, 0u);
+        engine_b.social_graph_mut().adjust_mutual(engine_b.people().ids()[i],
+                                                  engine_b.people().ids()[i + 1u], 0.45f, 0.30f,
+                                                  0.0f, 0.20f, 0u);
+    }
+
+    engine_a.step(700u);
+    engine_b.step(700u);
+
+    CHECK(engine_a.people().size() == engine_b.people().size());
+    CHECK(engine_a.people().size() > 16u);
+    CHECK(engine_a.bands().size() >= 1u);
+    CHECK(engine_a.bands().size() == engine_b.bands().size());
+    CHECK(engine_a.chunk_grid().total_occupants() == engine_a.people().size());
+}

@@ -1,0 +1,306 @@
+#include "sim_core/social/band_storage.hpp"
+
+#include "sim_core/agents/cognitive_tables.hpp"
+#include "sim_core/agents/person_storage.hpp"
+#include "sim_core/social/social_graph.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <utility>
+
+namespace sim {
+
+BandId BandStorage::create_band(std::uint32_t name_id, TileCoord camp_pos,
+                                std::uint64_t founded_tick, std::uint8_t color_index) {
+    const BandId id{m_bands.emplace()};
+    if (BandData* band{m_bands.try_get(id)}; band != nullptr) {
+        band->id = id;
+        band->name_id = name_id;
+        band->camp_pos = camp_pos;
+        band->pooled_food = 0.0f;
+        band->cohesion = 0.85f;
+        band->founded_tick = founded_tick;
+        band->color_index = color_index;
+    }
+    return id;
+}
+
+bool BandStorage::erase_band(BandId id) noexcept {
+    return m_bands.erase(id);
+}
+
+bool BandStorage::add_member(BandId band_id, PersonId person_id) {
+    if (!person_id.is_valid()) {
+        return false;
+    }
+    BandData* band{m_bands.try_get(band_id)};
+    if (band == nullptr) {
+        return false;
+    }
+    for (const PersonId existing : band->members) {
+        if (existing == person_id) {
+            return false;
+        }
+    }
+    band->members.push_back(person_id);
+    if (!band->leader_id.is_valid()) {
+        band->leader_id = person_id;
+    }
+    return true;
+}
+
+bool BandStorage::remove_member(BandId band_id, PersonId person_id) noexcept {
+    BandData* band{m_bands.try_get(band_id)};
+    if (band == nullptr) {
+        return false;
+    }
+    auto& members{band->members};
+    const std::size_t prev{members.size()};
+    members.erase(
+        std::remove_if(members.begin(), members.end(),
+                       [person_id](PersonId m) noexcept { return m == person_id; }),
+        members.end());
+    if (members.size() == prev) {
+        return false;
+    }
+    if (band->leader_id == person_id) {
+        band->leader_id = members.empty() ? PersonId{} : members.front();
+    }
+    return true;
+}
+
+bool BandStorage::deposit_food(BandId band_id, float amount) noexcept {
+    if (amount <= 0.0f) {
+        return false;
+    }
+    BandData* band{m_bands.try_get(band_id)};
+    if (band == nullptr) {
+        return false;
+    }
+    band->pooled_food = clamp_range(band->pooled_food + amount, 0.0f, MAX_POOLED_FOOD);
+    return true;
+}
+
+float BandStorage::withdraw_food(BandId band_id, float requested) noexcept {
+    if (requested <= 0.0f) {
+        return 0.0f;
+    }
+    BandData* band{m_bands.try_get(band_id)};
+    if (band == nullptr || band->pooled_food <= 0.0f) {
+        return 0.0f;
+    }
+    const float taken{std::min(requested, band->pooled_food)};
+    band->pooled_food -= taken;
+    return taken;
+}
+
+bool BandStorage::adjust_cohesion(BandId band_id, float delta) noexcept {
+    BandData* band{m_bands.try_get(band_id)};
+    if (band == nullptr) {
+        return false;
+    }
+    band->cohesion = clamp_unit(band->cohesion + delta);
+    return true;
+}
+
+PersonId BandStorage::elect_leader(BandId band_id, const PersonStorage& people,
+                                   const SocialGraph& social) {
+    BandData* band{m_bands.try_get(band_id)};
+    if (band == nullptr || band->members.empty()) {
+        return PersonId{};
+    }
+
+    const auto col_amb{people.trait_column(TraitId::Ambition)};
+    const auto col_bold{people.trait_column(TraitId::Boldness)};
+    const auto col_soc{people.trait_column(TraitId::Sociability)};
+
+    PersonId best_leader{};
+    float best_score{-1e9f};
+
+    for (const PersonId pid : band->members) {
+        const auto idx{people.dense_index(pid)};
+        if (!idx.has_value()) {
+            continue;
+        }
+        const float respect{social.average_respect_from(pid, band->members)};
+        const float age_bonus{people.ages()[*idx] >= SocialGraph::MIN_ADULT_AGE_YEARS ? 0.35f
+                                                                                       : -0.50f};
+        const float incumbency{pid == band->leader_id ? 0.12f : 0.0f};
+        const float score{(respect * 0.55f) + (col_amb[*idx] * 0.25f) +
+                          (col_bold[*idx] * 0.15f) + (col_soc[*idx] * 0.10f) + age_bonus +
+                          incumbency};
+        if (score > best_score) {
+            best_score = score;
+            best_leader = pid;
+        }
+    }
+
+    band->leader_id = best_leader;
+    return best_leader;
+}
+
+void BandStorage::refresh_metrics(BandId band_id, const PersonStorage& people,
+                                  const SocialGraph& social, float delta_hours) {
+    BandData* band{m_bands.try_get(band_id)};
+    if (band == nullptr) {
+        return;
+    }
+
+    auto& members{band->members};
+    members.erase(
+        std::remove_if(members.begin(), members.end(),
+                       [&people](PersonId pid) noexcept { return !people.is_alive(pid); }),
+        members.end());
+
+    if (members.empty()) {
+        band->leader_id = PersonId{};
+        band->avg_stress = 0.0f;
+        band->knowledge_union.clear();
+        return;
+    }
+
+    std::int64_t sum_x{0};
+    std::int64_t sum_y{0};
+    float stress_sum{0.0f};
+    float hunger_sum{0.0f};
+    std::size_t valid_count{0u};
+
+    band->knowledge_union.clear();
+    for (const PersonId pid : members) {
+        const auto idx{people.dense_index(pid)};
+        if (!idx.has_value()) {
+            continue;
+        }
+        const TileCoord pos{people.positions()[*idx]};
+        sum_x += pos.x;
+        sum_y += pos.y;
+        stress_sum += people.stress()[*idx];
+        hunger_sum += people.hunger()[*idx];
+        band->knowledge_union.merge_max_from(people.knowledge()[*idx]);
+        ++valid_count;
+    }
+
+    if (valid_count > 0u) {
+        band->camp_pos = TileCoord{
+            static_cast<std::int32_t>(sum_x / static_cast<std::int64_t>(valid_count)),
+            static_cast<std::int32_t>(sum_y / static_cast<std::int64_t>(valid_count))
+        };
+        band->avg_stress = stress_sum / static_cast<float>(valid_count);
+    }
+
+    if (!people.is_alive(band->leader_id)) {
+        (void)elect_leader(band_id, people, social);
+    }
+
+    // Update cohesion from overcrowding, average stress/hunger, and leader respect/trust.
+    if (delta_hours > 0.0f && valid_count > 0u) {
+        const float avg_hunger{hunger_sum / static_cast<float>(valid_count)};
+        const float overcrowding{
+            valid_count > IDEAL_MAX_SIZE
+                ? static_cast<float>(valid_count - IDEAL_MAX_SIZE) * 0.03f
+                : 0.0f};
+        const float leader_respect{
+            band->leader_id.is_valid() ? social.average_respect_from(band->leader_id, members)
+                                       : 0.0f};
+        const float drift{
+            ((0.02f + (leader_respect * 0.03f)) - (band->avg_stress * 0.04f) -
+             (avg_hunger * 0.025f) - overcrowding) *
+            delta_hours};
+        band->cohesion = clamp_unit(band->cohesion + drift);
+    }
+}
+
+bool BandStorage::should_split(BandId band_id) const noexcept {
+    const BandData* band{m_bands.try_get(band_id)};
+    if (band == nullptr || band->members.size() < (MIN_BAND_SIZE * 2u)) {
+        return false;
+    }
+    return band->cohesion < SPLIT_COHESION_THRESHOLD || band->members.size() > HARD_SPLIT_SIZE;
+}
+
+BandId BandStorage::split_band(BandId parent_id, std::uint32_t child_name_id, TileCoord new_camp,
+                               std::uint64_t tick, std::uint8_t color_index,
+                               const PersonStorage& people, const SocialGraph& social) {
+    if (!should_split(parent_id)) {
+        return BandId{};
+    }
+
+    const BandData* parent_ro{m_bands.try_get(parent_id)};
+    if (parent_ro == nullptr) {
+        return BandId{};
+    }
+
+    const PersonId parent_leader{parent_ro->leader_id};
+    const auto col_amb{people.trait_column(TraitId::Ambition)};
+    const auto col_def{people.trait_column(TraitId::Deference)};
+
+    // Rank members by schism propensity: low trust in leader + high ambition + low deference.
+    struct RankedMember {
+        PersonId id{};
+        float schism_score{0.0f};
+    };
+    std::vector<RankedMember> ranked{};
+    ranked.reserve(parent_ro->members.size());
+
+    for (const PersonId pid : parent_ro->members) {
+        if (pid == parent_leader) {
+            continue;
+        }
+        const auto idx{people.dense_index(pid)};
+        if (!idx.has_value()) {
+            continue;
+        }
+        float trust_leader{0.0f};
+        if (parent_leader.is_valid()) {
+            if (const auto link{social.get_link(pid, parent_leader)}; link.has_value()) {
+                trust_leader = link->trust;
+            }
+        }
+        const float schism{(col_amb[*idx] * 0.45f) - (col_def[*idx] * 0.35f) - trust_leader};
+        ranked.push_back(RankedMember{pid, schism});
+    }
+
+    std::sort(ranked.begin(), ranked.end(),
+              [](const RankedMember& a, const RankedMember& b) noexcept {
+                  return a.schism_score > b.schism_score;
+              });
+
+    const std::size_t max_departing{parent_ro->members.size() - MIN_BAND_SIZE};
+    const std::size_t target_departing{
+        std::clamp(parent_ro->members.size() / 2u, MIN_BAND_SIZE, max_departing)};
+
+    std::vector<PersonId> departing{};
+    departing.reserve(target_departing);
+    for (std::size_t i{0u}; i < target_departing && i < ranked.size(); ++i) {
+        departing.push_back(ranked[i].id);
+    }
+    if (departing.size() < MIN_BAND_SIZE) {
+        return BandId{};
+    }
+
+    const BandId child_id{create_band(child_name_id, new_camp, tick, color_index)};
+    BandData* parent{m_bands.try_get(parent_id)};
+    BandData* child{m_bands.try_get(child_id)};
+    if (parent == nullptr || child == nullptr) {
+        return BandId{};
+    }
+
+    const float food_share{parent->pooled_food * 0.40f};
+    parent->pooled_food -= food_share;
+    child->pooled_food = food_share;
+    parent->cohesion = 0.70f;
+    child->cohesion = 0.75f;
+
+    for (const PersonId mover : departing) {
+        (void)remove_member(parent_id, mover);
+        (void)add_member(child_id, mover);
+    }
+
+    (void)elect_leader(parent_id, people, social);
+    (void)elect_leader(child_id, people, social);
+    refresh_metrics(parent_id, people, social, 0.0f);
+    refresh_metrics(child_id, people, social, 0.0f);
+    return child_id;
+}
+
+} // namespace sim

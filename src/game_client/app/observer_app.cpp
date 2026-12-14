@@ -98,9 +98,9 @@ int ObserverApp::run() {
         m_backend->begin_frame(ColorRgba{18u, 24u, 32u, 255u});
         m_backend->begin_world_2d(m_camera.state());
         m_world_renderer.render(*m_backend, m_engine.world(), m_engine.people(),
-                                m_engine.wildlife(), m_visual_tracker, m_camera,
-                                m_director.map_mode, m_selected_person, m_selected_tile,
-                                hovered_tile, show_brush_preview,
+                                m_engine.wildlife(), m_engine.bands(), m_engine.name_table(),
+                                m_visual_tracker, m_camera, m_director.map_mode, m_selected_person,
+                                m_selected_tile, hovered_tile, show_brush_preview,
                                 brush_preview_color(m_director.brush), dt);
         m_backend->end_world_2d();
 

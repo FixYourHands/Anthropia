@@ -5,7 +5,12 @@
 #include "sim_core/agents/cognitive_tables.hpp"
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/agents/utility_ai_tables.hpp"
+#include "sim_core/core/sim_calendar.hpp"
+#include "sim_core/knowledge/knowledge_registry.hpp"
 #include "sim_core/sim_engine.hpp"
+#include "sim_core/social/band_storage.hpp"
+#include "sim_core/social/name_table.hpp"
+#include "sim_core/social/social_graph.hpp"
 #include "sim_core/world/wildlife_storage.hpp"
 #include "sim_core/world/world_grid.hpp"
 
@@ -13,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -181,6 +187,12 @@ void draw_trait_group(const char* title, const std::array<float, TRAIT_COUNT>& t
     }
 }
 
+void same_line_if_fits(float next_item_width) {
+    if (ImGui::GetContentRegionAvail().x >= next_item_width) {
+        ImGui::SameLine();
+    }
+}
+
 } // namespace
 
 void InspectorPanel::draw(SimEngine& engine, DirectorState& director,
@@ -194,19 +206,22 @@ void InspectorPanel::draw(SimEngine& engine, DirectorState& director,
 void InspectorPanel::draw_observer_toolbar(const SimEngine& engine, DirectorState& director,
                                            SemanticZoomTier zoom_tier, std::int32_t fps,
                                            std::size_t visible_chunks) {
-    ImGui::SetNextWindowPos(ImVec2{12.0f, 12.0f}, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2{630.0f, 0.0f}, ImGuiCond_FirstUseEver);
+    const ImGuiViewport* viewport{ImGui::GetMainViewport()};
+    const ImVec2 def_pos{viewport->WorkPos.x + 12.0f, viewport->WorkPos.y + 12.0f};
+    const ImVec2 def_size{640.0f, 232.0f};
+    prepare_responsive_window(m_toolbar_layout, def_pos, def_size, ImVec2{280.0f, 130.0f},
+                              ImVec2{FLT_MAX, FLT_MAX});
 
-    if (!ImGui::Begin("Anthropia Observer & Director", nullptr,
-                      ImGuiWindowFlags_AlwaysAutoResize)) {
+    const bool open{ImGui::Begin("Anthropia Observer & Director", nullptr)};
+    record_responsive_window(m_toolbar_layout);
+    if (!open) {
         ImGui::End();
         return;
     }
 
     const std::uint64_t tick{engine.tick()};
-    const double total_hours{static_cast<double>(tick) * static_cast<double>(engine.delta_hours())};
-    const int days{static_cast<int>(total_hours / 24.0)};
-    const double hour_of_day{std::fmod(total_hours, 24.0)};
+    const CalendarDate now_date{calendar_date_from_tick(tick, engine.delta_hours())};
+    const std::string_view month_name{calendar_month_name(now_date.month)};
 
     std::size_t prey_count{0u};
     std::size_t pred_count{0u};
@@ -218,27 +233,32 @@ void InspectorPanel::draw_observer_toolbar(const SimEngine& engine, DirectorStat
         }
     }
 
-    ImGui::Text("Tick %llu (Day %d, %05.2fh) | Pop: %zu | Prey: %zu | Pred: %zu | %s (%d FPS, %zu chunks)",
-                static_cast<unsigned long long>(tick), days, hour_of_day, engine.people().size(),
-                prey_count, pred_count, zoom_tier_name(zoom_tier), fps, visible_chunks);
+    ImGui::TextWrapped(
+        "%.*s %u, Year %d (Day %llu, %02u:%02u) | Tick %llu | Pop: %zu | Bands: %zu | Prey: %zu | Pred: %zu | %s (%d FPS, %zu chunks)",
+        static_cast<int>(month_name.size()), month_name.data(),
+        static_cast<unsigned>(now_date.day), now_date.year,
+        static_cast<unsigned long long>(now_date.world_day),
+        static_cast<unsigned>(now_date.hour), static_cast<unsigned>(now_date.minute),
+        static_cast<unsigned long long>(tick), engine.people().size(), engine.bands().size(),
+        prey_count, pred_count, zoom_tier_name(zoom_tier), fps, visible_chunks);
 
     ImGui::Separator();
 
     if (ImGui::Button(director.paused ? "Play" : "Pause")) {
         director.paused = !director.paused;
     }
-    ImGui::SameLine();
+    same_line_if_fits(70.0f);
     if (ImGui::Button("Step +1")) {
         director.paused = true;
         director.request_step_once = true;
     }
-    ImGui::SameLine();
 
     static constexpr std::array<int, 5> SPEEDS{{1, 2, 5, 10, 50}};
     for (const int spd : SPEEDS) {
         char buf[16]{};
         std::snprintf(buf, sizeof(buf), "%dx", spd);
         const bool active{!director.paused && director.speed_multiplier == spd};
+        same_line_if_fits(44.0f);
         if (active) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.18f, 0.52f, 0.68f, 1.0f});
         }
@@ -249,14 +269,17 @@ void InspectorPanel::draw_observer_toolbar(const SimEngine& engine, DirectorStat
         if (active) {
             ImGui::PopStyleColor();
         }
-        ImGui::SameLine();
     }
 
+    same_line_if_fits(76.0f);
     ImGui::Checkbox("Follow", &director.follow_selected);
-    ImGui::SameLine();
+    same_line_if_fits(108.0f);
     ImGui::Checkbox("Minimap [M]", &director.show_minimap);
 
     ImGui::Separator();
+
+    const float toolbar_w{ImGui::GetContentRegionAvail().x};
+    const float combo_w{std::clamp(toolbar_w * 0.24f, 110.0f, 180.0f)};
 
     static constexpr std::array<const char*, 4> MAP_MODE_NAMES{{
         "Terrain [F1]",
@@ -265,13 +288,13 @@ void InspectorPanel::draw_observer_toolbar(const SimEngine& engine, DirectorStat
         "Pop & Stress [F4]"
     }};
     int mode_idx{static_cast<int>(director.map_mode)};
-    ImGui::SetNextItemWidth(145.0f);
+    ImGui::SetNextItemWidth(combo_w);
     if (ImGui::Combo("Map", &mode_idx, MAP_MODE_NAMES.data(),
                      static_cast<int>(MAP_MODE_NAMES.size()))) {
         director.map_mode = static_cast<MapMode>(mode_idx);
     }
 
-    ImGui::SameLine();
+    same_line_if_fits(combo_w + 48.0f);
     static constexpr std::array<const char*, 8> BRUSH_NAMES{{
         "Inspect",
         "Spawn Person",
@@ -283,15 +306,16 @@ void InspectorPanel::draw_observer_toolbar(const SimEngine& engine, DirectorStat
         "Threaten"
     }};
     int brush_idx{static_cast<int>(director.brush)};
-    ImGui::SetNextItemWidth(145.0f);
+    ImGui::SetNextItemWidth(combo_w);
     if (ImGui::Combo("Brush", &brush_idx, BRUSH_NAMES.data(),
                      static_cast<int>(BRUSH_NAMES.size()))) {
         director.brush = static_cast<DirectorBrush>(brush_idx);
     }
 
     if (director.brush == DirectorBrush::SpawnPerson) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(100.0f);
+        const float type_w{std::clamp(toolbar_w * 0.16f, 84.0f, 130.0f)};
+        same_line_if_fits(type_w + 44.0f);
+        ImGui::SetNextItemWidth(type_w);
         static constexpr std::array<const char*, 17> TYPE_OPTIONS{{
             "Auto Cycle", "INTJ", "INTP", "ENTJ", "ENTP", "INFJ", "INFP", "ENFJ", "ENFP",
             "ISTJ", "ISFJ", "ESTJ", "ESFJ", "ISTP", "ISFP", "ESTP", "ESFP"
@@ -303,15 +327,16 @@ void InspectorPanel::draw_observer_toolbar(const SimEngine& engine, DirectorStat
         }
     }
 
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(74.0f);
+    const float seed_w{std::clamp(toolbar_w * 0.13f, 64.0f, 108.0f)};
+    same_line_if_fits(seed_w + 116.0f);
+    ImGui::SetNextItemWidth(seed_w);
     int seed_input{static_cast<int>(director.next_seed)};
     if (ImGui::InputInt("Seed", &seed_input, 0, 0)) {
         if (seed_input >= 1) {
             director.next_seed = static_cast<std::uint64_t>(seed_input);
         }
     }
-    ImGui::SameLine();
+    same_line_if_fits(66.0f);
     if (ImGui::Button("Reseed")) {
         director.request_reseed = true;
     }
@@ -321,7 +346,8 @@ void InspectorPanel::draw_observer_toolbar(const SimEngine& engine, DirectorStat
     ImGui::BeginGroup();
     ImGui::BeginDisabled(director.pop_locked);
 
-    ImGui::SetNextItemWidth(220.0f);
+    const float pop_ctrl_w{std::clamp(ImGui::GetContentRegionAvail().x * 0.55f, 140.0f, 340.0f)};
+    ImGui::SetNextItemWidth(pop_ctrl_w);
     const bool enter_pressed{ImGui::InputInt("##AddPopInput", &m_add_pop_amount, 0, 0,
                                              ImGuiInputTextFlags_EnterReturnsTrue)};
     m_add_pop_amount = std::clamp(m_add_pop_amount, 1, 100000);
@@ -329,16 +355,17 @@ void InspectorPanel::draw_observer_toolbar(const SimEngine& engine, DirectorStat
         ImGui::SetTooltip("Enter number of people to add (confirm with Enter or Add People)");
     }
 
-    ImGui::SetNextItemWidth(220.0f);
+    ImGui::SetNextItemWidth(pop_ctrl_w);
     (void)ImGui::SliderInt("##AddPopSlider", &m_add_pop_amount, 1, 10000, "%d");
 
-    const bool add_clicked{ImGui::Button("Add People", ImVec2{148.0f, 0.0f})};
+    const float btn_w{std::clamp(pop_ctrl_w * 0.65f, 100.0f, 200.0f)};
+    const bool add_clicked{ImGui::Button("Add People", ImVec2{btn_w, 0.0f})};
     if (enter_pressed || add_clicked) {
         director.request_spawn_people += static_cast<std::size_t>(m_add_pop_amount);
     }
 
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    same_line_if_fits(68.0f);
     ImGui::Checkbox("Lock", &director.pop_locked);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Lock population controls to prevent accidental changes");
@@ -352,13 +379,16 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
                                            std::optional<PersonId>& selected_person,
                                            std::optional<TileCoord> selected_tile) {
     const ImGuiViewport* viewport{ImGui::GetMainViewport()};
-    ImGui::SetNextWindowPos(ImVec2{viewport->WorkPos.x + viewport->WorkSize.x - 442.0f,
-                                   viewport->WorkPos.y + 12.0f},
-                            ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2{430.0f, viewport->WorkSize.y - 24.0f},
-                             ImGuiCond_FirstUseEver);
+    const float def_w{std::clamp(viewport->WorkSize.x * 0.33f, 300.0f, 450.0f)};
+    const ImVec2 def_pos{viewport->WorkPos.x + viewport->WorkSize.x - def_w - 12.0f,
+                         viewport->WorkPos.y + 12.0f};
+    const ImVec2 def_size{def_w, viewport->WorkSize.y - 24.0f};
+    prepare_responsive_window(m_inspector_layout, def_pos, def_size, ImVec2{280.0f, 240.0f},
+                              ImVec2{FLT_MAX, FLT_MAX});
 
-    if (!ImGui::Begin("Person Inspector")) {
+    const bool open{ImGui::Begin("Person Inspector")};
+    record_responsive_window(m_inspector_layout);
+    if (!open) {
         ImGui::End();
         return;
     }
@@ -377,8 +407,9 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
             const bool gripped{has_flag(people.flags()[idx], PersonFlag::InInferiorGrip)};
             const bool threatened{has_flag(people.flags()[idx], PersonFlag::ThreatInterrupted)};
             const TileCoord pos{people.positions()[idx]};
+            const BandId band_id{people.band_ids()[idx]};
 
-            VisualTracker::format_display_name(*selected_person, sex, m_name_scratch);
+            engine.resolve_person_name(*selected_person, m_name_scratch);
 
             // Concept-matched Header Card: Portrait + Identity + Type & Status Badges
             draw_procedural_portrait(*selected_person, sex, cog_type, gripped, threatened, 64.0f);
@@ -399,9 +430,19 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
                                               static_cast<int>(type_col.z * 230.0f), 255)};
             draw_pill_badge(type_str, badge_bg, badge_border, IM_COL32(236, 244, 250, 255), 48.0f);
 
-            ImGui::TextDisabled("Age %.0f  |  %s  |  Tile (%d, %d)",
-                                static_cast<double>(people.ages()[idx]),
-                                sex == BiologicalSex::Female ? "Female" : "Male", pos.x, pos.y);
+            ImGui::TextWrapped("Age %.0f  |  %s  |  #%u  |  Tile (%d, %d)",
+                               static_cast<double>(people.ages()[idx]),
+                               sex == BiologicalSex::Female ? "Female" : "Male",
+                               selected_person->index, pos.x, pos.y);
+
+            const CalendarDate entry_date{
+                calendar_date_from_tick(people.entry_ticks()[idx], engine.delta_hours())};
+            format_calendar_date(entry_date, m_sub_name_scratch);
+            const bool native_born{has_flag(people.flags()[idx], PersonFlag::NativeBorn)};
+            ImGui::TextWrapped("%s: %s (Day %llu)",
+                               native_born ? "Born" : "Entered World",
+                               m_sub_name_scratch.c_str(),
+                               static_cast<unsigned long long>(entry_date.world_day));
 
             char stack_buf[48]{};
             std::snprintf(stack_buf, sizeof(stack_buf), "%.*s-%.*s-%.*s-%.*s",
@@ -417,14 +458,22 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
                             IM_COL32(182, 212, 232, 255));
 
             if (gripped) {
-                ImGui::SameLine();
+                same_line_if_fits(106.0f);
                 draw_pill_badge("INFERIOR GRIP", IM_COL32(82, 46, 22, 255),
                                 IM_COL32(246, 168, 48, 255), IM_COL32(252, 204, 104, 255));
             }
             if (threatened) {
-                ImGui::SameLine();
+                same_line_if_fits(66.0f);
                 draw_pill_badge("THREAT", IM_COL32(86, 28, 32, 255),
                                 IM_COL32(236, 76, 76, 255), IM_COL32(252, 178, 178, 255));
+            }
+            if (const BandData* band{engine.bands().try_get(band_id)}; band != nullptr) {
+                const std::string_view b_name{engine.name_table().resolve(band->name_id)};
+                const std::string_view label{b_name.empty() ? std::string_view{"Band"} : b_name};
+                same_line_if_fits(ImGui::CalcTextSize(label.data(), label.data() + label.size()).x +
+                                  20.0f);
+                draw_pill_badge(label, IM_COL32(30, 56, 72, 255), IM_COL32(78, 174, 224, 255),
+                                IM_COL32(184, 232, 252, 255));
             }
 
             ImGui::EndGroup();
@@ -435,12 +484,12 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
                 engine.people_mut().set_stress(*selected_person, next_stress);
                 engine.people_mut().update_inferior_grip(idx);
             }
-            ImGui::SameLine();
+            same_line_if_fits(74.0f);
             if (ImGui::SmallButton("Threaten")) {
                 engine.people_mut().apply_threat_interrupt(*selected_person, 0.75f, 0.25f, pos,
                                                            engine.tick());
             }
-            ImGui::SameLine();
+            same_line_if_fits(120.0f);
             ImGui::Checkbox("Follow Camera", &director.follow_selected);
 
             ImGui::Separator();
@@ -451,6 +500,14 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
                 }
                 if (ImGui::BeginTabItem("Personality")) {
                     draw_person_personality_tab(engine, director, idx);
+                    ImGui::EndTabItem();
+                }
+                if (ImGui::BeginTabItem("Social")) {
+                    draw_person_social_tab(engine, idx, *selected_person, selected_person);
+                    ImGui::EndTabItem();
+                }
+                if (ImGui::BeginTabItem("Skills & Tech")) {
+                    draw_person_knowledge_tab(engine, idx);
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("Memory & Tile")) {
@@ -485,14 +542,15 @@ void InspectorPanel::draw_person_overview_tab(const SimEngine& engine, std::size
     ImGui::Spacing();
     ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f}, "Current Action & Utility AI - Why?");
 
-    if (ImGui::BeginChild("ActionWhyCard", ImVec2{0.0f, 86.0f}, ImGuiChildFlags_Borders)) {
+    if (ImGui::BeginChild("ActionWhyCard", ImVec2{0.0f, 0.0f},
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
         const std::string_view act_name{action_name(action)};
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("Action:");
         ImGui::SameLine();
         draw_pill_badge(act_name, IM_COL32(28, 66, 86, 255), IM_COL32(72, 198, 224, 255),
                         IM_COL32(138, 236, 252, 255));
-        ImGui::SameLine();
+        same_line_if_fits(64.0f);
         ImGui::TextDisabled("(lock %u)", static_cast<unsigned>(people.action_lock_ticks()[dense_idx]));
 
         if (explanation.has_value()) {
@@ -500,19 +558,20 @@ void InspectorPanel::draw_person_overview_tab(const SimEngine& engine, std::size
             std::snprintf(score_buf, sizeof(score_buf), "Score: %.2f",
                           static_cast<double>(explanation->total_score));
             const float score_w{ImGui::CalcTextSize(score_buf).x + 20.0f};
-            const float right_x{ImGui::GetWindowContentRegionMax().x - score_w};
-            if (right_x > ImGui::GetCursorPosX()) {
-                ImGui::SameLine(right_x);
+            ImGui::SameLine();
+            if (ImGui::GetContentRegionAvail().x >= score_w) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
+                                     (ImGui::GetContentRegionAvail().x - score_w));
             } else {
-                ImGui::SameLine();
+                ImGui::NewLine();
             }
             draw_pill_badge(score_buf, IM_COL32(26, 56, 74, 255), IM_COL32(68, 174, 202, 255),
                             IM_COL32(180, 236, 248, 255));
 
-            ImGui::TextDisabled("Breakdown: Urgency %.2f  x  Trait %.2f  x  Lens %.2f",
-                                static_cast<double>(explanation->base_urgency),
-                                static_cast<double>(explanation->trait_multiplier),
-                                static_cast<double>(explanation->appraisal_lens));
+            ImGui::TextWrapped("Breakdown: Urgency %.2f  x  Trait %.2f  x  Lens %.2f",
+                               static_cast<double>(explanation->base_urgency),
+                               static_cast<double>(explanation->trait_multiplier),
+                               static_cast<double>(explanation->appraisal_lens));
 
             const std::string_view t1{trait_name(explanation->top_trait_1)};
             const std::string_view t2{trait_name(explanation->top_trait_2)};
@@ -558,7 +617,7 @@ void InspectorPanel::draw_person_personality_tab(const SimEngine& engine, Direct
     // 4 full-width Jungian Stack badge cards
     static constexpr std::array<const char*, STACK_DEPTH> ROLES{{"Dom", "Aux", "Tert", "Inf"}};
     const float total_w{ImGui::GetContentRegionAvail().x};
-    const float card_w{std::max(64.0f, (total_w - 18.0f) / 4.0f)};
+    const float card_w{std::max(52.0f, (total_w - 18.0f) / 4.0f)};
     for (std::size_t i{0u}; i < STACK_DEPTH; ++i) {
         const std::string_view fn_name{cognitive_function_name(stack[i])};
         char buf[24]{};
@@ -580,7 +639,8 @@ void InspectorPanel::draw_person_personality_tab(const SimEngine& engine, Direct
         const std::string_view inf_name{cognitive_function_name(stack[3])};
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4{0.28f, 0.11f, 0.11f, 0.92f});
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4{0.92f, 0.54f, 0.18f, 0.95f});
-        if (ImGui::BeginChild("GripBanner", ImVec2{0.0f, 48.0f}, ImGuiChildFlags_Borders)) {
+        if (ImGui::BeginChild("GripBanner", ImVec2{0.0f, 0.0f},
+                              ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
             const ImVec2 p0{ImGui::GetCursorScreenPos()};
             ImDrawList* dl{ImGui::GetWindowDrawList()};
             dl->AddTriangleFilled(ImVec2{p0.x + 9.0f, p0.y + 4.0f},
@@ -589,11 +649,12 @@ void InspectorPanel::draw_person_personality_tab(const SimEngine& engine, Direct
                                   IM_COL32(248, 174, 48, 255));
             dl->AddText(ImVec2{p0.x + 7.5f, p0.y + 6.0f}, IM_COL32(24, 16, 12, 255), "!");
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 24.0f);
-            ImGui::TextColored(ImVec4{0.99f, 0.72f, 0.28f, 1.0f},
-                               "INFERIOR GRIP ACTIVE - %.*s Override (Stress > 0.85)",
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.99f, 0.72f, 0.28f, 1.0f});
+            ImGui::TextWrapped("INFERIOR GRIP ACTIVE - %.*s Override (Stress > 0.85)",
                                static_cast<int>(inf_name.size()), inf_name.data());
+            ImGui::PopStyleColor();
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 24.0f);
-            ImGui::TextDisabled("Behavioral traits shifted until Stress drops below 0.65.");
+            ImGui::TextWrapped("Behavioral traits shifted until Stress drops below 0.65.");
         }
         ImGui::EndChild();
         ImGui::PopStyleColor(2);
@@ -621,6 +682,170 @@ void InspectorPanel::draw_person_personality_tab(const SimEngine& engine, Direct
                      MORAL_TRAITS.size(), MORAL_TRAITS.data());
 }
 
+void InspectorPanel::draw_person_social_tab(const SimEngine& engine, std::size_t dense_idx,
+                                            PersonId person_id,
+                                            std::optional<PersonId>& selected_person) {
+    const PersonStorage& people{engine.people()};
+    const SocialGraph& social{engine.social_graph()};
+    const BandId band_id{people.band_ids()[dense_idx]};
+
+    ImGui::Spacing();
+    ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f}, "Tier 1 Band Membership");
+    if (const BandData* band{engine.bands().try_get(band_id)}; band != nullptr) {
+        const std::string_view b_name{engine.name_table().resolve(band->name_id)};
+        const bool is_leader{band->leader_id == person_id};
+        ImGui::TextWrapped("%.*s (%zu members)  |  %s",
+                           static_cast<int>(b_name.size()), b_name.empty() ? "Band" : b_name.data(),
+                           band->members.size(), is_leader ? "Leader" : "Member");
+        ImGui::TextWrapped("Camp (%d, %d)  |  Pooled Food: %.2f",
+                           band->camp_pos.x, band->camp_pos.y,
+                           static_cast<double>(band->pooled_food));
+        if (band->leader_id.is_valid() && band->leader_id != person_id) {
+            engine.resolve_person_name(band->leader_id, m_sub_name_scratch);
+            ImGui::TextWrapped("Leader: %s", m_sub_name_scratch.c_str());
+            if (people.is_alive(band->leader_id)) {
+                same_line_if_fits(104.0f);
+                if (ImGui::SmallButton("Inspect Leader")) {
+                    selected_person = band->leader_id;
+                }
+            }
+        }
+        draw_threshold_bar("Cohesion", band->cohesion, ImVec4{0.32f, 0.72f, 0.92f, 1.0f},
+                           BandStorage::SPLIT_COHESION_THRESHOLD, "Split",
+                           band->cohesion < BandStorage::SPLIT_COHESION_THRESHOLD);
+    } else {
+        ImGui::TextDisabled("Unbanded lone individual.");
+    }
+
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f}, "Kinship & Family");
+    const KinshipRecord* kin{social.kinship(person_id)};
+    auto render_kin_row{[this, &engine, &people, &selected_person](const char* role,
+                                                                   PersonId rel_id, int btn_id) {
+        if (!rel_id.is_valid()) {
+            return;
+        }
+        if (people.is_alive(rel_id)) {
+            engine.resolve_person_name(rel_id, m_sub_name_scratch);
+            if (const auto rel_idx{people.dense_index(rel_id)}; rel_idx.has_value()) {
+                const CalendarDate rel_date{
+                    calendar_date_from_tick(people.entry_ticks()[*rel_idx], engine.delta_hours())};
+                ImGui::Text("%s: %s (#%u, Day %llu)", role, m_sub_name_scratch.c_str(),
+                            rel_id.index, static_cast<unsigned long long>(rel_date.world_day));
+            } else {
+                ImGui::Text("%s: %s (#%u)", role, m_sub_name_scratch.c_str(), rel_id.index);
+            }
+            ImGui::SameLine();
+            ImGui::PushID(btn_id);
+            if (ImGui::SmallButton("Inspect")) {
+                selected_person = rel_id;
+            }
+            ImGui::PopID();
+        } else {
+            ImGui::TextDisabled("%s: Deceased (#%u)", role, rel_id.index);
+        }
+    }};
+
+    if (kin == nullptr || (!kin->partner.is_valid() && !kin->parent_a.is_valid() &&
+                           !kin->parent_b.is_valid() && kin->children.empty())) {
+        ImGui::TextDisabled("No recorded kinship ties yet.");
+    } else {
+        render_kin_row("Partner", kin->partner, 100);
+        render_kin_row("Parent A", kin->parent_a, 101);
+        render_kin_row("Parent B", kin->parent_b, 102);
+        for (std::size_t c{0u}; c < kin->children.size(); ++c) {
+            render_kin_row("Child", kin->children[c], 200 + static_cast<int>(c));
+        }
+    }
+
+    ImGui::Separator();
+    const auto links{social.links_for(person_id)};
+    ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f}, "Social Graph Links (%zu)",
+                       links.size());
+    if (links.empty()) {
+        ImGui::TextDisabled("No interpersonal bonds formed yet.");
+        return;
+    }
+
+    for (std::size_t i{0u}; i < links.size(); ++i) {
+        const SocialLink& link{links[i]};
+        if (!people.is_alive(link.target)) {
+            continue;
+        }
+        engine.resolve_person_name(link.target, m_sub_name_scratch);
+        ImGui::PushID(static_cast<int>(i));
+        if (ImGui::SmallButton(m_sub_name_scratch.c_str())) {
+            selected_person = link.target;
+        }
+        same_line_if_fits(220.0f);
+        ImGui::TextWrapped("Aff %+.2f | Tru %+.2f | Fer %.2f | Rsp %+.2f",
+                           static_cast<double>(link.affection), static_cast<double>(link.trust),
+                           static_cast<double>(link.fear), static_cast<double>(link.respect));
+        ImGui::PopID();
+    }
+}
+
+void InspectorPanel::draw_person_knowledge_tab(const SimEngine& engine, std::size_t dense_idx) {
+    const PersonStorage& people{engine.people()};
+    const KnowledgeRegistry& reg{engine.knowledge_registry()};
+    const KnowledgeMap& kmap{people.knowledge()[dense_idx]};
+
+    ImGui::Spacing();
+    ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f},
+                       "Personal Mastery XP (%zu / %zu domains)", kmap.size(),
+                       KNOWLEDGE_DOMAIN_COUNT);
+    if (kmap.empty()) {
+        ImGui::TextDisabled("Zero Knowledge: no domains unlocked yet.");
+    } else {
+        for (const KnowledgeEntry& entry : kmap.entries()) {
+            const std::string_view d_name{reg.domain_name(entry.domain)};
+            const std::uint8_t lv{mastery_level_from_xp(entry.xp)};
+            const ImVec4 bar_col{lv >= 3u   ? ImVec4{0.92f, 0.74f, 0.28f, 1.0f}
+                                 : lv == 2u ? ImVec4{0.34f, 0.84f, 0.48f, 1.0f}
+                                            : ImVec4{0.26f, 0.74f, 0.40f, 1.0f}};
+            draw_skill_progress_bar(d_name, lv, entry.xp, KNOWLEDGE_MAX_XP, bar_col);
+        }
+    }
+
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f}, "DAG Prerequisites & Next Unlocks");
+    for (const KnowledgeNodeDesc& node : reg.nodes()) {
+        if (kmap.xp(node.id) > 0.0f) {
+            continue;
+        }
+        const bool unlocked{reg.can_learn(kmap, node.id)};
+        if (unlocked) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.48f, 0.86f, 0.56f, 1.0f});
+            ImGui::TextWrapped("[Ready] %.*s (%.*s)",
+                               static_cast<int>(node.name.size()), node.name.data(),
+                               static_cast<int>(node.branch.size()), node.branch.data());
+            ImGui::PopStyleColor();
+        } else if (node.prereq_count > 0u) {
+            const std::string_view req_name{reg.domain_name(node.prereqs[0].domain)};
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("[Locked] %.*s <- %.*s (%.0f XP)",
+                               static_cast<int>(node.name.size()), node.name.data(),
+                               static_cast<int>(req_name.size()), req_name.data(),
+                               static_cast<double>(node.prereqs[0].min_xp));
+            ImGui::PopStyleColor();
+        }
+    }
+
+    const BandId band_id{people.band_ids()[dense_idx]};
+    if (const BandData* band{engine.bands().try_get(band_id)}; band != nullptr) {
+        ImGui::Separator();
+        ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f},
+                           "Band Knowledge Union (%zu domains)",
+                           band->knowledge_union.size());
+        for (const KnowledgeEntry& entry : band->knowledge_union.entries()) {
+            const std::string_view d_name{reg.domain_name(entry.domain)};
+            const std::uint8_t lv{mastery_level_from_xp(entry.xp)};
+            draw_skill_progress_bar(d_name, lv, entry.xp, KNOWLEDGE_MAX_XP,
+                                    ImVec4{0.28f, 0.76f, 0.44f, 1.0f});
+        }
+    }
+}
+
 void InspectorPanel::draw_person_memory_and_tile_tab(const SimEngine& engine, std::size_t dense_idx,
                                                      TileCoord person_pos,
                                                      std::optional<TileCoord> selected_tile) {
@@ -636,10 +861,12 @@ void InspectorPanel::draw_person_memory_and_tile_tab(const SimEngine& engine, st
             if (entry == nullptr) {
                 continue;
             }
-            ImGui::BulletText("t=%llu | %s at (%d, %d) | intensity %.2f",
-                              static_cast<unsigned long long>(entry->tick),
-                              memory_kind_name(entry->kind), entry->location.x, entry->location.y,
-                              static_cast<double>(entry->intensity));
+            ImGui::Bullet();
+            ImGui::SameLine();
+            ImGui::TextWrapped("t=%llu | %s at (%d, %d) | intensity %.2f",
+                               static_cast<unsigned long long>(entry->tick),
+                               memory_kind_name(entry->kind), entry->location.x, entry->location.y,
+                               static_cast<double>(entry->intensity));
         }
     }
 
@@ -657,15 +884,15 @@ void InspectorPanel::draw_tile_details(const SimEngine& engine, TileCoord tile) 
 
     const std::string_view b_name{biome_name(world.biome(*norm))};
     ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f}, "Tile (%d, %d)", norm->x, norm->y);
-    ImGui::Text("Biome: %.*s | Mineral: %s", static_cast<int>(b_name.size()), b_name.data(),
-                resource_kind_name(world.mineral(*norm)));
-    ImGui::Text("Flora: %.2f / %.2f", static_cast<double>(world.flora(*norm)),
-                static_cast<double>(world.flora_max(*norm)));
-    ImGui::Text("Elev: %.2f | Moist: %.2f | Temp: %.2f | Fert: %.2f",
-                static_cast<double>(world.elevation(*norm)),
-                static_cast<double>(world.moisture(*norm)),
-                static_cast<double>(world.temperature(*norm)),
-                static_cast<double>(world.fertility(*norm)));
+    ImGui::TextWrapped("Biome: %.*s | Mineral: %s", static_cast<int>(b_name.size()), b_name.data(),
+                       resource_kind_name(world.mineral(*norm)));
+    ImGui::TextWrapped("Flora: %.2f / %.2f", static_cast<double>(world.flora(*norm)),
+                       static_cast<double>(world.flora_max(*norm)));
+    ImGui::TextWrapped("Elev: %.2f | Moist: %.2f | Temp: %.2f | Fert: %.2f",
+                       static_cast<double>(world.elevation(*norm)),
+                       static_cast<double>(world.moisture(*norm)),
+                       static_cast<double>(world.temperature(*norm)),
+                       static_cast<double>(world.fertility(*norm)));
 }
 
 } // namespace sim::client

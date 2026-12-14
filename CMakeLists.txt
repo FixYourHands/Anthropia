@@ -26,7 +26,11 @@ endif()
 
 add_library(sim_core STATIC
     src/sim_core/agents/person_storage.cpp
+    src/sim_core/knowledge/knowledge_registry.cpp
     src/sim_core/sim_engine.cpp
+    src/sim_core/social/band_storage.cpp
+    src/sim_core/social/name_table.cpp
+    src/sim_core/social/social_graph.cpp
     src/sim_core/world/chunk_grid.cpp
     src/sim_core/world/wildlife_storage.cpp
     src/sim_core/world/world_grid.cpp
@@ -65,11 +69,16 @@ if(SOCIETY_SIM_BUILD_TESTS)
     FetchContent_MakeAvailable(doctest)
 
     add_executable(sim_core_tests
+        tests/test_band_storage.cpp
+        tests/test_calendar.cpp
         tests/test_chunk_grid.cpp
         tests/test_cognitive_tables.cpp
+        tests/test_knowledge.cpp
+        tests/test_name_table.cpp
         tests/test_person_storage.cpp
         tests/test_sim_engine.cpp
         tests/test_slot_map.cpp
+        tests/test_social_graph.cpp
         tests/test_utility_ai.cpp
         tests/test_world_grid.cpp
     )

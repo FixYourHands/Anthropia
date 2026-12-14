@@ -5,13 +5,17 @@
 #include "sim_core/agents/cognitive_tables.hpp"
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/agents/utility_ai_tables.hpp"
+#include "sim_core/social/band_storage.hpp"
+#include "sim_core/social/name_table.hpp"
 #include "sim_core/world/wildlife_storage.hpp"
 #include "sim_core/world/world_grid.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 namespace sim::client {
 
@@ -206,6 +210,20 @@ constexpr float CHUNK_SIDE_PAD_PX{2.0f};
         break;
     }
     return ColorRgba{0u, 0u, 0u, 0u};
+}
+
+[[nodiscard]] ColorRgba band_banner_color(std::uint8_t color_idx) noexcept {
+    static constexpr std::array<ColorRgba, 8> PALETTE{{
+        ColorRgba{78u, 174u, 224u, 255u},
+        ColorRgba{224u, 128u, 74u, 255u},
+        ColorRgba{112u, 204u, 118u, 255u},
+        ColorRgba{216u, 184u, 68u, 255u},
+        ColorRgba{188u, 116u, 222u, 255u},
+        ColorRgba{224u, 88u, 112u, 255u},
+        ColorRgba{86u, 206u, 184u, 255u},
+        ColorRgba{168u, 184u, 212u, 255u}
+    }};
+    return PALETTE[color_idx % PALETTE.size()];
 }
 
 [[nodiscard]] Rectf compute_world_view_bounds(const IRenderBackend& backend,
@@ -676,6 +694,7 @@ ColorRgba WorldRenderer::tile_fill_for_mode(const WorldGrid& world, std::size_t 
 
 void WorldRenderer::render(IRenderBackend& backend, const WorldGrid& world,
                            const PersonStorage& people, const WildlifeStorage& wildlife,
+                           const BandStorage& bands, const NameTable& name_table,
                            const VisualTracker& tracker, const IsoCamera& camera, MapMode map_mode,
                            std::optional<PersonId> selected_person,
                            std::optional<TileCoord> selected_tile,
@@ -697,11 +716,11 @@ void WorldRenderer::render(IRenderBackend& backend, const WorldGrid& world,
                            brush_preview_color);
 
     if (zoom_tier == SemanticZoomTier::Micro) {
-        build_and_render_micro_scene(backend, world, people, wildlife, tracker, world_bounds,
-                                     selected_person, hovered_tile);
+        build_and_render_micro_scene(backend, world, people, wildlife, name_table, tracker,
+                                     world_bounds, selected_person, hovered_tile);
     } else {
-        render_meso_scene(backend, world, people, wildlife, tracker, camera, world_bounds,
-                          selected_person, hovered_tile);
+        render_meso_scene(backend, world, people, wildlife, bands, name_table, tracker, camera,
+                          world_bounds, selected_person, hovered_tile);
     }
 }
 
@@ -872,6 +891,7 @@ void WorldRenderer::render_tile_highlights(IRenderBackend& backend, const WorldG
 
 void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& world,
                                       const PersonStorage& people, const WildlifeStorage& wildlife,
+                                      const BandStorage& bands, const NameTable& name_table,
                                       const VisualTracker& tracker, const IsoCamera& camera,
                                       const Rectf& world_bounds,
                                       std::optional<PersonId> selected_person,
@@ -924,6 +944,7 @@ void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& 
                                           ColorRgba{248u, 168u, 48u, 235u});
             }
         }
+        draw_band_banners(backend, world, bands, name_table, world_bounds, zoom_tier);
         return;
     }
 
@@ -1022,16 +1043,18 @@ void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& 
         }
     }
     if (hovered_item.has_value()) {
-        draw_person_nameplate(backend, people, *hovered_item);
+        draw_person_nameplate(backend, people, name_table, *hovered_item);
     }
     if (selected_item.has_value()) {
-        draw_person_nameplate(backend, people, *selected_item);
+        draw_person_nameplate(backend, people, name_table, *selected_item);
     }
+    draw_band_banners(backend, world, bands, name_table, world_bounds, zoom_tier);
 }
 
 void WorldRenderer::build_and_render_micro_scene(IRenderBackend& backend, const WorldGrid& world,
                                                  const PersonStorage& people,
                                                  const WildlifeStorage& wildlife,
+                                                 const NameTable& name_table,
                                                  const VisualTracker& tracker,
                                                  const Rectf& world_bounds,
                                                  std::optional<PersonId> selected_person,
@@ -1153,10 +1176,70 @@ void WorldRenderer::build_and_render_micro_scene(IRenderBackend& backend, const 
     }
 
     if (hovered_item_idx.has_value()) {
-        draw_person_nameplate(backend, people, m_render_queue[*hovered_item_idx]);
+        draw_person_nameplate(backend, people, name_table, m_render_queue[*hovered_item_idx]);
     }
     if (selected_item_idx.has_value()) {
-        draw_person_nameplate(backend, people, m_render_queue[*selected_item_idx]);
+        draw_person_nameplate(backend, people, name_table, m_render_queue[*selected_item_idx]);
+    }
+}
+
+void WorldRenderer::draw_band_banners(IRenderBackend& backend, const WorldGrid& world,
+                                      const BandStorage& bands, const NameTable& name_table,
+                                      const Rectf& world_bounds,
+                                      SemanticZoomTier zoom_tier) const {
+    for (const BandData& band : bands.bands()) {
+        if (band.members.empty()) {
+            continue;
+        }
+        const Vec2f base{tile_to_world(band.camp_pos)};
+        if (!point_in_rect(base, world_bounds)) {
+            continue;
+        }
+        const float elev{tile_elevation_px(world, band.camp_pos)};
+        const Vec2f c{base.x, base.y - elev};
+        const ColorRgba accent{band_banner_color(band.color_index)};
+
+        if (zoom_tier == SemanticZoomTier::Macro) {
+            backend.draw_filled_diamond(c, 18.0f, 9.0f, ColorRgba{accent.r, accent.g, accent.b, 90u});
+            backend.draw_diamond_outline(c, 18.0f, 9.0f, 2.0f, accent);
+        } else {
+            backend.draw_diamond_outline(
+                c, ISO_HALF_WIDTH * 1.4f, ISO_HALF_HEIGHT * 1.4f, 1.6f,
+                ColorRgba{accent.r, accent.g, accent.b, 190u});
+        }
+
+        const Vec2f pole_bot{c.x, c.y - 2.0f};
+        const Vec2f pole_top{c.x, c.y - 24.0f};
+        backend.draw_line(pole_bot, pole_top, 2.0f, ColorRgba{228u, 224u, 208u, 240u});
+        backend.draw_filled_triangle(pole_top, Vec2f{pole_top.x + 12.0f, pole_top.y + 4.0f},
+                                     Vec2f{pole_top.x, pole_top.y + 8.0f}, accent);
+
+        const std::string_view b_name{name_table.resolve(band.name_id)};
+        char label_buf[64]{};
+        std::snprintf(label_buf, sizeof(label_buf), "%.*s (%zu)",
+                      static_cast<int>(b_name.size()),
+                      b_name.empty() ? "Band" : b_name.data(), band.members.size());
+        m_name_scratch.assign(label_buf);
+
+        static constexpr float FONT_SIZE{10.5f};
+        const float text_w{backend.measure_text_width(m_name_scratch, FONT_SIZE)};
+        const float pad_x{6.0f};
+        const float pill_w{text_w + (pad_x * 2.0f)};
+        const float pill_h{16.0f};
+        const float pill_x{c.x - (pill_w * 0.5f)};
+        const float pill_y{pole_top.y - 19.0f};
+
+        const Rectf pill{pill_x, pill_y, pill_w, pill_h};
+        backend.draw_filled_rect(pill, ColorRgba{18u, 24u, 34u, 232u});
+        backend.draw_rect_outline(pill, 1.3f, accent);
+        backend.draw_text(m_name_scratch, Vec2f{pill_x + pad_x, pill_y + 2.5f}, FONT_SIZE,
+                          ColorRgba{238u, 244u, 250u, 255u});
+
+        // Subtle cohesion bar under banner pill
+        const Rectf coh_bg{pill_x + 2.0f, pill_y + pill_h + 1.5f, pill_w - 4.0f, 3.0f};
+        backend.draw_filled_rect(coh_bg, ColorRgba{18u, 22u, 28u, 220u});
+        backend.draw_filled_rect(
+            Rectf{coh_bg.x, coh_bg.y, coh_bg.w * clamp_unit(band.cohesion), coh_bg.h}, accent);
     }
 }
 
@@ -1414,11 +1497,10 @@ void WorldRenderer::draw_person_sprite(IRenderBackend& backend, const PersonStor
 }
 
 void WorldRenderer::draw_person_nameplate(IRenderBackend& backend, const PersonStorage& people,
+                                          const NameTable& name_table,
                                           const RenderItem& item) const {
     const std::size_t idx{item.entity_index};
-    const PersonId pid{people.ids()[idx]};
-    const BiologicalSex sex{people.sexes()[idx]};
-    VisualTracker::format_display_name(pid, sex, m_name_scratch);
+    name_table.format_name(people.name_tokens(idx), m_name_scratch);
 
     static constexpr float FONT_SIZE{10.0f};
     const float text_w{backend.measure_text_width(m_name_scratch, FONT_SIZE)};

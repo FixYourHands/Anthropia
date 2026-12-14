@@ -2,6 +2,7 @@
 
 #include "game_client/render/render_backend.hpp"
 #include "game_client/render/world_renderer.hpp"
+#include "game_client/ui/ui_theme.hpp"
 #include "sim_core/core/sim_types.hpp"
 
 #include <cstddef>
@@ -52,6 +53,7 @@ private:
     std::size_t m_cached_pop_count{0u};
     std::size_t m_cached_wildlife_count{0u};
     std::uint64_t m_last_refresh_frame{0u};
+    ViewportLayoutState m_layout{};
     bool m_dirty{true};
 };
 

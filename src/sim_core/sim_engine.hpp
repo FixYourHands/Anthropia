@@ -2,12 +2,17 @@
 
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/core/sim_types.hpp"
+#include "sim_core/knowledge/knowledge_registry.hpp"
+#include "sim_core/social/band_storage.hpp"
+#include "sim_core/social/name_table.hpp"
+#include "sim_core/social/social_graph.hpp"
 #include "sim_core/world/chunk_grid.hpp"
 #include "sim_core/world/wildlife_storage.hpp"
 #include "sim_core/world/world_grid.hpp"
 
 #include <cstdint>
 #include <random>
+#include <string>
 #include <vector>
 
 namespace sim {
@@ -19,6 +24,8 @@ struct SimConfig {
     std::int32_t world_height_tiles{ChunkGrid::DEFAULT_WORLD_TILES};
     bool wrap_x{false};
     float delta_hours{0.25f};
+    KnowledgePreset knowledge_preset{KnowledgePreset::BasicInstincts};
+    std::uint8_t default_naming_rule_id{NameTable::RULE_TWO_PART_PATRILINEAL};
 };
 
 /// Top-level headless simulation engine owning all world state and deterministic PRNG.
@@ -26,10 +33,13 @@ class SimEngine final {
 public:
     explicit SimEngine(const SimConfig& config = {});
 
-    /// Spawns a person into PersonStorage and registers them in ChunkGrid.
+    /// Spawns a person into PersonStorage and registers them in ChunkGrid and SocialGraph.
     [[nodiscard]] PersonId spawn_person(const PersonSpawnDesc& desc);
 
-    /// Removes a person from both ChunkGrid and PersonStorage.
+    /// Spawns an offspring from two live parents, inheriting traits, names, Band, and kinship.
+    [[nodiscard]] PersonId spawn_offspring(PersonId parent_a, PersonId parent_b, TileCoord pos);
+
+    /// Removes a person from BandStorage, SocialGraph, ChunkGrid, and PersonStorage.
     bool despawn_person(PersonId id) noexcept;
 
     /// Moves a live person to a new tile coordinate and updates ChunkGrid buckets.
@@ -65,7 +75,19 @@ public:
     }
     [[nodiscard]] const WorldGrid& world() const noexcept { return m_world; }
     [[nodiscard]] WorldGrid& world_mut() noexcept { return m_world; }
+    [[nodiscard]] const NameTable& name_table() const noexcept { return m_name_table; }
+    [[nodiscard]] NameTable& name_table_mut() noexcept { return m_name_table; }
+    [[nodiscard]] const SocialGraph& social_graph() const noexcept { return m_social_graph; }
+    [[nodiscard]] SocialGraph& social_graph_mut() noexcept { return m_social_graph; }
+    [[nodiscard]] const BandStorage& bands() const noexcept { return m_bands; }
+    [[nodiscard]] BandStorage& bands_mut() noexcept { return m_bands; }
+    [[nodiscard]] const KnowledgeRegistry& knowledge_registry() const noexcept {
+        return m_knowledge_registry;
+    }
     [[nodiscard]] std::mt19937_64& rng() noexcept { return m_rng; }
+
+    /// Formats a person's display name lazily using the interned NameTable.
+    void resolve_person_name(PersonId id, std::string& out) const;
 
 private:
     struct NearbyWildlife {
@@ -79,10 +101,15 @@ private:
 
     void step_wildlife();
     void step_people();
+    void step_social_and_bands();
     void prune_dead_entities() noexcept;
     [[nodiscard]] NearbyWildlife scan_nearby_wildlife(TileCoord pos,
                                                         std::int32_t max_radius);
     void execute_person_action(std::size_t dense_idx, const NearbyWildlife& nearby);
+    [[nodiscard]] bool has_teachable_peer(std::size_t teacher_idx) const noexcept;
+    void perform_experiment(std::size_t dense_idx);
+    void perform_teach(std::size_t teacher_idx);
+    void grant_xp_with_memory(PersonId pid, KnowledgeDomain domain, float delta_xp, TileCoord pos);
     [[nodiscard]] std::optional<TileCoord> random_walkable_step(TileCoord from);
 
     std::mt19937_64 m_rng;
@@ -91,12 +118,21 @@ private:
     ChunkGrid m_chunk_grid;
     WildlifeChunkGrid m_wildlife_grid;
     WorldGrid m_world;
+    NameTable m_name_table{};
+    SocialGraph m_social_graph{};
+    BandStorage m_bands{};
+    KnowledgeRegistry m_knowledge_registry{};
     std::vector<PersonId> m_scratch_neighbors{};
     std::vector<WildlifeId> m_scratch_wildlife{};
     std::vector<PersonId> m_scratch_dead_people{};
     std::vector<WildlifeId> m_scratch_dead_wildlife{};
+    std::vector<BandId> m_scratch_band_ids{};
+    std::vector<std::pair<PersonId, PersonId>> m_scratch_birth_pairs{};
     std::uint64_t m_tick{0};
     float m_delta_hours{0.25f};
+    KnowledgePreset m_knowledge_preset{KnowledgePreset::BasicInstincts};
+    std::uint8_t m_default_naming_rule_id{NameTable::RULE_TWO_PART_PATRILINEAL};
+    std::uint8_t m_next_band_color{0u};
 };
 
 } // namespace sim

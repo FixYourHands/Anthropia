@@ -5,8 +5,6 @@
 #include "sim_core/core/sim_types.hpp"
 
 #include <cstdint>
-#include <string>
-#include <string_view>
 #include <vector>
 
 namespace sim {
@@ -31,7 +29,7 @@ struct PersonAppearance {
     std::uint8_t hair_style{0u};
 };
 
-/// Tracks client-side movement interpolation, facing, and deterministic display flavor
+/// Tracks client-side movement interpolation, facing, and deterministic visual appearance
 /// without modifying or storing UI state inside sim_core.
 class VisualTracker final {
 public:
@@ -48,13 +46,6 @@ public:
     /// Returns the interpolated world position and facing pose for a live wildlife entity.
     [[nodiscard]] EntityVisualPose wildlife_pose(WildlifeId id,
                                                  TileCoord fallback_tile) const noexcept;
-
-    /// Returns a deterministic first name for a PersonId + BiologicalSex (Option A Phase 0).
-    [[nodiscard]] static std::string_view person_first_name(PersonId id,
-                                                            BiologicalSex sex) noexcept;
-
-    /// Formats "<Name> (#<index>)" into out without allocating once buffer capacity suffices.
-    static void format_display_name(PersonId id, BiologicalSex sex, std::string& out);
 
     /// Returns deterministic skin/hair colors and hair style for sprites and portraits.
     [[nodiscard]] static PersonAppearance person_appearance(PersonId id,

@@ -6,25 +6,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdio>
 
 namespace sim::client {
 
 namespace {
 
 constexpr float PI_F{3.14159265359f};
-
-constexpr std::array<std::string_view, 24> MALE_NAMES{{
-    "Kael", "Tor", "Bram", "Dorian", "Rowan", "Orin", "Cael", "Alden",
-    "Soren", "Garrick", "Fen", "Eryk", "Talon", "Corin", "Merek", "Vance",
-    "Dain", "Lorn", "Beren", "Hakon", "Ronan", "Joren", "Theron", "Kieran"
-}};
-
-constexpr std::array<std::string_view, 24> FEMALE_NAMES{{
-    "Mara", "Sera", "Lyra", "Talia", "Nera", "Kira", "Freya", "Mira",
-    "Elara", "Yara", "Bryn", "Sylva", "Asha", "Daria", "Rhea", "Vesper",
-    "Kaelen", "Nadia", "Faye", "Edda", "Lina", "Cora", "Iona", "Zara"
-}};
 
 constexpr std::array<ColorRgba, 5> SKIN_TONES{{
     ColorRgba{242u, 206u, 174u, 255u},
@@ -181,22 +168,6 @@ EntityVisualPose VisualTracker::wildlife_pose(WildlifeId id,
         return EntityVisualPose{tile_to_world(fallback_tile), 0.0f, true, false};
     }
     return evaluate_slot(m_wildlife_motion, id.index, id.generation, fallback_tile);
-}
-
-std::string_view VisualTracker::person_first_name(PersonId id, BiologicalSex sex) noexcept {
-    const std::uint32_t h{mix_hash(id.index + (id.generation * 17u))};
-    if (sex == BiologicalSex::Female) {
-        return FEMALE_NAMES[h % FEMALE_NAMES.size()];
-    }
-    return MALE_NAMES[h % MALE_NAMES.size()];
-}
-
-void VisualTracker::format_display_name(PersonId id, BiologicalSex sex, std::string& out) {
-    const std::string_view first{person_first_name(id, sex)};
-    char id_buf[24]{};
-    std::snprintf(id_buf, sizeof(id_buf), " (#%u)", id.index);
-    out.assign(first);
-    out.append(id_buf);
 }
 
 PersonAppearance VisualTracker::person_appearance(PersonId id, BiologicalSex sex) noexcept {

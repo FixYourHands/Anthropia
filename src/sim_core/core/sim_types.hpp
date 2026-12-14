@@ -35,6 +35,12 @@ using SettlementId = SlotHandle<SettlementTag>;
 using PolityId = SlotHandle<PolityTag>;
 using WildlifeId = SlotHandle<WildlifeTag>;
 
+/// Biological sex used for demographic pairing, reproduction, and cultural naming pools.
+enum class BiologicalSex : std::uint8_t {
+    Female = 0,
+    Male = 1
+};
+
 /// Discrete 2D world tile coordinate.
 struct TileCoord {
     std::int32_t x{0};

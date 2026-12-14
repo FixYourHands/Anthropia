@@ -31,8 +31,30 @@ void draw_threshold_bar(const char* label, float value, ImVec4 fill_color,
                         float threshold = -1.0f, const char* threshold_label = nullptr,
                         bool highlight_critical = false);
 
+/// Draws a non-overlapping, window-width-responsive mastery XP progress bar for a knowledge domain.
+void draw_skill_progress_bar(std::string_view skill_name, std::uint8_t level, float xp,
+                             float max_xp, ImVec4 fill_color);
+
 /// Draws a bipolar [-1.0 .. +1.0] trait bar aligned to TraitId polarity.
 void draw_bipolar_trait_bar(const char* negative_label, std::string_view positive_label,
                             float value, std::optional<float> base_value = std::nullopt);
+
+/// Tracks a window's position and size relative to the main viewport so its layout scales
+/// and stays anchored when the main OS window is resized.
+struct ViewportLayoutState {
+    ImVec2 last_viewport_pos{0.0f, 0.0f};
+    ImVec2 last_viewport_size{0.0f, 0.0f};
+    ImVec2 last_window_pos{0.0f, 0.0f};
+    ImVec2 last_window_size{0.0f, 0.0f};
+    bool has_rect{false};
+};
+
+/// Applies viewport-proportional sizing/anchoring before ImGui::Begin() whenever the main
+/// viewport changes size (or on first use).
+void prepare_responsive_window(ViewportLayoutState& state, ImVec2 default_pos,
+                               ImVec2 default_size, ImVec2 min_size, ImVec2 max_size);
+
+/// Records the window's live pos/size inside ImGui::Begin() for future viewport resizes.
+void record_responsive_window(ViewportLayoutState& state);
 
 } // namespace sim::client

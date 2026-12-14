@@ -2,6 +2,7 @@
 
 #include "game_client/render/iso_camera.hpp"
 #include "game_client/render/world_renderer.hpp"
+#include "game_client/ui/ui_theme.hpp"
 #include "sim_core/core/sim_types.hpp"
 
 #include <cstddef>
@@ -63,12 +64,18 @@ private:
                                   PersonId person_id);
     void draw_person_personality_tab(const SimEngine& engine, DirectorState& director,
                                      std::size_t dense_idx);
+    void draw_person_social_tab(const SimEngine& engine, std::size_t dense_idx,
+                                PersonId person_id, std::optional<PersonId>& selected_person);
+    void draw_person_knowledge_tab(const SimEngine& engine, std::size_t dense_idx);
     void draw_person_memory_and_tile_tab(const SimEngine& engine, std::size_t dense_idx,
                                          TileCoord person_pos,
                                          std::optional<TileCoord> selected_tile);
     void draw_tile_details(const SimEngine& engine, TileCoord tile);
 
     std::string m_name_scratch{};
+    std::string m_sub_name_scratch{};
+    ViewportLayoutState m_toolbar_layout{};
+    ViewportLayoutState m_inspector_layout{};
     int m_add_pop_amount{500};
 };
 

@@ -4,6 +4,8 @@
 #include "sim_core/agents/utility_ai_tables.hpp"
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/core/slot_map.hpp"
+#include "sim_core/knowledge/knowledge_registry.hpp"
+#include "sim_core/social/name_table.hpp"
 
 #include <array>
 #include <cstddef>
@@ -15,16 +17,12 @@
 
 namespace sim {
 
-enum class BiologicalSex : std::uint8_t {
-    Female = 0,
-    Male = 1
-};
-
 /// Compact per-person state bitflags stored in hot SoA storage.
 enum class PersonFlag : std::uint8_t {
     None = 0,
     InInferiorGrip = 1u << 0u,
-    ThreatInterrupted = 1u << 1u
+    ThreatInterrupted = 1u << 1u,
+    NativeBorn = 1u << 2u
 };
 
 [[nodiscard]] constexpr PersonFlag operator|(PersonFlag a, PersonFlag b) noexcept {
@@ -109,6 +107,7 @@ struct PersonSpawnDesc {
     BiologicalSex sex{BiologicalSex::Female};
     float age_years{18.0f};
     float trait_jitter{0.15f};
+    std::uint8_t naming_rule_id{NameTable::RULE_TWO_PART_PATRILINEAL};
 };
 
 /// On-demand breakdown of why an action won Utility AI evaluation for inspector UI.
@@ -149,17 +148,28 @@ public:
     static constexpr float REST_FATIGUE_RECOVERY_PER_HOUR{0.25f};
     static constexpr float REST_STRESS_RELIEF_PER_HOUR{0.08f};
     static constexpr float REST_HEALTH_RECOVERY_PER_HOUR{0.03f};
+    static constexpr float HOURS_PER_YEAR{8760.0f};
+    static constexpr float OLD_AGE_START_YEARS{65.0f};
+    static constexpr float MAX_NATURAL_LIFESPAN_YEARS{95.0f};
 
     /// Pre-allocates capacity across all sparse and dense SoA columns.
     void reserve(std::size_t capacity);
 
     /// Spawns a person from cognitive type + stack weights + deterministic PRNG jitter.
-    [[nodiscard]] PersonId spawn(const PersonSpawnDesc& desc, std::mt19937_64& rng);
+    [[nodiscard]] PersonId spawn(
+        const PersonSpawnDesc& desc, std::mt19937_64& rng, NameTable* name_table = nullptr,
+        const KnowledgeRegistry* knowledge_reg = nullptr,
+        KnowledgePreset knowledge_preset = KnowledgePreset::BasicInstincts,
+        std::uint64_t entry_tick = 0u);
 
-    /// Spawns an offspring inheriting blended Jungian axes and traits from two live parents.
-    /// Falls back to a valid default spawn if either parent handle is stale.
-    [[nodiscard]] PersonId spawn_offspring(PersonId parent_a, PersonId parent_b, TileCoord pos,
-                                           std::mt19937_64& rng);
+    /// Spawns an offspring inheriting blended Jungian axes, traits, and cultural names from two
+    /// live parents. Falls back to a valid default spawn if either parent handle is stale.
+    [[nodiscard]] PersonId spawn_offspring(
+        PersonId parent_a, PersonId parent_b, TileCoord pos, std::mt19937_64& rng,
+        NameTable* name_table = nullptr, float status_a = 0.0f, float status_b = 0.0f,
+        const KnowledgeRegistry* knowledge_reg = nullptr,
+        KnowledgePreset knowledge_preset = KnowledgePreset::BasicInstincts,
+        std::uint64_t entry_tick = 0u);
 
     /// Removes a person via swap-and-pop across all SoA arrays, invalidating stale handles.
     bool despawn(PersonId id) noexcept;
@@ -191,10 +201,14 @@ public:
     /// and updates Inferior Grip hysteresis for every live person.
     void advance_needs_and_emotions(float delta_hours) noexcept;
 
+    /// Advances chronological age and applies senescence / natural lifespan mortality.
+    void advance_aging(float delta_hours, std::mt19937_64& rng) noexcept;
+
     /// Evaluates candidate actions for one agent using local chunk context flags.
     [[nodiscard]] ActionId evaluate_utility_action(std::size_t dense_idx, bool threat_nearby,
                                                    bool food_nearby, bool water_nearby,
-                                                   bool shelter_nearby) const noexcept;
+                                                   bool shelter_nearby,
+                                                   bool can_teach_nearby = false) const noexcept;
 
     /// Computes an on-demand explanation for the UI inspector (never call in hot tick loops).
     [[nodiscard]] std::optional<DecisionExplanation> explain_decision(
@@ -206,6 +220,9 @@ public:
     [[nodiscard]] std::span<const TileCoord> positions() const noexcept { return m_positions; }
     [[nodiscard]] std::span<const BiologicalSex> sexes() const noexcept { return m_sexes; }
     [[nodiscard]] std::span<const float> ages() const noexcept { return m_ages; }
+    [[nodiscard]] std::span<const std::uint64_t> entry_ticks() const noexcept {
+        return m_entry_ticks;
+    }
     [[nodiscard]] std::span<const std::uint8_t> flags() const noexcept { return m_flags; }
     [[nodiscard]] std::span<const CognitiveType> cognitive_types() const noexcept {
         return m_cognitive_types;
@@ -232,10 +249,38 @@ public:
         return m_action_lock_ticks;
     }
     [[nodiscard]] std::span<const MemoryRingBuffer> memories() const noexcept { return m_memories; }
+    [[nodiscard]] std::span<const BandId> band_ids() const noexcept { return m_band_ids; }
+    [[nodiscard]] std::span<const KnowledgeMap> knowledge() const noexcept { return m_knowledge; }
+    [[nodiscard]] std::span<const std::uint32_t> given_name_ids() const noexcept {
+        return m_given_name_ids;
+    }
+    [[nodiscard]] std::span<const std::uint32_t> middle_name_ids() const noexcept {
+        return m_middle_name_ids;
+    }
+    [[nodiscard]] std::span<const std::uint32_t> family_name_ids() const noexcept {
+        return m_family_name_ids;
+    }
+    [[nodiscard]] std::span<const std::uint16_t> alias_or_epithet_ids() const noexcept {
+        return m_alias_or_epithet_ids;
+    }
+    [[nodiscard]] std::span<const std::uint8_t> regnal_numerals() const noexcept {
+        return m_regnal_numerals;
+    }
+    [[nodiscard]] std::span<const std::uint8_t> naming_rule_ids() const noexcept {
+        return m_naming_rule_ids;
+    }
+
+    /// Assembles the compact 16-byte NameTokens tuple for a dense person index.
+    [[nodiscard]] NameTokens name_tokens(std::size_t dense_idx) const noexcept;
 
     // --- Safe per-handle mutators (no-op returning false on stale IDs) ---
     bool set_position(PersonId id, TileCoord pos) noexcept;
+    bool set_age(PersonId id, float age_years) noexcept;
     bool set_trait(PersonId id, TraitId trait, float value) noexcept;
+    bool set_band(PersonId id, BandId band_id) noexcept;
+    bool set_name_tokens(PersonId id, const NameTokens& tokens) noexcept;
+    bool add_knowledge_xp(PersonId id, KnowledgeDomain domain, float delta_xp);
+    [[nodiscard]] KnowledgeMap* knowledge_mut(PersonId id) noexcept;
     bool set_health(PersonId id, float value) noexcept;
     bool set_hunger(PersonId id, float value) noexcept;
     bool set_thirst(PersonId id, float value) noexcept;
@@ -259,8 +304,10 @@ public:
 private:
     bool set_unit_column(std::vector<float>& column, PersonId id, float value) noexcept;
     [[nodiscard]] PersonId push_person(TileCoord pos, CognitiveType type, BiologicalSex sex,
-                                       float age_years,
-                                       const std::array<float, TRAIT_COUNT>& traits);
+                                       float age_years, std::uint64_t entry_tick,
+                                       std::uint8_t initial_flags,
+                                       const std::array<float, TRAIT_COUNT>& traits,
+                                       const NameTokens& names, KnowledgeMap initial_knowledge);
 
     DenseSlotTable<PersonId> m_slots{};
 
@@ -269,7 +316,19 @@ private:
     std::vector<TileCoord> m_positions{};
     std::vector<BiologicalSex> m_sexes{};
     std::vector<float> m_ages{};
+    std::vector<std::uint64_t> m_entry_ticks{};
     std::vector<std::uint8_t> m_flags{};
+
+    // Zero-heap-string NameToken columns (16 bytes/person total)
+    std::vector<std::uint32_t> m_given_name_ids{};
+    std::vector<std::uint32_t> m_middle_name_ids{};
+    std::vector<std::uint32_t> m_family_name_ids{};
+    std::vector<std::uint16_t> m_alias_or_epithet_ids{};
+    std::vector<std::uint8_t> m_regnal_numerals{};
+    std::vector<std::uint8_t> m_naming_rule_ids{};
+
+    // Tier 1 Civic Residency
+    std::vector<BandId> m_band_ids{};
 
     // Layer 1: Cold cognitive archetype (1 byte/person)
     std::vector<CognitiveType> m_cognitive_types{};
@@ -291,10 +350,11 @@ private:
     std::vector<float> m_anger{};
     std::vector<float> m_grief{};
 
-    // Decision state & short-term memory
+    // Decision state, knowledge & short-term memory
     std::vector<ActionId> m_current_actions{};
     std::vector<std::uint16_t> m_action_lock_ticks{};
     std::vector<MemoryRingBuffer> m_memories{};
+    std::vector<KnowledgeMap> m_knowledge{};
 };
 
 } // namespace sim
