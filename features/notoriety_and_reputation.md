@@ -92,6 +92,7 @@ Reputation only triggers external responses inside the geographic/social reach w
 - **Social & Hierarchy ([social_and_hierarchy.md](social_and_hierarchy.md)):** Governs gang-internal `respect`/rank progression, `Authority` resource priority, weighted group rollups, and `Dehydrate`/`Hydrate` Notable preservation.
 - **Knowledge & Education ([knowledge_and_education.md](knowledge_and_education.md)):** Feeds `Scholarly` Mastery XP thresholds, advances `RecognitionScope` across Oral $\rightarrow$ Books $\rightarrow$ Mass Media $\rightarrow$ Internet, and gates foreign scholar recruitment/poaching.
 - **Communication & Media ([communication_and_media.md](communication_and_media.md)):** Governs the active medium, `KnownLocation` reach, and infrastructure availability used to spread `RecognitionScope`, circulate cross-border bounties, and deliver foreign scholar recruitment offers.
+- **Naming & Lineages ([naming_and_lineages.md](naming_and_lineages.md)):** Awards `Tier 2+` earned epithets, increments `Authority` Tier 3 regnal numerals, feeds `HigherStatusParent` clan inheritance, and supports internal `Gang` aliases.
 - **Personality & Utility AI ([personality.md](personality.md), [utility_ai_matrix.md](utility_ai_matrix.md)):** Trait profiles (`ambition`, `curiosity`, `conformity`, `paranoia`, `boldness`, `vengefulness`, `deference`) determine how agents pursue renown, accept foreign poaching offers, obey rulers, or hunt bounties.
 
 ---

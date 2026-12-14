@@ -16,6 +16,7 @@ Keeping each domain in its own file prevents cluttering [game_design_and_archite
 | [era_progression.md](era_progression.md) | Power levels, 13-Era progression, occupation unlocks & experience/culture-aware obsolescence |
 | [social_and_hierarchy.md](social_and_hierarchy.md) | Pairing, relationships, bands $\rightarrow$ cities $\rightarrow$ countries, Hybrid LOD |
 | [culture.md](culture.md) | *(Phase 2–5+)* Values, taboos, rituals, language, religion, military subcultures |
+| [naming_and_lineages.md](naming_and_lineages.md) | Cultural naming rules (mononym/2-part/3-part), hybrid phonology/drift, offspring lineages & `NameToken` interning |
 | [combat_and_warfare.md](combat_and_warfare.md) | Skirmishes, raids, armies, supply, armor/weapons, war & peace treaties |
 | [health_and_medicine.md](health_and_medicine.md) | Two-layer SoA 6-region limb health, wound lifecycles, 4-vector diseases & macro SIR LOD |
 | [stats_and_chronicle.md](stats_and_chronicle.md) | Event-driven lifetime stats (battles, kills, crimes, wealth), Notable biographies & macro rollups |

@@ -25,6 +25,7 @@ Governs how individuals bond, reproduce, form informal and institutional groups,
 - **Stats & Chronicle (`stats_and_chronicle.md`):** Rolls up battle/kill/crime/wealth counters into Tier 1–3 rates and preserves Notable Individual stats across Dehydrate/Hydrate.
 - **Notoriety & Renown ([notoriety_and_reputation.md](notoriety_and_reputation.md)):** Governs gang-internal `respect`/power progression from respected crimes (even when unwitnessed publicly), `Authority` resource/security privileges, event-driven weighted group notoriety rollups on membership/milestone events, and automatic `Tier 2+` Notable Individual conservation.
 - **Communication & Media ([communication_and_media.md](communication_and_media.md)):** Enforces `KnownLocation` addressing (with forwarding trails for moving targets), inter-group supply request/dispatch latency, and `Band`/`Settlement`/`Polity` diplomatic courier & telecom networks.
+- **Naming & Lineages ([naming_and_lineages.md](naming_and_lineages.md)):** Governs cultural offspring name inheritance, mixed-culture household rules, `Toponymic` settlement naming, and `Dehydrate`/`Hydrate` clan-frequency conservation.
 - **Combat (`combat_and_warfare.md`):** Houses the shared tactical layer plus the separate rules for `InformalGroup` conflict (pairs, mobs, gangs, raids) and `Polity` military warfare.
 
 ## Implementation Checklist

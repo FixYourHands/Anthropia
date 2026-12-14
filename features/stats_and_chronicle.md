@@ -42,6 +42,7 @@ Tracks individual and societal history—combat record, kills, crimes, wealth, d
 - **Culture & Law ([culture.md](culture.md), [social_and_hierarchy.md](social_and_hierarchy.md)):** Cultural taboos and settlement laws define what counts as a crime (`crimes_committed` vs. `known_crimes`), taxes, and property rules.
 - **Era Progression & Knowledge ([era_progression.md](era_progression.md), [knowledge_taxonomy.md](knowledge_taxonomy.md)):** `Trade, Coinage & Credit` and `Accounting` shift `wealth` from barter/communal pools into currency, taxation, and banking.
 - **Director UI ([director_and_ui.md](director_and_ui.md)):** Inspector displays individual ledgers, Notable biographies, and society economic/crime panels; Chronicle filters world history.
+- **Naming & Lineages ([naming_and_lineages.md](naming_and_lineages.md)):** Supplies lazy on-demand formatted names, earned epithets, and regnal numerals for Notable biographies and `Chronicle` entries without storing heap strings in `PersonStorage`.
 
 ## Implementation Checklist
 - [ ] Add `battles_fought`, `kills`, `crimes_committed`, `known_crimes`, and `wealth` cold SoA columns + swap-and-pop to `PersonStorage`
