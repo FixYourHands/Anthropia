@@ -164,6 +164,7 @@ if(SOCIETY_SIM_BUILD_CLIENT)
         src/game_client/main.cpp
         src/game_client/app/observer_app.cpp
         src/game_client/render/iso_camera.cpp
+        src/game_client/render/iso_picking.cpp
         src/game_client/render/raylib_render_backend.cpp
         src/game_client/render/visual_tracker.cpp
         src/game_client/render/world_renderer.cpp
@@ -191,8 +192,10 @@ if(SOCIETY_SIM_BUILD_CLIENT)
     if(SOCIETY_SIM_BUILD_TESTS)
         add_executable(client_render_tests
             tests/client/test_client_main.cpp
+            tests/client/test_picking.cpp
             tests/client/test_world_renderer.cpp
             src/game_client/render/iso_camera.cpp
+            src/game_client/render/iso_picking.cpp
             src/game_client/render/visual_tracker.cpp
             src/game_client/render/world_renderer.cpp
         )

@@ -1,5 +1,6 @@
 #include "game_client/render/world_renderer.hpp"
 
+#include "game_client/render/iso_picking.hpp"
 #include "game_client/render/iso_projection.hpp"
 #include "game_client/render/visual_tracker.hpp"
 #include "sim_core/agents/cognitive_tables.hpp"
@@ -457,7 +458,7 @@ void WorldRenderer::sync_chunk_tiles(const WorldGrid& world, std::int32_t cx, st
     const auto elev_at{[&](std::int32_t tx, std::int32_t ty) -> float {
         const auto norm{world.normalize_coord(TileCoord{tx, ty})};
         if (!norm.has_value()) {
-            return -4.0f;
+            return OFF_MAP_ELEV_PX;
         }
         const std::size_t idx{
             static_cast<std::size_t>(norm->y) * static_cast<std::size_t>(w) +
@@ -605,14 +606,14 @@ void WorldRenderer::bake_chunk_texture(IRenderBackend& backend, const WorldGrid&
             const Vec2f v_bottom{center.x, center.y + ISO_HALF_HEIGHT};
             const Vec2f v_left{center.x - ISO_HALF_WIDTH, center.y};
 
-            if (vis.skirt_sw_px > 0.4f) {
-                const Vec2f b_left{v_left.x, v_left.y + vis.skirt_sw_px + 0.5f};
-                const Vec2f b_bot{v_bottom.x, v_bottom.y + vis.skirt_sw_px + 0.5f};
+            if (vis.skirt_sw_px > SKIRT_MIN_PX) {
+                const Vec2f b_left{v_left.x, v_left.y + vis.skirt_sw_px + SKIRT_PAD_PX};
+                const Vec2f b_bot{v_bottom.x, v_bottom.y + vis.skirt_sw_px + SKIRT_PAD_PX};
                 backend.draw_filled_quad(v_left, v_bottom, b_bot, b_left, vis.skirt_sw_color);
             }
-            if (vis.skirt_se_px > 0.4f) {
-                const Vec2f b_bot{v_bottom.x, v_bottom.y + vis.skirt_se_px + 0.5f};
-                const Vec2f b_right{v_right.x, v_right.y + vis.skirt_se_px + 0.5f};
+            if (vis.skirt_se_px > SKIRT_MIN_PX) {
+                const Vec2f b_bot{v_bottom.x, v_bottom.y + vis.skirt_se_px + SKIRT_PAD_PX};
+                const Vec2f b_right{v_right.x, v_right.y + vis.skirt_se_px + SKIRT_PAD_PX};
                 backend.draw_filled_quad(v_bottom, v_right, b_right, b_bot, vis.skirt_se_color);
             }
 

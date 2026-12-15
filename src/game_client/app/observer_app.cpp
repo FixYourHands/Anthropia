@@ -1,5 +1,6 @@
 #include "game_client/app/observer_app.hpp"
 
+#include "game_client/render/iso_picking.hpp"
 #include "game_client/render/iso_projection.hpp"
 #include "game_client/ui/ui_theme.hpp"
 #include "sim_core/agents/cognitive_tables.hpp"
@@ -63,7 +64,7 @@ int ObserverApp::run() {
 
         const Vec2f mouse_world{m_backend->screen_to_world(input.mouse_screen, m_camera.state())};
         const std::optional<TileCoord> hovered_tile{
-            m_engine.world().normalize_coord(world_to_tile(mouse_world))};
+            pick_tile(m_engine.world(), m_world_renderer, mouse_world)};
 
         handle_world_interaction(input, hovered_tile);
         if (m_director.request_spawn_people > 0u) {
