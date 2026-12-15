@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace sim {
 
@@ -11,6 +12,12 @@ namespace {
 
 [[nodiscard]] float link_salience(const SocialLink& link) noexcept {
     return std::abs(link.affection) + std::abs(link.trust) + link.fear + std::abs(link.respect);
+}
+
+/// Serial-number comparison so generation wrap-around still orders handles correctly.
+[[nodiscard]] constexpr bool is_newer_generation(std::uint32_t candidate,
+                                                 std::uint32_t current) noexcept {
+    return static_cast<std::int32_t>(candidate - current) > 0;
 }
 
 } // namespace
@@ -23,42 +30,72 @@ void SocialGraph::ensure_person(PersonId id) {
         m_slots.resize(static_cast<std::size_t>(id.index) + 1u);
     }
     PersonSlot& slot{m_slots[id.index]};
-    if (slot.generation != id.generation) {
-        slot.generation = id.generation;
-        slot.links.clear();
-        slot.kinship = KinshipRecord{};
+    if (slot.alive && slot.generation == id.generation) {
+        return;
     }
+    if (slot.generation != 0u && !is_newer_generation(id.generation, slot.generation)) {
+        // Stale handle, or the same owner after remove_person(): never resurrect or wipe.
+        return;
+    }
+    if (slot.alive) {
+        // The previous owner was never removed; detach it so no link points at the new owner.
+        detach_slot(slot, PersonId{id.index, slot.generation});
+    }
+    slot.generation = id.generation;
+    slot.alive = true;
+    slot.links.clear();
+    slot.inbound.clear();
+    slot.kinship = KinshipRecord{};
 }
 
 void SocialGraph::remove_person(PersonId id) noexcept {
-    PersonSlot* slot{slot_mut(id)};
-    if (slot == nullptr) {
-        return;
+    if (PersonSlot* slot{slot_mut(id)}; slot != nullptr) {
+        detach_slot(*slot, id);
     }
+}
 
-    const PersonId partner{slot->kinship.partner};
-    if (partner.is_valid()) {
-        if (PersonSlot* partner_slot{slot_mut(partner)}; partner_slot != nullptr) {
-            if (partner_slot->kinship.partner == id) {
-                partner_slot->kinship.partner = PersonId{};
-            }
+void SocialGraph::detach_slot(PersonSlot& slot, PersonId owner) noexcept {
+    const PersonId partner{slot.kinship.partner};
+    if (PersonSlot* partner_slot{slot_mut(partner)}; partner_slot != nullptr) {
+        if (partner_slot->kinship.partner == owner) {
+            partner_slot->kinship.partner = PersonId{};
         }
     }
 
-    // Remove reciprocal references from immediate contacts to keep edges tidy.
-    for (const SocialLink& edge : slot->links) {
-        if (PersonSlot* other{slot_mut(edge.target)}; other != nullptr) {
+    // Drop every link that points at the owner, one-way links included.
+    for (const PersonId source : slot.inbound) {
+        if (PersonSlot* other{slot_mut(source)}; other != nullptr) {
             auto& other_links{other->links};
             other_links.erase(
                 std::remove_if(other_links.begin(), other_links.end(),
-                               [id](const SocialLink& l) noexcept { return l.target == id; }),
+                               [owner](const SocialLink& l) noexcept { return l.target == owner; }),
                 other_links.end());
         }
     }
+    for (const SocialLink& edge : slot.links) {
+        drop_inbound(edge.target, owner);
+    }
 
-    slot->generation = 0u;
-    slot->links.clear();
-    slot->kinship = KinshipRecord{};
+    // Keep the generation so a stale handle to this owner can never recreate the slot.
+    slot.alive = false;
+    slot.links.clear();
+    slot.inbound.clear();
+    slot.kinship = KinshipRecord{};
+}
+
+void SocialGraph::drop_inbound(PersonId target, PersonId source) noexcept {
+    PersonSlot* slot{slot_mut(target)};
+    if (slot == nullptr) {
+        return;
+    }
+    auto& inbound{slot->inbound};
+    for (std::size_t i{0u}; i < inbound.size(); ++i) {
+        if (inbound[i] == source) {
+            inbound[i] = inbound.back();
+            inbound.pop_back();
+            return;
+        }
+    }
 }
 
 void SocialGraph::clear() noexcept {
@@ -70,7 +107,7 @@ SocialGraph::PersonSlot* SocialGraph::slot_mut(PersonId id) noexcept {
         return nullptr;
     }
     PersonSlot& slot{m_slots[id.index]};
-    return slot.generation == id.generation ? &slot : nullptr;
+    return (slot.alive && slot.generation == id.generation) ? &slot : nullptr;
 }
 
 const SocialGraph::PersonSlot* SocialGraph::slot_const(PersonId id) const noexcept {
@@ -78,7 +115,7 @@ const SocialGraph::PersonSlot* SocialGraph::slot_const(PersonId id) const noexce
         return nullptr;
     }
     const PersonSlot& slot{m_slots[id.index]};
-    return slot.generation == id.generation ? &slot : nullptr;
+    return (slot.alive && slot.generation == id.generation) ? &slot : nullptr;
 }
 
 bool SocialGraph::is_kin_target(const KinshipRecord& kin, PersonId target) const noexcept {
@@ -105,7 +142,8 @@ void SocialGraph::adjust_link(PersonId from, PersonId to, float d_affection, flo
     ensure_person(to);
 
     PersonSlot* slot{slot_mut(from)};
-    if (slot == nullptr) {
+    PersonSlot* target_slot{slot_mut(to)};
+    if (slot == nullptr || target_slot == nullptr) {
         return;
     }
 
@@ -136,6 +174,7 @@ void SocialGraph::adjust_link(PersonId from, PersonId to, float d_affection, flo
         if (evict_idx >= slot->links.size()) {
             return;
         }
+        drop_inbound(slot->links[evict_idx].target, from);
         slot->links[evict_idx] = slot->links.back();
         slot->links.pop_back();
     }
@@ -148,6 +187,7 @@ void SocialGraph::adjust_link(PersonId from, PersonId to, float d_affection, flo
         clamp_trait(d_respect),
         tick
     });
+    target_slot->inbound.push_back(from);
 }
 
 void SocialGraph::adjust_mutual(PersonId a, PersonId b, float d_affection, float d_trust,

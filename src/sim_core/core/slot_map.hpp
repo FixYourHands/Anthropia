@@ -106,11 +106,22 @@ public:
         };
     }
 
-    /// Clears all live entities and resets free list while keeping allocated capacity.
+    /// Kills every live entity while keeping each slot, so every handle issued before clear()
+    /// stays stale forever. Live slots get a bumped generation; the free list is rebuilt in
+    /// ascending slot order so slot 0 is recycled first.
     void clear() noexcept {
-        m_slots.clear();
-        m_dense_to_slot.clear();
+        for (Slot& slot : m_slots) {
+            if (slot.alive) {
+                slot.alive = false;
+                slot.generation = next_generation(slot.generation);
+            }
+        }
         m_free_head = FREE_SENTINEL;
+        for (std::size_t i{m_slots.size()}; i > 0u; --i) {
+            m_slots[i - 1u].next_free = m_free_head;
+            m_free_head = static_cast<std::uint32_t>(i - 1u);
+        }
+        m_dense_to_slot.clear();
     }
 
     [[nodiscard]] std::size_t size() const noexcept { return m_dense_to_slot.size(); }

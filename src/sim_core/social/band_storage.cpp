@@ -3,12 +3,24 @@
 #include "sim_core/agents/cognitive_tables.hpp"
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/social/social_graph.hpp"
+#include "sim_core/world/world_grid.hpp"
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 namespace sim {
+
+namespace {
+
+/// Floor division for a positive divisor, so negative seam offsets round like positive sums.
+[[nodiscard]] constexpr std::int64_t floor_div(std::int64_t value, std::int64_t divisor) noexcept {
+    const std::int64_t quotient{value / divisor};
+    return (value % divisor != 0 && value < 0) ? quotient - 1 : quotient;
+}
+
+} // namespace
 
 BandId BandStorage::create_band(std::uint32_t name_id, TileCoord camp_pos,
                                 std::uint64_t founded_tick, std::uint8_t color_index) {
@@ -140,7 +152,8 @@ PersonId BandStorage::elect_leader(BandId band_id, const PersonStorage& people,
 }
 
 void BandStorage::refresh_metrics(BandId band_id, const PersonStorage& people,
-                                  const SocialGraph& social, float delta_hours) {
+                                  const SocialGraph& social, const WorldGrid& world,
+                                  float delta_hours) {
     BandData* band{m_bands.try_get(band_id)};
     if (band == nullptr) {
         return;
@@ -159,7 +172,10 @@ void BandStorage::refresh_metrics(BandId band_id, const PersonStorage& people,
         return;
     }
 
-    std::int64_t sum_x{0};
+    // X is summed as the shortest (seam-aware) offset from the first live member, so a band
+    // straddling the wrap_x seam centers near its members instead of on the far side.
+    std::optional<TileCoord> anchor{};
+    std::int64_t sum_dx{0};
     std::int64_t sum_y{0};
     float stress_sum{0.0f};
     float hunger_sum{0.0f};
@@ -172,7 +188,10 @@ void BandStorage::refresh_metrics(BandId band_id, const PersonStorage& people,
             continue;
         }
         const TileCoord pos{people.positions()[*idx]};
-        sum_x += pos.x;
+        if (!anchor.has_value()) {
+            anchor = pos;
+        }
+        sum_dx += world.shortest_delta(*anchor, pos).x;
         sum_y += pos.y;
         stress_sum += people.stress()[*idx];
         hunger_sum += people.hunger()[*idx];
@@ -180,11 +199,13 @@ void BandStorage::refresh_metrics(BandId band_id, const PersonStorage& people,
         ++valid_count;
     }
 
-    if (valid_count > 0u) {
-        band->camp_pos = TileCoord{
-            static_cast<std::int32_t>(sum_x / static_cast<std::int64_t>(valid_count)),
-            static_cast<std::int32_t>(sum_y / static_cast<std::int64_t>(valid_count))
+    if (valid_count > 0u && anchor.has_value()) {
+        const auto count{static_cast<std::int64_t>(valid_count)};
+        const TileCoord centroid{
+            static_cast<std::int32_t>(anchor->x + floor_div(sum_dx, count)),
+            static_cast<std::int32_t>(sum_y / count)
         };
+        band->camp_pos = world.normalize_coord(centroid).value_or(centroid);
         band->avg_stress = stress_sum / static_cast<float>(valid_count);
     }
 
@@ -220,7 +241,8 @@ bool BandStorage::should_split(BandId band_id) const noexcept {
 
 BandId BandStorage::split_band(BandId parent_id, std::uint32_t child_name_id, TileCoord new_camp,
                                std::uint64_t tick, std::uint8_t color_index,
-                               const PersonStorage& people, const SocialGraph& social) {
+                               const PersonStorage& people, const SocialGraph& social,
+                               const WorldGrid& world) {
     if (!should_split(parent_id)) {
         return BandId{};
     }
@@ -298,8 +320,8 @@ BandId BandStorage::split_band(BandId parent_id, std::uint32_t child_name_id, Ti
 
     (void)elect_leader(parent_id, people, social);
     (void)elect_leader(child_id, people, social);
-    refresh_metrics(parent_id, people, social, 0.0f);
-    refresh_metrics(child_id, people, social, 0.0f);
+    refresh_metrics(parent_id, people, social, world, 0.0f);
+    refresh_metrics(child_id, people, social, world, 0.0f);
     return child_id;
 }
 

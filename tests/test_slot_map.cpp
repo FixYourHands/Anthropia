@@ -78,3 +78,36 @@ TEST_CASE("SlotMap handles heavy churn while keeping dense handle mapping consis
         CHECK(*map.try_get(id) == map.values()[dense_idx]);
     }
 }
+
+TEST_CASE("SlotMap clear invalidates every outstanding handle (audit P1-8)") {
+    sim::SlotMap<int, sim::BandId> map{};
+    const sim::BandId a{map.emplace(1)};
+    const sim::BandId b{map.emplace(2)};
+    CHECK(map.erase(b));
+    const sim::BandId c{map.emplace(3)};
+
+    map.clear();
+    CHECK(map.empty());
+    CHECK_FALSE(map.is_alive(a));
+    CHECK_FALSE(map.is_alive(c));
+
+    // Recycled slots must carry a newer generation than any handle issued before clear().
+    const sim::BandId d{map.emplace(4)};
+    const sim::BandId e{map.emplace(5)};
+    const sim::BandId f{map.emplace(6)};
+    CHECK_FALSE(map.is_alive(a));
+    CHECK_FALSE(map.is_alive(b));
+    CHECK_FALSE(map.is_alive(c));
+    CHECK(map.try_get(a) == nullptr);
+    CHECK(map.try_get(c) == nullptr);
+    REQUIRE(map.is_alive(d));
+    REQUIRE(map.is_alive(e));
+    REQUIRE(map.is_alive(f));
+    CHECK(*map.try_get(d) == 4);
+    CHECK(*map.try_get(e) == 5);
+    CHECK(*map.try_get(f) == 6);
+    CHECK(d.index == 0u);
+    CHECK(e.index == 1u);
+    CHECK(f.index == 2u);
+    CHECK(map.size() == 3u);
+}

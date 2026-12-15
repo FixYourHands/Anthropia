@@ -108,3 +108,90 @@ TEST_CASE("Aging advances lifespan, triggers natural mortality, and applies part
     REQUIRE(spouse_kin != nullptr);
     CHECK_FALSE(spouse_kin->partner.is_valid());
 }
+
+namespace {
+
+[[nodiscard]] bool links_contain(const sim::SocialGraph& graph, sim::PersonId from,
+                                 sim::PersonId to) {
+    for (const sim::SocialLink& link : graph.links_for(from)) {
+        if (link.target == to) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("SocialGraph removes one-way inbound links when a person is removed (audit P1-A)") {
+    std::mt19937_64 rng{202u};
+    sim::PersonStorage people{};
+    sim::SocialGraph graph{};
+
+    const sim::PersonId a{people.spawn({sim::TileCoord{0, 0}, sim::CognitiveType::ENFP}, rng)};
+    const sim::PersonId b{people.spawn({sim::TileCoord{1, 0}, sim::CognitiveType::ISTJ}, rng)};
+    const sim::PersonId c{people.spawn({sim::TileCoord{2, 0}, sim::CognitiveType::INFJ}, rng)};
+    graph.ensure_person(a);
+    graph.ensure_person(b);
+    graph.ensure_person(c);
+
+    graph.adjust_link(a, b, 0.5f, 0.5f, 0.0f, 0.5f, 0u);  // A -> B only, no return link.
+    graph.adjust_mutual(b, c, 0.4f, 0.4f, 0.0f, 0.2f, 0u);
+    graph.adjust_link(a, c, 0.3f, 0.3f, 0.0f, 0.1f, 0u);
+    REQUIRE(links_contain(graph, a, b));
+
+    graph.remove_person(b);
+    (void)people.despawn(b);
+
+    CHECK_FALSE(links_contain(graph, a, b));
+    CHECK_FALSE(links_contain(graph, c, b));
+    CHECK(links_contain(graph, a, c));
+    CHECK(graph.links_for(a).size() == 1u);
+    CHECK(graph.links_for(c).empty());
+
+    // A stale handle to the removed person must not re-create links to it.
+    graph.adjust_link(a, b, 0.5f, 0.5f, 0.0f, 0.5f, 1u);
+    graph.adjust_link(b, a, 0.5f, 0.5f, 0.0f, 0.5f, 1u);
+    CHECK_FALSE(links_contain(graph, a, b));
+    CHECK(graph.links_for(b).empty());
+    CHECK(graph.kinship(b) == nullptr);
+}
+
+TEST_CASE("SocialGraph ignores stale handles instead of wiping the slot's owner (audit P1-B)") {
+    std::mt19937_64 rng{303u};
+    sim::PersonStorage people{};
+    sim::SocialGraph graph{};
+
+    const sim::PersonId old_id{
+        people.spawn({sim::TileCoord{0, 0}, sim::CognitiveType::ESTJ}, rng)};
+    const sim::PersonId other{people.spawn({sim::TileCoord{1, 0}, sim::CognitiveType::ISFP}, rng)};
+    const sim::PersonId mom{people.spawn({sim::TileCoord{2, 0}, sim::CognitiveType::ENFJ}, rng)};
+    graph.ensure_person(old_id);
+    graph.ensure_person(other);
+    graph.ensure_person(mom);
+
+    graph.remove_person(old_id);
+    REQUIRE(people.despawn(old_id));
+    const sim::PersonId fresh{
+        people.spawn({sim::TileCoord{0, 0}, sim::CognitiveType::INTJ}, rng)};
+    REQUIRE(fresh.index == old_id.index);
+    REQUIRE(fresh.generation == old_id.generation + 1u);
+
+    graph.register_birth(fresh, mom, sim::PersonId{}, 5u);
+    graph.adjust_mutual(fresh, other, 0.4f, 0.3f, 0.0f, 0.1f, 5u);
+    REQUIRE(links_contain(graph, fresh, other));
+
+    graph.adjust_link(other, old_id, 0.1f, 0.0f, 0.0f, 0.0f, 6u);
+    graph.ensure_person(old_id);
+    CHECK_FALSE(graph.form_partnership(old_id, other, 6u));
+
+    CHECK(links_contain(graph, fresh, other));
+    CHECK(links_contain(graph, fresh, mom));
+    CHECK(links_contain(graph, other, fresh));
+    CHECK_FALSE(links_contain(graph, other, old_id));
+    const sim::KinshipRecord* kin{graph.kinship(fresh)};
+    REQUIRE(kin != nullptr);
+    CHECK(kin->parent_a == mom);
+    CHECK(graph.kinship(old_id) == nullptr);
+    CHECK_FALSE(graph.kinship(other)->partner.is_valid());
+}

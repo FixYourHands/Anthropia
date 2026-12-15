@@ -945,7 +945,7 @@ void SimEngine::step_social_and_bands() {
     }
 
     for (const BandId bid : m_scratch_band_ids) {
-        m_bands.refresh_metrics(bid, m_people, m_social_graph, m_delta_hours * 4.0f);
+        m_bands.refresh_metrics(bid, m_people, m_social_graph, m_world, m_delta_hours * 4.0f);
         const BandData* band{m_bands.try_get(bid)};
         if (band == nullptr) {
             continue;
@@ -975,7 +975,7 @@ void SimEngine::step_social_and_bands() {
                 split_names.family_name_id, split_names.given_name_id, m_rng)};
             const BandId child_band{m_bands.split_band(bid, child_name, new_camp, m_tick,
                                                        m_next_band_color++, m_people,
-                                                       m_social_graph)};
+                                                       m_social_graph, m_world)};
             if (const BandData* cb{m_bands.try_get(child_band)}; cb != nullptr) {
                 for (const PersonId mover : cb->members) {
                     (void)m_people.set_band(mover, child_band);

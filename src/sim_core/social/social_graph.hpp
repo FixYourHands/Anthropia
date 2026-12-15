@@ -42,10 +42,12 @@ public:
     static constexpr float MAX_FERTILE_AGE_YEARS{45.0f};
     static constexpr std::uint64_t REPRODUCTION_COOLDOWN_TICKS{480u};
 
-    /// Ensures a live slot record exists for id (resets stale generation data if recycled).
+    /// Ensures a live slot record exists for id. A handle newer than the slot's last owner
+    /// recycles the slot (detaching the old owner first); a stale or removed handle is ignored.
     void ensure_person(PersonId id);
 
-    /// Cleans up a despawned person's social slot and unlinks surviving partner references.
+    /// Cleans up a despawned person's social slot: drops every link to and from them and
+    /// unlinks a surviving partner. Later calls with the same handle are ignored.
     void remove_person(PersonId id) noexcept;
 
     /// Clears all social links and kinship records.
@@ -90,14 +92,18 @@ public:
 
 private:
     struct PersonSlot {
-        std::uint32_t generation{0u};
+        std::uint32_t generation{0u};  ///< Generation of the last owner (0 = never used).
+        bool alive{false};             ///< False once the owner is removed.
         std::vector<SocialLink> links{};
+        std::vector<PersonId> inbound{};  ///< People holding an outgoing link to this owner.
         KinshipRecord kinship{};
     };
 
     [[nodiscard]] PersonSlot* slot_mut(PersonId id) noexcept;
     [[nodiscard]] const PersonSlot* slot_const(PersonId id) const noexcept;
     [[nodiscard]] bool is_kin_target(const KinshipRecord& kin, PersonId target) const noexcept;
+    void detach_slot(PersonSlot& slot, PersonId owner) noexcept;
+    void drop_inbound(PersonId target, PersonId source) noexcept;
 
     std::vector<PersonSlot> m_slots{};
 };

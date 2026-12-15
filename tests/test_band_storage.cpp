@@ -6,6 +6,7 @@
 #include "sim_core/social/band_storage.hpp"
 #include "sim_core/social/name_table.hpp"
 #include "sim_core/social/social_graph.hpp"
+#include "sim_core/world/world_grid.hpp"
 
 #include <random>
 #include <vector>
@@ -55,8 +56,10 @@ TEST_CASE("BandStorage handles membership, pooled food, leadership election, and
     CHECK(bands.adjust_cohesion(band_id, -0.70f));
     CHECK(bands.should_split(band_id));
 
-    const sim::BandId child_band{bands.split_band(
-        band_id, names.intern("Ash Band"), sim::TileCoord{32, 32}, 10u, 1u, people, social)};
+    const sim::WorldGrid world{64, 64};
+    const sim::BandId child_band{bands.split_band(band_id, names.intern("Ash Band"),
+                                                  sim::TileCoord{32, 32}, 10u, 1u, people,
+                                                  social, world)};
     REQUIRE(bands.is_alive(child_band));
     CHECK(bands.size() == 2u);
 
@@ -102,4 +105,45 @@ TEST_CASE("SimEngine forms Tier 1 Bands automatically from nearby unbanded adult
     }
     CHECK(banded_members == 6u);
     CHECK(engine.bands().bands()[0].leader_id.is_valid());
+}
+
+TEST_CASE("BandStorage camp centroid respects the wrap_x seam (audit P1-C)") {
+    std::mt19937_64 rng{606u};
+    sim::PersonStorage people{};
+    sim::SocialGraph social{};
+    sim::BandStorage bands{};
+    const sim::WorldGrid world{256, 256, true};
+
+    const sim::BandId band_id{bands.create_band(0u, sim::TileCoord{1, 100}, 0u, 0u)};
+    for (const std::int32_t x : {1, 254}) {
+        const sim::PersonId pid{people.spawn({sim::TileCoord{x, 100}}, rng)};
+        social.ensure_person(pid);
+        REQUIRE(bands.add_member(band_id, pid));
+    }
+
+    bands.refresh_metrics(band_id, people, social, world, 0.0f);
+    const sim::TileCoord camp{bands.try_get(band_id)->camp_pos};
+    CHECK(world.in_bounds(camp));
+    CHECK(world.chebyshev_distance(camp, sim::TileCoord{1, 100}) <= 3);
+    CHECK(camp.y == 100);
+}
+
+TEST_CASE("BandStorage camp centroid is the floored mean on non-wrapping worlds") {
+    std::mt19937_64 rng{607u};
+    sim::PersonStorage people{};
+    sim::SocialGraph social{};
+    sim::BandStorage bands{};
+    const sim::WorldGrid world{64, 64};
+
+    const sim::BandId band_id{bands.create_band(0u, sim::TileCoord{0, 0}, 0u, 0u)};
+    for (const sim::TileCoord pos : {sim::TileCoord{20, 7}, sim::TileCoord{11, 8}}) {
+        const sim::PersonId pid{people.spawn({pos}, rng)};
+        social.ensure_person(pid);
+        REQUIRE(bands.add_member(band_id, pid));
+    }
+
+    bands.refresh_metrics(band_id, people, social, world, 0.0f);
+    const sim::TileCoord camp{bands.try_get(band_id)->camp_pos};
+    CHECK(camp.x == 15);
+    CHECK(camp.y == 7);
 }

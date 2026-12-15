@@ -13,6 +13,7 @@ namespace sim {
 
 class PersonStorage;
 class SocialGraph;
+class WorldGrid;
 
 /// Tier 1 nomadic/early-society group (~2-30 people) aggregating shared camp, food, leadership,
 /// cohesion, and practical knowledge union.
@@ -64,10 +65,10 @@ public:
     /// Re-evaluates emergent leader using member respect, ambition, boldness, and sociability.
     PersonId elect_leader(BandId band_id, const PersonStorage& people, const SocialGraph& social);
 
-    /// Prunes dead members and updates camp centroid, average stress, cohesion, leader, and
-    /// Tier 1 knowledge union.
+    /// Prunes dead members and updates camp centroid (seam-aware on wrap_x worlds), average
+    /// stress, cohesion, leader, and Tier 1 knowledge union.
     void refresh_metrics(BandId band_id, const PersonStorage& people, const SocialGraph& social,
-                         float delta_hours);
+                         const WorldGrid& world, float delta_hours);
 
     /// Returns true if low cohesion or overcrowding warrants a Band schism/split.
     [[nodiscard]] bool should_split(BandId band_id) const noexcept;
@@ -76,7 +77,7 @@ public:
     [[nodiscard]] BandId split_band(BandId parent_id, std::uint32_t child_name_id,
                                     TileCoord new_camp, std::uint64_t tick,
                                     std::uint8_t color_index, const PersonStorage& people,
-                                    const SocialGraph& social);
+                                    const SocialGraph& social, const WorldGrid& world);
 
     [[nodiscard]] bool is_alive(BandId id) const noexcept { return m_bands.is_alive(id); }
     [[nodiscard]] BandData* try_get(BandId id) noexcept { return m_bands.try_get(id); }
