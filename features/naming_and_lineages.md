@@ -44,6 +44,7 @@ Every `CultureId` (and optional `SubcultureOverlay` for noble houses, religious 
 - **Interned `NameTable` & Lazy Formatting:** Unique name strings live once in a central intern pool (`NameTable`). Full display names are formatted **lazily on demand** only when Dear ImGui inspects an entity or logs a `Chronicle` milestone ([stats_and_chronicle.md](stats_and_chronicle.md)).
 - **Hybrid LOD Conservation ([social_and_hierarchy.md](social_and_hierarchy.md)):**
   - Preserved **Notable Individuals** keep their exact `NameToken` tuple and `regnal_numeral` across `Dehydrate`/`Hydrate`.
+  - **Names after death (audit P1-2):** Lazy formatting must not depend on the person still being in `PersonStorage`. A Notable's `NameTokens` are copied into its `HistoricalFigureId` registry record (and updated on rename, epithet or numeral), and a Chronicle entry about anyone else stores its own `NameTokens` copy. Lineage links that reach a Notable ancestor store the `HistoricalFigureId`, so "Kael II" can still find Kael I after his slot is reused (`DECISIONS.md` §4, items 1–2).
   - Dehydrated `Settlement`s retain dominant `family_name_id` frequencies alongside `LanguageId`/`NamingRule` so re-hydrated citizens preserve authentic local clans and dynasties.
 
 ---
@@ -62,6 +63,7 @@ Every `CultureId` (and optional `SubcultureOverlay` for noble houses, religious 
 - [x] **Phase 3A:** `NameTable::generate_settlement_name()` + `FamilyNameSource::Toponymic` (`RULE_TWO_PART_TOPONYMIC`) for headless `Settlement` naming and settler naturalization
 - [ ] **Phase 3B+:** External `data/names.json` seed banks, `LanguageId` syllable/morpheme generator, mixed-culture household rules, occupational surnames, and `Gang` aliases
 - [ ] **Phase 4:** Hybrid LOD `family_name_id` frequency conservation across `Dehydrate`/`Hydrate` + `LanguageId` phonetic drift on `Band` splits
+  - `ACCEPTANCE:` `tests/test_chronicle.cpp`: "Chronicle formats a dead person's name after despawn and slot reuse"
 - [ ] **Phase 5:** `Notoriety` `Tier 2+` epithets and `Authority` Tier 3 `regnal_numeral` tracking for ruling dynasties
 
 ## Brainstorm Notes

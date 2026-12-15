@@ -15,6 +15,7 @@ To support rich informal street/band conflict alongside intricate national milit
   - Bottom-up, organic groupings layered *on top of* civic residency (see [social_and_hierarchy.md](social_and_hierarchy.md)):
     - **Pairs & Hunting/Escort Parties:** Small, short-lived trust/affection links (`2–6` people) sharing protection, foraging, or travel.
     - **Mobs & Riot Crowds:** Volatile, temporary crowds sparked by acute crisis, injustice, or `anger`/`fear` contagion around high-`aggression`/`boldness` instigators; dissolve automatically once the crisis, target, or timer decays.
+      - **Linear contagion (audit P1-6):** Contagion is never pairwise. Per chunk and per check, one pass sums instigator `anger`/`fear`, and a second pass scores each candidate against that sum, so a 1,000-person chunk costs O(k), not about 1M pair checks. This is the same pattern as disease contagion (`DECISIONS.md` §4, item 7).
     - **Gangs & Raider Bands:** Semi-permanent informal factions organized around a charismatic/feared boss, hideout/turf, extortion/smuggling, or scarcity raids; funded via loot/illicit wealth rather than state taxation, with loyalty governed by `fear`, `respect`, and `wealth` splits.
   - **Characteristics:** Fluid join/leave via Utility AI, ad-hoc personal gear/looting, zero formal rank hierarchy, and fragile morale unless bolstered by high `vengefulness`/`boldness` or boss `fear`.
 - **Domain B — Institutional Country Militaries (`Polity` Forces, Phase 5):**
@@ -37,7 +38,7 @@ To support rich informal street/band conflict alongside intricate national milit
 - **Organized Warfare (Tier 3):**
   - Formal war declarations, strategic campaign goals, pitched battles, sieges, war exhaustion, and peace treaties (tribute, border cession, vassalage, annexation).
 - **Hybrid LOD Resolution:**
-  - **Informal Groups:** Transient `Pair`s and `Mob`s compress into `Settlement` unrest/crime rates on `Dehydrate` (preserving Notable gang bosses/outlaws); persistent `Gang`s retain macro presence/strength counters.
+  - **Informal Groups:** Transient `Pair`s and `Mob`s compress into `Settlement` unrest/crime rates on `Dehydrate` (preserving Notable gang bosses/outlaws); persistent `Gang`s retain macro presence/strength counters. Gang bosses, outlaws with bounties and commanders are must-keep Notables referenced by `HistoricalFigureId`, so the gang, bounty or army still finds them after Hydrate (`DECISIONS.md` §4, items 1, 3 and 5).
   - **Militaries:** `Army` entities persist continuously at Tier 3 Macro LOD outside the focus bubble—stepping strategic movement, supply consumption, camp attrition, and statistical battle resolution—and hydrate their `Squad`s into Tier 0 tactical units when zoomed in.
 
 ## Connections to Other Systems
@@ -56,6 +57,7 @@ To support rich informal street/band conflict alongside intricate national milit
 - [ ] Predator & hostile-human threat detection
 - [ ] **Phase 2:** Shared `TacticalUnit` / party movement, follow-leader cohesion, and `Pair`/hunting-party defense
 - [ ] **Phase 3:** Emotion-contagion `Mob` lifecycle + persistent `Gang`/`RaidingParty` turf, looting, and stockpile raids
+  - `ACCEPTANCE:` `tests/test_combat.cpp`: "mob contagion is linear in chunk residents"
 - [ ] **Phase 5:** `Polity` military OOB (`Army` $\rightarrow$ `Unit`/`Squad`), conscription/mobilization, martial doctrine, supply lines, macro/micro battle resolver, and peace treaties
 
 ## Brainstorm Notes

@@ -40,6 +40,7 @@ Reputation only triggers external responses inside the geographic/social reach w
 
 #### A. Criminal `Infamy` & Bounty Lifecycle
 - **Bounty Issuance:** Crossing `Infamy >= Tier 1/2` sets/scales `bounty_value` in the affected `Settlement`/`Polity` from crime severity.
+- **Bounty Targets Are Notable (audit P1-3):** Issuing a bounty promotes its target to a Notable Individual with a `HistoricalFigureId`, even at `Infamy` Tier 1, and the bounty record keys on that id rather than a `PersonId`, so it still points at the right person after Dehydrate/Hydrate. Capture, death or pardon ends the bounty. If the issuing container is at its Notable cap, the smallest bounty folds into the authority's `wanted_count` aggregate and its record is dropped (`DECISIONS.md` §4, item 3).
 - **Persistence & Cross-Border Decay:**
   - **Local Persistence:** Bounties **persist indefinitely** inside the issuing `Settlement`/`Polity` until the target is captured, killed, or formally pardoned.
   - **Cross-Border Decay:** When a fugitive operates outside the issuing authority's borders, foreign recognition and bounty urgency **decay slowly over time**—unless `RecognitionScope` reaches `Global` or formal extradition treaties exist.
@@ -83,6 +84,7 @@ Reputation only triggers external responses inside the geographic/social reach w
   - *Renowned `Settlement` / `Polity`:* Amplifies scholar/artisan immigration pull and diplomatic weight.
 - **Hybrid LOD Conservation ([social_and_hierarchy.md](social_and_hierarchy.md)):**
   - Any person reaching **`Tier 2` (`Renowned`) or `Tier 3` (`Legendary`)** in any domain is automatically flagged as a **Notable Individual** preserved across `Dehydrate` $\rightarrow$ `Hydrate` transitions, along with active bounties and group notoriety profiles.
+  - **The Notable set is bounded (audit P1-7):** Each container keeps at most `4 + population / 50` Notables. Leaders, bounty targets and commanders are never demoted. Others are ranked by their highest domain score plus a role bonus; when the container is over its cap, or a figure has had no notable event for `NOTABLE_IDLE_TICKS`, the lowest-ranked one is demoted to `Obscured` (it keeps its `HistoricalFigureId` and name record but drops its biography buffer). Dead Notables are archived, not kept in `PersonStorage` (`DECISIONS.md` §4, item 5).
 
 ---
 
@@ -101,6 +103,7 @@ Reputation only triggers external responses inside the geographic/social reach w
 - [ ] **Phase 2:** Base event-driven `NotorietyProfile` tracking for `Martial` feats, early `Band` leadership `Authority`, and `Scholarly` local mastery (`Local`/`Regional` scope)
 - [ ] **Phase 3:** Witness-gated `Infamy` + `bounty_value` (local persistence, slow cross-border decay), gang-internal respect/power from respected crimes, and weighted `Gang`/`Settlement` rollups
 - [ ] **Phase 4:** Automatic `Tier 2+` **Notable Individual** tagging across `Dehydrate`/`Hydrate` and `RecognitionScope` propagation via `Writing`/Libraries
+  - `ACCEPTANCE:` `tests/test_notoriety.cpp`: "bounty target stays addressable across Dehydrate/Hydrate; overflow folds into wanted_count"; `tests/test_lod.cpp`: "Notables per container never exceed the cap and must-keep figures are never demoted"
 - [ ] **Phase 5:** Full `Polity` `Authority` bodyguard retinues & resource multipliers, assassination `casus_belli` / stability shocks, peaceful-to-abduction foreign `Scholarly` poaching, and Mass Media/Internet `Global` reach
 
 ## Brainstorm Notes

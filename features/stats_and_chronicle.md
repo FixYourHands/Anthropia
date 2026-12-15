@@ -23,6 +23,7 @@ Tracks individual and societal history—combat record, kills, crimes, wealth, d
 ### 2. Notable Biographies & Emergent Titles
 - **Bounded Milestone Ring Buffer (Zero Heap Strings):**
   - Fixed-size POD records (`tick`, `MilestoneKind`, `subject_id`, `location`, `value`) allocated **only for Notable Individuals** (leaders, generals, inventors, top veterans/outlaws)—avoiding unbounded per-person logs on regular citizens.
+  - **Ownership (audit P1-12):** Buffers are keyed by `HistoricalFigureId` through a `figure_ids` column in `PersonStorage` that moves with swap-and-pop. `subject_id` is a `HistoricalFigureId` when the subject is Notable; otherwise the record copies the subject's `NameTokens`. Despawn archives the buffer, and demotion to `Obscured` frees it (`DECISIONS.md` §4, items 5 and 8).
   - Formats readable biography lines on demand in the Inspector UI (*"Slew Warlord Kael at Red Ford, Year 18"*).
 - **Emergent Epithets & Social Hooks:**
   - Thresholds on lifetime stats (`kills >= 10`, `crimes_committed >= 5`, `discoveries_made >= 3`) feed [notoriety_and_reputation.md](notoriety_and_reputation.md) (`Infamy`, `Authority`, `Scholarly`, `Martial` tiers), unlock display epithets, auto-promote `Tier 2+` individuals to **Notable Individuals** across Hybrid LOD, and update `respect` / `fear` without per-tick cost.
@@ -33,7 +34,8 @@ Tracks individual and societal history—combat record, kills, crimes, wealth, d
   - **Tier 2 (`Settlement`):** Local treasury, crime rate, average/median wealth, inequality (Gini), output per occupation.
   - **Tier 3 (`Polity`):** National treasury, tax revenue, total war casualties, historical win/loss record.
 - **Global Chronicle:** Records major milestones (wars, battles, city foundings, Era transitions, breakthroughs, Notable deaths/crimes) without storing routine individual transactions globally.
-- **Hybrid LOD Conservation:** Dehydrate $\rightarrow$ Hydrate preserves exact lifetime stats and milestone buffers on **Notable Individuals** and preserves statistical totals/rates on `Band`, `Settlement`, and `Polity`.
+- **Names Outlive People (audit P1-2):** A Chronicle entry never formats a name from `PersonStorage`, because the person may be dead or dehydrated and the slot reused. It names a Notable by `HistoricalFigureId` (the registry keeps a copy of the figure's `NameTokens`), and anyone else by a 16-byte `NameTokens` copy stored in the entry. `NameTable` never frees tokens, so the copies stay valid (`DECISIONS.md` §4, item 2).
+- **Hybrid LOD Conservation:** Dehydrate $\rightarrow$ Hydrate preserves exact lifetime stats and milestone buffers on **Notable Individuals** and preserves statistical totals/rates on `Band`, `Settlement`, and `Polity`. The Notable set is capped per container, with demotion and archiving of the dead (`DECISIONS.md` §4, item 5).
 
 ---
 
@@ -48,7 +50,9 @@ Tracks individual and societal history—combat record, kills, crimes, wealth, d
 - [ ] Add `battles_fought`, `kills`, `crimes_committed`, `known_crimes`, and `wealth` cold SoA columns + swap-and-pop to `PersonStorage`
 - [ ] Event hooks (`record_battle`, `record_kill`, `record_crime`, `transfer_wealth`) with witness check for `known_crimes`
 - [ ] Fixed-size POD `MilestoneRingBuffer` for Notable Individuals + on-demand Inspector biography formatting
+  - `ACCEPTANCE:` `tests/test_lod.cpp`: "a dead Notable is archived and its PersonStorage slot is freed", plus the figure-record owner check from `DECISIONS.md` §4, item 8
 - [ ] Periodic Tier 1–3 macro stat rollups & global `ChronicleLog`
+  - `ACCEPTANCE:` `tests/test_chronicle.cpp`: "Chronicle formats a dead person's name after despawn and slot reuse"
 
 ## Brainstorm Notes
 - *(Add inheritance/will rules on death, debt-slavery or outlaw exile mechanics, or medal/honor systems here.)*

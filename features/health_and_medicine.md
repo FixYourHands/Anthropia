@@ -14,12 +14,14 @@ Provides a cache-friendly, data-oriented **Two-Layer Hot/Cold Health System** su
   - `bleed_rate[N]` (`float` or quantized `uint8_t`): Continuous `health` drain until bandaged or clotted.
   - `limb_health[N]` (`LimbHealth` — **6 bytes/person**): Quantized `std::uint8_t` (`0..100`) per region:
     - `head`, `torso`, `left_arm`, `right_arm`, `left_leg`, `right_leg`.
-  - `injury_flags[N]` (`std::uint16_t` bitmask): `Bleeding`, `Fracture`, `Burn`, `Infected`, `Concussed`, `Scarred`, `AmputatedLeftArm`, `AmputatedRightArm`, `AmputatedLeftLeg`, `AmputatedRightLeg`, etc.
-  - `disease_flags[N]` (`std::uint16_t` bitmask): Active illnesses + acquired post-recovery `Immunity` bits.
-- **Zero-Cost Healthy Fast Path:** Any hot injury/disease update skips healthy agents in $O(1)$ via `(injury_flags[i] | disease_flags[i]) == 0u`.
+  - `active_affliction_mask[N]` (`std::uint16_t` bitmask): conditions that need per-tick work: `Bleeding`, `Fracture`, `Burn`, `Infected`, `Concussed`, `Incubating`, `Symptomatic`.
+- **Cold Permanent Mask (audit P1-5):**
+  - `permanent_trait_mask[N]` (`std::uint32_t` bitmask): `Scarred`, `AmputatedLeftArm`, `AmputatedRightArm`, `AmputatedLeftLeg`, `AmputatedRightLeg`, and one `Immunity` bit per disease archetype (room for 12+). It never enters the hot loop; limb penalties read it only when an amputation or scar changes.
+- **Zero-Cost Healthy Fast Path:** Any hot injury/disease update skips healthy agents in $O(1)$ via `active_affliction_mask[i] == 0u`. Permanent bits never block it, so a healed amputee with immunities stays on the fast path for life.
 - **Cold / Sparse Affliction Pool (0 bytes for healthy people):**
   - Only agents with active wounds or illnesses hold a sparse `SlotMap` / pool record storing exact wound targets, bandage/treatment quality, incubation timers, and infection progression.
   - Records are freed back to the pool as soon as the agent heals.
+  - **Ownership (audit P1-12):** `PersonStorage` holds an `affliction_ids` column (invalid = none) that moves with swap-and-pop. Each record stores its owner `PersonId`. `SimEngine::despawn_person` frees the record; Dehydrate first folds it into the container's SIR and injury counts. `validate_invariants()` checks that every live record's owner is alive and points back (`DECISIONS.md` §4, item 8).
 
 ### 2. Limb Health & Wound Lifecycle (6 Body Regions)
 - **Mechanical Gameplay Penalties:**
@@ -36,6 +38,7 @@ Provides a cache-friendly, data-oriented **Two-Layer Hot/Cold Health System** su
 Instead of simulating individual pathogens, diseases map cleanly onto **4 transmission channels**:
 1. **Respiratory / Crowd Contagion** *(e.g., `Cold`, `Influenza`, `Smallpox`, `Pneumonic Plague`)*:
    - Checked at low cadence (e.g., once per game-hour) **only within `32×32` `ChunkGrid` buckets**—never an $O(N^2)$ world scan.
+   - **Linear per chunk (audit P1-6):** No pairwise checks inside a chunk either. One pass counts the chunk's infectious residents per disease, `I_c`; a second pass gives each susceptible resident `p = 1 - (1 - β)^I_c`, with `β` per archetype and adjusted for sanitation. Cost is O(k) for k residents. Draws come from a keyed stream (`RngPurpose::Contagion`), never `m_rng` (`DECISIONS.md` §4, item 7).
 2. **Waterborne / Sanitation** *(e.g., `Dysentery`, `Cholera`)*:
    - Risk scales with Tier 2 `Settlement` population density minus `Hydraulics / Urban Sanitation` level.
 3. **Wound Infection / Sepsis:**
@@ -43,7 +46,7 @@ Instead of simulating individual pathogens, diseases map cleanly onto **4 transm
 4. **Environmental & Nutritional Deficiency:**
    - `Hypothermia / Frostbite` (prolonged low `warmth`), `Heatstroke`, and `Malnutrition / Scurvy` (prolonged scarcity / poor diet diversity).
 
-- **3-Stage Illness Lifecycle:** `Incubating` $\rightarrow$ `Symptomatic` (drains `fatigue`/`health`, elevates `pain`/`stress`, biases Utility AI toward `Rest` and seeking a `herbalist_healer` / `physician`) $\rightarrow$ `Recovered` (sets disease-specific immunity bit) or `Fatal`.
+- **3-Stage Illness Lifecycle:** `Incubating` $\rightarrow$ `Symptomatic` (drains `fatigue`/`health`, elevates `pain`/`stress`, biases Utility AI toward `Rest` and seeking a `herbalist_healer` / `physician`) $\rightarrow$ `Recovered` (clears the active bits and sets the disease's immunity bit in `permanent_trait_mask`) or `Fatal`.
 
 ### 4. Macro LOD & Epidemiology (Tiers 1–3)
 - **Tier 1–3 Statistical Sync:** Out-of-focus `Band`, `Settlement`, and `Polity` containers do not tick individual limbs; they step compact **SIR (`Susceptible / Infected / Recovered`)** compartment counts plus injury/sanitation modifiers.
@@ -59,9 +62,12 @@ Instead of simulating individual pathogens, diseases map cleanly onto **4 transm
 - **Crisis & Collapse ([crisis_and_collapse.md](crisis_and_collapse.md)):** Sanitation decay, malnutrition, and coupled SIR plague cascades drain specialist labor and accelerate societal collapse.
 
 ## Implementation Checklist
-- [ ] Hot SoA health columns in `PersonStorage` (`LimbHealth`, `pain`, `bleed_rate`, `injury_flags`, `disease_flags`)
+- [ ] Hot SoA health columns in `PersonStorage` (`LimbHealth`, `pain`, `bleed_rate`, `active_affliction_mask`) + cold `permanent_trait_mask`
+  - `ACCEPTANCE:` `tests/test_health.cpp`: "a healed amputee with immunities takes the healthy fast path"
 - [ ] Cold sparse `AfflictionPool` (`SlotMap`-backed) allocated only for injured/sick agents
+  - `ACCEPTANCE:` `tests/test_health.cpp`: "despawn and swap-and-pop keep AfflictionPool records pointing at their owners"
 - [ ] Chunk-local contagion pass (`ChunkGrid`, hourly cadence) + Tier 2/3 SIR macro epidemic rates
+  - `ACCEPTANCE:` `tests/test_health.cpp`: "contagion visits each chunk resident at most twice per pass", "seeded infection rate matches 1-(1-beta)^I within tolerance"
 - [ ] Medical treatment hooks (`Herbalism`, `Medicine`, `Sanitation`) and Utility AI pain/limp modifiers
 - [ ] Inspector UI body-region health silhouette & active injury/illness readout
 
