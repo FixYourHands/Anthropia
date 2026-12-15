@@ -544,10 +544,14 @@ float WorldGrid::harvest_flora(TileCoord pos, float requested_amount) noexcept {
         return 0.0f;
     }
 
+    const bool was_edible{m_flora[idx] >= MIN_HARVESTABLE_FLORA};
     m_flora[idx] -= harvested;
-    const ChunkCoord chunk{tile_to_chunk(*norm)};
-    recompute_chunk_summary(chunk);
-    m_chunk_summaries[flat_chunk_index(chunk)].dirty_render = true;
+    ChunkSummary& summary{summary_of(*norm)};
+    summary.total_flora -= harvested;
+    if (was_edible && m_flora[idx] < MIN_HARVESTABLE_FLORA) {
+        --summary.edible_tiles;
+    }
+    summary.dirty_render = true;
     return harvested;
 }
 
@@ -560,10 +564,15 @@ bool WorldGrid::set_settlement_owner(TileCoord pos, SettlementId owner) noexcept
     if (m_settlement_owners[idx] == owner) {
         return true;
     }
+    const bool was_settled{m_settlement_owners[idx].is_valid()};
     m_settlement_owners[idx] = owner;
-    const ChunkCoord chunk{tile_to_chunk(*norm)};
-    recompute_chunk_summary(chunk);
-    m_chunk_summaries[flat_chunk_index(chunk)].dirty_render = true;
+    ChunkSummary& summary{summary_of(*norm)};
+    if (was_settled && !owner.is_valid()) {
+        --summary.settled_tiles;
+    } else if (!was_settled && owner.is_valid()) {
+        ++summary.settled_tiles;
+    }
+    summary.dirty_render = true;
     return true;
 }
 
@@ -576,10 +585,16 @@ bool WorldGrid::set_tile_structure(TileCoord pos, StructureKind structure) noexc
     if (m_tile_structures[idx] == structure) {
         return true;
     }
+    const bool had_structure{m_tile_structures[idx] != StructureKind::None};
+    const bool has_structure{structure != StructureKind::None};
     m_tile_structures[idx] = structure;
-    const ChunkCoord chunk{tile_to_chunk(*norm)};
-    recompute_chunk_summary(chunk);
-    m_chunk_summaries[flat_chunk_index(chunk)].dirty_render = true;
+    ChunkSummary& summary{summary_of(*norm)};
+    if (had_structure && !has_structure) {
+        --summary.structure_tiles;
+    } else if (!had_structure && has_structure) {
+        ++summary.structure_tiles;
+    }
+    summary.dirty_render = true;
     return true;
 }
 
@@ -684,26 +699,38 @@ bool WorldGrid::any_chunk_in_radius(TileCoord center, std::int32_t chunk_radius,
 }
 
 template <typename Pred>
-std::optional<TileCoord> WorldGrid::find_nearest_tile(TileCoord origin, std::int32_t radius,
-                                                      Pred&& pred) const noexcept {
-    std::optional<TileCoord> best{};
-    std::int64_t best_dist_sq{0};
+bool WorldGrid::any_chunk_in_tile_window(TileCoord origin, std::int32_t radius,
+                                         Pred&& pred) const noexcept {
+    if (radius < 0) {
+        return false;
+    }
+    const std::int32_t min_y{std::max(0, origin.y - radius)};
+    const std::int32_t max_y{std::min(m_height - 1, origin.y + radius)};
+    std::int32_t min_x{origin.x - radius};
+    std::int32_t max_x{origin.x + radius};
+    if (m_wrap_x && max_x - min_x + 1 >= m_width) {
+        min_x = 0;
+        max_x = m_width - 1;
+    } else if (!m_wrap_x) {
+        min_x = std::max(0, min_x);
+        max_x = std::min(m_width - 1, max_x);
+    }
+    if (min_y > max_y || min_x > max_x) {
+        return false;
+    }
 
-    for (std::int32_t dy{-radius}; dy <= radius; ++dy) {
-        for (std::int32_t dx{-radius}; dx <= radius; ++dx) {
-            const auto norm{normalize_coord(TileCoord{origin.x + dx, origin.y + dy})};
-            if (!norm.has_value() || !pred(*norm)) {
-                continue;
+    for (std::int32_t cy{min_y / CHUNK_SIZE}; cy <= max_y / CHUNK_SIZE; ++cy) {
+        // Walk the raw x span one chunk at a time; wrapped columns map through positive_mod.
+        for (std::int32_t x{min_x}; x <= max_x;) {
+            const std::int32_t nx{m_wrap_x ? positive_mod(x, m_width) : x};
+            const std::int32_t cx{nx / CHUNK_SIZE};
+            if (pred(m_chunk_summaries[flat_chunk_index(ChunkCoord{cx, cy})])) {
+                return true;
             }
-            const std::int64_t dist_sq{
-                (static_cast<std::int64_t>(dx) * dx) + (static_cast<std::int64_t>(dy) * dy)};
-            if (!best.has_value() || dist_sq < best_dist_sq) {
-                best = *norm;
-                best_dist_sq = dist_sq;
-            }
+            x += std::min((cx + 1) * CHUNK_SIZE, m_width) - nx;
         }
     }
-    return best;
+    return false;
 }
 
 bool WorldGrid::has_water_in_chunk_radius(TileCoord center,
@@ -720,12 +747,25 @@ bool WorldGrid::has_flora_in_chunk_radius(TileCoord center,
 
 std::optional<TileCoord> WorldGrid::find_nearest_water(TileCoord origin,
                                                        std::int32_t radius) const noexcept {
+    if (!any_chunk_in_tile_window(origin, radius, [](const ChunkSummary& s) noexcept {
+            return s.water_tiles > 0u;
+        })) {
+        return std::nullopt;
+    }
     return find_nearest_tile(origin, radius,
                              [this](TileCoord norm) noexcept { return is_water(norm); });
 }
 
 std::optional<TileCoord> WorldGrid::find_nearest_flora(TileCoord origin, std::int32_t radius,
                                                        float min_flora) const noexcept {
+    // edible_tiles counts tiles at or above MIN_HARVESTABLE_FLORA, so it can rule chunks out
+    // only for thresholds at least that high.
+    if (min_flora >= MIN_HARVESTABLE_FLORA &&
+        !any_chunk_in_tile_window(origin, radius, [](const ChunkSummary& s) noexcept {
+            return s.edible_tiles > 0u;
+        })) {
+        return std::nullopt;
+    }
     return find_nearest_tile(origin, radius, [this, min_flora](TileCoord norm) noexcept {
         return m_flora[flat_tile_index(norm)] >= min_flora;
     });
@@ -759,6 +799,14 @@ std::optional<TileCoord> WorldGrid::find_nearest_mineral(TileCoord origin, std::
 std::optional<TileCoord> WorldGrid::find_nearest_forest_flora(TileCoord origin,
                                                               std::int32_t radius,
                                                               float min_flora) const noexcept {
+    // edible_tiles counts tiles at or above MIN_HARVESTABLE_FLORA, so it can rule chunks out
+    // only for thresholds at least that high.
+    if (min_flora >= MIN_HARVESTABLE_FLORA &&
+        !any_chunk_in_tile_window(origin, radius, [](const ChunkSummary& s) noexcept {
+            return s.edible_tiles > 0u;
+        })) {
+        return std::nullopt;
+    }
     return find_nearest_tile(origin, radius, [this, min_flora](TileCoord norm) noexcept {
         const std::size_t idx{flat_tile_index(norm)};
         return m_biomes[idx] == BiomeType::Forest && m_flora[idx] >= min_flora;
@@ -774,6 +822,10 @@ std::optional<TileCoord> WorldGrid::find_nearest_clay_source(TileCoord origin,
         }
         return is_walkable(norm) && !is_water(norm) && has_adjacent_water(norm);
     });
+}
+
+ChunkSummary& WorldGrid::summary_of(TileCoord norm) noexcept {
+    return m_chunk_summaries[flat_chunk_index(tile_to_chunk(norm))];
 }
 
 std::size_t WorldGrid::flat_tile_index(TileCoord norm) const noexcept {

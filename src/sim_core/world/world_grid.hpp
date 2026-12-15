@@ -169,6 +169,14 @@ public:
     [[nodiscard]] std::optional<TileCoord> find_nearest_clay_source(
         TileCoord origin, std::int32_t radius) const noexcept;
 
+    /// Returns the tile within Chebyshev `radius` of `origin` that satisfies `pred`, nearest by
+    /// squared Euclidean distance; ties go to the smallest dy, then the smallest dx. Searches
+    /// ring by ring outward and stops once no farther ring can hold a nearer or tying tile, so
+    /// an adjacent hit costs at most 9 predicate calls. `pred` takes a normalized TileCoord.
+    template <typename Pred>
+    [[nodiscard]] std::optional<TileCoord> find_nearest_tile(TileCoord origin, std::int32_t radius,
+                                                             Pred&& pred) const noexcept;
+
     // --- Dimensions & Contiguous Read-Only Spans ---
     [[nodiscard]] std::int32_t width() const noexcept { return m_width; }
     [[nodiscard]] std::int32_t height() const noexcept { return m_height; }
@@ -198,9 +206,12 @@ private:
     template <typename Pred>
     [[nodiscard]] bool any_chunk_in_radius(TileCoord center, std::int32_t chunk_radius,
                                            Pred&& pred) const noexcept;
+    /// True if `pred` holds for the summary of any chunk overlapping the tile square of
+    /// Chebyshev `radius` around `origin`.
     template <typename Pred>
-    [[nodiscard]] std::optional<TileCoord> find_nearest_tile(TileCoord origin, std::int32_t radius,
-                                                             Pred&& pred) const noexcept;
+    [[nodiscard]] bool any_chunk_in_tile_window(TileCoord origin, std::int32_t radius,
+                                                Pred&& pred) const noexcept;
+    [[nodiscard]] ChunkSummary& summary_of(TileCoord norm) noexcept;
 
     [[nodiscard]] std::size_t flat_tile_index(TileCoord norm) const noexcept;
     [[nodiscard]] std::size_t flat_chunk_index(ChunkCoord chunk) const noexcept;
@@ -229,6 +240,52 @@ private:
     // Per-32x32-chunk cached summaries
     std::vector<ChunkSummary> m_chunk_summaries{};
 };
+
+template <typename Pred>
+std::optional<TileCoord> WorldGrid::find_nearest_tile(TileCoord origin, std::int32_t radius,
+                                                      Pred&& pred) const noexcept {
+    std::optional<TileCoord> best{};
+    std::int64_t best_dist_sq{0};
+    std::int32_t best_dx{0};
+    std::int32_t best_dy{0};
+    const auto visit{[&](std::int32_t dx, std::int32_t dy) noexcept {
+        const auto norm{normalize_coord(TileCoord{origin.x + dx, origin.y + dy})};
+        if (!norm.has_value() || !pred(*norm)) {
+            return;
+        }
+        const std::int64_t dist_sq{(static_cast<std::int64_t>(dx) * dx) +
+                                   (static_cast<std::int64_t>(dy) * dy)};
+        const bool nearer{!best.has_value() || dist_sq < best_dist_sq ||
+                          (dist_sq == best_dist_sq &&
+                           (dy < best_dy || (dy == best_dy && dx < best_dx)))};
+        if (nearer) {
+            best = *norm;
+            best_dist_sq = dist_sq;
+            best_dx = dx;
+            best_dy = dy;
+        }
+    }};
+
+    for (std::int32_t ring{0}; ring <= radius; ++ring) {
+        // Every tile of this ring is at least ring^2 away.
+        if (best.has_value() && static_cast<std::int64_t>(ring) * ring > best_dist_sq) {
+            break;
+        }
+        if (ring == 0) {
+            visit(0, 0);
+            continue;
+        }
+        for (std::int32_t dx{-ring}; dx <= ring; ++dx) {
+            visit(dx, -ring);
+            visit(dx, ring);
+        }
+        for (std::int32_t dy{-ring + 1}; dy < ring; ++dy) {
+            visit(-ring, dy);
+            visit(ring, dy);
+        }
+    }
+    return best;
+}
 
 /// Returns human-readable name for BiomeType.
 [[nodiscard]] constexpr std::string_view biome_name(BiomeType biome) noexcept {

@@ -2,6 +2,11 @@
 
 #include "sim_core/world/world_grid.hpp"
 
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <random>
+
 TEST_CASE("WorldGrid procedural generation is deterministic and populates biomes") {
     sim::WorldGrid world_a{128, 128, false};
     sim::WorldGrid world_b{128, 128, false};
@@ -221,4 +226,256 @@ TEST_CASE("B5 / step_toward_with_detour crosses the wrap_x seam") {
     REQUIRE(step.has_value());
     CHECK(step->reaches_target);
     CHECK(follow_detour(grid, {2, 10}, {62, 10}, step->path_length) == sim::TileCoord{62, 10});
+}
+
+namespace {
+
+/// The pre-B7a full-square scan: the brute-force reference for find_nearest_tile.
+template <typename Pred>
+[[nodiscard]] std::optional<sim::TileCoord> brute_force_nearest(const sim::WorldGrid& grid,
+                                                                sim::TileCoord origin,
+                                                                std::int32_t radius, Pred pred) {
+    std::optional<sim::TileCoord> best{};
+    std::int64_t best_dist_sq{0};
+    for (std::int32_t dy{-radius}; dy <= radius; ++dy) {
+        for (std::int32_t dx{-radius}; dx <= radius; ++dx) {
+            const auto norm{grid.normalize_coord(sim::TileCoord{origin.x + dx, origin.y + dy})};
+            if (!norm.has_value() || !pred(*norm)) {
+                continue;
+            }
+            const std::int64_t dist_sq{(static_cast<std::int64_t>(dx) * dx) +
+                                       (static_cast<std::int64_t>(dy) * dy)};
+            if (!best.has_value() || dist_sq < best_dist_sq) {
+                best = *norm;
+                best_dist_sq = dist_sq;
+            }
+        }
+    }
+    return best;
+}
+
+struct ChunkCounts {
+    float total_flora{0.0f};
+    std::uint32_t water_tiles{0u};
+    std::uint32_t edible_tiles{0u};
+    std::uint32_t settled_tiles{0u};
+    std::uint32_t structure_tiles{0u};
+};
+
+[[nodiscard]] ChunkCounts count_chunk(const sim::WorldGrid& grid, sim::ChunkCoord chunk) {
+    ChunkCounts counts{};
+    const std::int32_t size{sim::WorldGrid::CHUNK_SIZE};
+    for (std::int32_t y{chunk.y * size}; y < std::min(grid.height(), (chunk.y + 1) * size); ++y) {
+        for (std::int32_t x{chunk.x * size}; x < std::min(grid.width(), (chunk.x + 1) * size);
+             ++x) {
+            const sim::TileCoord pos{x, y};
+            counts.total_flora += grid.flora(pos);
+            counts.water_tiles += grid.is_water(pos) ? 1u : 0u;
+            counts.edible_tiles += grid.flora(pos) >= sim::WorldGrid::MIN_HARVESTABLE_FLORA ? 1u
+                                                                                             : 0u;
+            counts.settled_tiles += grid.settlement_owner(pos).is_valid() ? 1u : 0u;
+            counts.structure_tiles += grid.tile_structure(pos) != sim::StructureKind::None ? 1u
+                                                                                            : 0u;
+        }
+    }
+    return counts;
+}
+
+void check_summaries_match_recount(const sim::WorldGrid& grid) {
+    for (std::int32_t cy{0}; cy < grid.chunks_y(); ++cy) {
+        for (std::int32_t cx{0}; cx < grid.chunks_x(); ++cx) {
+            const sim::ChunkCoord chunk{cx, cy};
+            const ChunkCounts counts{count_chunk(grid, chunk)};
+            const sim::ChunkSummary& summary{grid.chunk_summary(chunk)};
+            CHECK(summary.water_tiles == counts.water_tiles);
+            CHECK(summary.edible_tiles == counts.edible_tiles);
+            CHECK(summary.settled_tiles == counts.settled_tiles);
+            CHECK(summary.structure_tiles == counts.structure_tiles);
+            // Incremental float updates sum in a different order than a recount.
+            CHECK(summary.total_flora == doctest::Approx(counts.total_flora).epsilon(1e-4));
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("B7a / P1-E: find_nearest_tile stops after the ring holding an adjacent hit") {
+    sim::WorldGrid grid{256, 256, false};
+    const sim::TileCoord origin{100, 100};
+    REQUIRE(grid.set_biome({101, 100}, sim::BiomeType::River));
+
+    std::int32_t calls{0};
+    const auto hit{grid.find_nearest_tile(origin, 64, [&](sim::TileCoord norm) noexcept {
+        ++calls;
+        return grid.is_water(norm);
+    })};
+    REQUIRE(hit.has_value());
+    CHECK(*hit == sim::TileCoord{101, 100});
+    CHECK(calls <= 9); // was 129 * 129 = 16,641
+    CHECK(grid.find_nearest_water(origin, 64) == sim::TileCoord{101, 100});
+
+    // A diagonal hit (distance^2 = 2) also ends the search after ring 1.
+    sim::WorldGrid diag{256, 256, false};
+    REQUIRE(diag.set_biome({99, 99}, sim::BiomeType::River));
+    calls = 0;
+    CHECK(diag.find_nearest_tile(origin, 64, [&](sim::TileCoord norm) noexcept {
+        ++calls;
+        return diag.is_water(norm);
+    }) == sim::TileCoord{99, 99});
+    CHECK(calls <= 9);
+}
+
+TEST_CASE("B7a / P1-E: find_nearest_tile keeps the full-scan tie-break across rings") {
+    sim::WorldGrid grid{64, 64, false};
+    const sim::TileCoord origin{20, 20};
+    // (3,3) sits in ring 3 at distance^2 18; (0,4) in ring 4 at 16 must still win.
+    REQUIRE(grid.set_mineral({23, 23}, sim::ResourceKind::Flint));
+    REQUIRE(grid.set_mineral({20, 24}, sim::ResourceKind::Flint));
+    CHECK(grid.find_nearest_mineral(origin, 10, sim::ResourceKind::Flint) ==
+          sim::TileCoord{20, 24});
+    // Equal distance^2: the smaller dy wins, then the smaller dx.
+    REQUIRE(grid.set_mineral({20, 16}, sim::ResourceKind::Flint));
+    CHECK(grid.find_nearest_mineral(origin, 10, sim::ResourceKind::Flint) ==
+          sim::TileCoord{20, 16});
+    REQUIRE(grid.set_mineral({16, 20}, sim::ResourceKind::Stone));
+    REQUIRE(grid.set_mineral({24, 20}, sim::ResourceKind::Stone));
+    CHECK(grid.find_nearest_mineral(origin, 10, sim::ResourceKind::Stone) ==
+          sim::TileCoord{16, 20});
+}
+
+TEST_CASE("B7a / P1-E: find_nearest_* match the full-square reference on seeded queries") {
+    for (const bool wrap : {false, true}) {
+        CAPTURE(wrap);
+        sim::WorldGrid grid{160, 128, wrap};
+        grid.generate_procedural(4242u);
+        std::mt19937_64 rng{7u};
+        // Strip some flora so harvested holes and chunks with no edible tiles exist.
+        for (std::int32_t i{0}; i < 6000; ++i) {
+            const sim::TileCoord pos{static_cast<std::int32_t>(rng() % 160u),
+                                     static_cast<std::int32_t>(rng() % 128u)};
+            (void)grid.harvest_flora(pos, 1.0f);
+        }
+        for (std::int32_t y{0}; y < 64; ++y) {
+            for (std::int32_t x{0}; x < 64; ++x) {
+                (void)grid.harvest_flora({x, y}, 1.0f);
+            }
+        }
+
+        for (std::int32_t q{0}; q < 1000; ++q) {
+            const sim::TileCoord origin{static_cast<std::int32_t>(rng() % 160u),
+                                        static_cast<std::int32_t>(rng() % 128u)};
+            const auto radius{static_cast<std::int32_t>(rng() % 70u)};
+            CAPTURE(q);
+            CAPTURE(origin.x);
+            CAPTURE(origin.y);
+            CAPTURE(radius);
+            switch (q % 7) {
+            case 0:
+                CHECK(grid.find_nearest_water(origin, radius) ==
+                      brute_force_nearest(grid, origin, radius,
+                                          [&](sim::TileCoord p) { return grid.is_water(p); }));
+                break;
+            case 1:
+                CHECK(grid.find_nearest_flora(origin, radius) ==
+                      brute_force_nearest(grid, origin, radius, [&](sim::TileCoord p) {
+                          return grid.flora(p) >= sim::WorldGrid::MIN_HARVESTABLE_FLORA;
+                      }));
+                break;
+            case 2:
+                CHECK(grid.find_nearest_flora(origin, radius, 0.01f) ==
+                      brute_force_nearest(grid, origin, radius, [&](sim::TileCoord p) {
+                          return grid.flora(p) >= 0.01f;
+                      }));
+                break;
+            case 3:
+                CHECK(grid.find_nearest_forest_flora(origin, radius) ==
+                      brute_force_nearest(grid, origin, radius, [&](sim::TileCoord p) {
+                          return grid.biome(p) == sim::BiomeType::Forest &&
+                                 grid.flora(p) >= sim::WorldGrid::MIN_HARVESTABLE_FLORA;
+                      }));
+                break;
+            case 4:
+                CHECK(grid.find_nearest_mineral(origin, radius, sim::ResourceKind::Flint) ==
+                      brute_force_nearest(grid, origin, radius, [&](sim::TileCoord p) {
+                          return grid.mineral(p) == sim::ResourceKind::Flint;
+                      }));
+                break;
+            case 5:
+                CHECK(grid.find_nearest_mineral(origin, radius, sim::ResourceKind::Stone) ==
+                      brute_force_nearest(grid, origin, radius, [&](sim::TileCoord p) {
+                          return grid.mineral(p) == sim::ResourceKind::Stone;
+                      }));
+                break;
+            default:
+                CHECK(grid.find_nearest_clay_source(origin, radius) ==
+                      brute_force_nearest(grid, origin, radius, [&](sim::TileCoord p) {
+                          return grid.mineral(p) == sim::ResourceKind::Clay ||
+                                 (grid.is_walkable(p) && !grid.is_water(p) &&
+                                  grid.has_adjacent_water(p));
+                      }));
+                break;
+            }
+        }
+    }
+}
+
+TEST_CASE("B7a / P1-E: find_nearest_water skips a search window with no water chunks") {
+    sim::WorldGrid grid{256, 256, false};
+    REQUIRE(grid.set_biome({250, 250}, sim::BiomeType::River));
+    CHECK_FALSE(grid.find_nearest_water({20, 20}, 64).has_value());
+    CHECK(grid.find_nearest_water({200, 200}, 64) == sim::TileCoord{250, 250});
+    // The window reaches the far chunk across the wrap_x seam.
+    sim::WorldGrid cyl{256, 64, true};
+    REQUIRE(cyl.set_biome({250, 10}, sim::BiomeType::River));
+    CHECK(cyl.find_nearest_water({5, 10}, 16) == sim::TileCoord{250, 10});
+}
+
+TEST_CASE("B7a / P1-F: harvest_flora updates the chunk summary by exactly the yield") {
+    sim::WorldGrid grid{64, 64, false};
+    const sim::TileCoord pos{10, 10};
+    const sim::ChunkCoord chunk{grid.tile_to_chunk(pos)};
+    const float before{grid.chunk_summary(chunk).total_flora};
+    const std::uint16_t edible_before{grid.chunk_summary(chunk).edible_tiles};
+
+    const float yield{grid.harvest_flora(pos, 0.01f)};
+    REQUIRE(yield == 0.01f);
+    CHECK(grid.chunk_summary(chunk).total_flora == before - yield);
+    CHECK(grid.chunk_summary(chunk).edible_tiles == edible_before);
+
+    // Crossing MIN_HARVESTABLE_FLORA drops the tile from edible_tiles.
+    (void)grid.harvest_flora(pos, 1.0f);
+    CHECK(grid.chunk_summary(chunk).edible_tiles == edible_before - 1u);
+}
+
+TEST_CASE("B7a / P1-F: incremental chunk summaries equal a recount after 10,000 edits") {
+    for (const bool wrap : {false, true}) {
+        CAPTURE(wrap);
+        sim::WorldGrid grid{160, 96, wrap};
+        grid.generate_procedural(99u);
+        std::mt19937_64 rng{1234u};
+        for (std::int32_t i{0}; i < 10000; ++i) {
+            const sim::TileCoord pos{static_cast<std::int32_t>(rng() % 160u),
+                                     static_cast<std::int32_t>(rng() % 96u)};
+            switch (rng() % 3u) {
+            case 0:
+                (void)grid.harvest_flora(pos, static_cast<float>(rng() % 100u) / 200.0f);
+                break;
+            case 1: {
+                const bool clear{rng() % 3u == 0u};
+                const sim::SettlementId owner{
+                    clear ? sim::SettlementId{}
+                          : sim::SettlementId{static_cast<std::uint32_t>(rng() % 4u), 1u}};
+                REQUIRE(grid.set_settlement_owner(pos, owner));
+                break;
+            }
+            default: {
+                const auto kind{static_cast<sim::StructureKind>(
+                    rng() % static_cast<std::uint64_t>(sim::StructureKind::Count))};
+                REQUIRE(grid.set_tile_structure(pos, kind));
+                break;
+            }
+            }
+        }
+        check_summaries_match_recount(grid);
+    }
 }
