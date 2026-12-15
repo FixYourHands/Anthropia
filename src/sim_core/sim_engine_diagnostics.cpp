@@ -58,6 +58,7 @@ void hash_person_core(Fnv1aHasher& h, const PersonStorage& people, std::size_t i
     h.add_f32(people.grief()[i]);
     h.add_enum(people.current_actions()[i]);
     h.add_u32(people.action_lock_ticks()[i]);
+    h.add_byte(people.detour_ticks()[i]);
     h.add_handle(people.band_ids()[i]);
     h.add_handle(people.settlement_ids()[i]);
     const NameTokens names{people.name_tokens(i)};

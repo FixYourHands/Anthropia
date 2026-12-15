@@ -48,6 +48,15 @@ struct ChunkSummary {
     bool dirty_render{true};
 };
 
+/// First step of a detour found by WorldGrid::step_toward_with_detour.
+struct DetourStep {
+    TileCoord next{};
+    /// Steps along the found path, the first one included.
+    std::int32_t path_length{0};
+    /// True if the path ends at the target, false if it ends at the reachable tile nearest it.
+    bool reaches_target{false};
+};
+
 /// Hybrid Flat-SoA terrain & ecology grid paired with 32x32 ChunkSummary caches.
 /// Flat SoA arrays keep tile ecology updates cache-contiguous, while ChunkSummary caches
 /// allow Utility AI and Macro LOD to inspect 32x32 regions in O(1) without full tile scans.
@@ -58,6 +67,8 @@ public:
     static constexpr std::int32_t DEFAULT_HEIGHT{256};
     static constexpr float FLORA_REGROWTH_PER_HOUR{0.015f};
     static constexpr float MIN_HARVESTABLE_FLORA{0.05f};
+    /// Half-width of the square window step_toward_with_detour searches.
+    static constexpr std::int32_t DETOUR_RADIUS{16};
 
     explicit WorldGrid(std::int32_t width = DEFAULT_WIDTH,
                        std::int32_t height = DEFAULT_HEIGHT,
@@ -101,6 +112,13 @@ public:
 
     /// Returns a walkable 1-tile step toward target, or nullopt if at target or blocked.
     [[nodiscard]] std::optional<TileCoord> step_toward(TileCoord from, TileCoord to) const noexcept;
+
+    /// Breadth-first search over the walkable tiles within DETOUR_RADIUS of `from` (8-connected,
+    /// fixed neighbour order, no heap). Returns the first step of the shortest path to `to`, or,
+    /// if `to` is out of the window or unreachable, to the reachable tile nearest `to` (fewest
+    /// steps on ties). Returns nullopt if no reachable tile is nearer `to` than `from` is.
+    [[nodiscard]] std::optional<DetourStep> step_toward_with_detour(TileCoord from,
+                                                                    TileCoord to) const noexcept;
 
     /// Returns a walkable 1-tile step away from threat, or nullopt if completely boxed in.
     [[nodiscard]] std::optional<TileCoord> step_away(TileCoord from,

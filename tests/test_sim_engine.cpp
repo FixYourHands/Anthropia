@@ -449,3 +449,155 @@ TEST_CASE("B4 / P1-I: SeekShelter counts as a threat response") {
     CHECK(engine.people().current_actions()[idx] == sim::ActionId::SeekShelter);
     CHECK(engine.people().action_lock_ticks()[idx] == 11u);
 }
+
+namespace {
+
+struct TileRect {
+    sim::TileCoord lo{};
+    sim::TileCoord hi{};
+
+    [[nodiscard]] bool contains(sim::TileCoord t) const noexcept {
+        return t.x >= lo.x && t.x <= hi.x && t.y >= lo.y && t.y <= hi.y;
+    }
+};
+
+/// Paints the whole map River (water everywhere, no flora) except `forest`, which becomes
+/// Forest. Painting River first would zero the generated flora, so the patch is skipped.
+[[nodiscard]] sim::SimEngine make_river_engine(std::uint64_t seed, std::int32_t size,
+                                               TileRect forest = {{-1, -1}, {-1, -1}}) {
+    sim::SimEngine engine{sim::SimConfig{seed, size, size, false, 0.25f}};
+    for (std::int32_t y{0}; y < size; ++y) {
+        for (std::int32_t x{0}; x < size; ++x) {
+            const sim::TileCoord t{x, y};
+            (void)engine.world_mut().set_biome(
+                t, forest.contains(t) ? sim::BiomeType::Forest : sim::BiomeType::River);
+        }
+    }
+    return engine;
+}
+
+/// Counts the tiles in a rectangle that carry harvestable flora.
+[[nodiscard]] std::size_t edible_tiles(const sim::SimEngine& engine, TileRect rect) {
+    std::size_t edible{0u};
+    for (std::int32_t y{rect.lo.y}; y <= rect.hi.y; ++y) {
+        for (std::int32_t x{rect.lo.x}; x <= rect.hi.x; ++x) {
+            if (engine.world().flora(sim::TileCoord{x, y}) >=
+                sim::WorldGrid::MIN_HARVESTABLE_FLORA) {
+                ++edible;
+            }
+        }
+    }
+    return edible;
+}
+
+void paint_ocean_rect(sim::SimEngine& engine, sim::TileCoord lo, sim::TileCoord hi) {
+    for (std::int32_t y{lo.y}; y <= hi.y; ++y) {
+        for (std::int32_t x{lo.x}; x <= hi.x; ++x) {
+            (void)engine.world_mut().set_biome(sim::TileCoord{x, y}, sim::BiomeType::Ocean);
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("B5 / P1-J: a hungry agent next to water but far from food does not starve in place") {
+    // All River: water everywhere, no flora anywhere. The old scorer gave Migrate 0.02 because
+    // water was nearby, so a lonely agent "socialized" on the spot until it starved.
+    sim::SimEngine engine{make_river_engine(5101u, 64)};
+    const sim::TileCoord start{30, 32};
+    const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{
+        start, sim::CognitiveType::ENFJ, sim::BiologicalSex::Female, 25.0f, 0.0f})};
+    REQUIRE(engine.people_mut().set_hunger(pid, 0.8f));
+    REQUIRE(engine.people_mut().set_social_need(pid, 0.9f));
+
+    bool moved{false};
+    bool socialized_alone{false};
+    for (std::uint32_t t{0}; t < 300u && engine.people().is_alive(pid); ++t) {
+        engine.step(1u);
+        if (const auto idx{engine.people().dense_index(pid)}; idx.has_value()) {
+            moved = moved || engine.people().positions()[*idx] != start;
+            socialized_alone = socialized_alone ||
+                               engine.people().current_actions()[*idx] == sim::ActionId::Socialize;
+        }
+    }
+    sim_test::check_invariants(engine);
+    CHECK(moved);
+    CHECK_FALSE(socialized_alone);
+}
+
+TEST_CASE("B5 / P1-K: an agent walks around a U-shaped Ocean wall to reach food") {
+    // The wall opens west; the agent starts inside the U and the only food is east of it.
+    const TileRect food{{39, 31}, {41, 33}};
+    sim::SimEngine engine{make_river_engine(5102u, 64, food)};
+    REQUIRE(edible_tiles(engine, food) > 0u);
+    paint_ocean_rect(engine, {34, 26}, {34, 38}); // base
+    paint_ocean_rect(engine, {24, 26}, {34, 26}); // north arm
+    paint_ocean_rect(engine, {24, 38}, {34, 38}); // south arm
+
+    const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{
+        {30, 32}, sim::CognitiveType::ISTJ, sim::BiologicalSex::Male, 25.0f, 0.0f})};
+    REQUIRE(engine.people_mut().set_hunger(pid, 0.55f));
+
+    bool ate{false};
+    float last_hunger{0.55f};
+    for (std::uint32_t t{0}; t < 200u && engine.people().is_alive(pid); ++t) {
+        engine.step(1u);
+        if (const auto idx{engine.people().dense_index(pid)}; idx.has_value()) {
+            const float hunger{engine.people().hunger()[*idx]};
+            ate = ate || hunger < last_hunger;
+            last_hunger = hunger;
+        }
+    }
+    sim_test::check_invariants(engine);
+    CHECK(engine.people().is_alive(pid));
+    CHECK(ate);
+}
+
+TEST_CASE("B5 / Hunt with no prey retries the flora search at the wide radius") {
+    const TileRect food{{98, 28}, {102, 32}};
+    sim::SimEngine engine{make_river_engine(5103u, 128, food)};
+    REQUIRE(edible_tiles(engine, food) > 0u);
+    const sim::TileCoord start{60, 30};
+    const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{
+        start, sim::CognitiveType::ISTP, sim::BiologicalSex::Male, 25.0f, 0.0f})};
+    REQUIRE(engine.people_mut().set_action(pid, sim::ActionId::Hunt, 10u));
+
+    engine.step(1u);
+
+    const std::size_t idx{*engine.people().dense_index(pid)};
+    CHECK(engine.people().positions()[idx].x == start.x + 1);
+}
+
+TEST_CASE("B5 / P1-K: an unreachable target drops the lock and records PathBlocked") {
+    // Food on an island ringed by Ocean two tiles thick; water everywhere else.
+    const TileRect island{{39, 31}, {41, 33}};
+    sim::SimEngine engine{make_river_engine(5104u, 64, island)};
+    REQUIRE(edible_tiles(engine, island) > 0u);
+    for (std::int32_t y{29}; y <= 35; ++y) {
+        for (std::int32_t x{37}; x <= 43; ++x) {
+            if (!island.contains({x, y})) {
+                (void)engine.world_mut().set_biome({x, y}, sim::BiomeType::Ocean);
+            }
+        }
+    }
+    const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{
+        {30, 32}, sim::CognitiveType::ISTJ, sim::BiologicalSex::Male, 25.0f, 0.0f})};
+    REQUIRE(engine.people_mut().set_hunger(pid, 0.6f));
+    REQUIRE(engine.people_mut().set_action(pid, sim::ActionId::Forage, 40u));
+
+    bool blocked{false};
+    for (std::uint32_t t{0}; t < 30u && !blocked; ++t) {
+        engine.step(1u);
+        const std::size_t idx{*engine.people().dense_index(pid)};
+        const sim::MemoryEntry* newest{engine.people().memories()[idx].recent(0)};
+        blocked = newest != nullptr && newest->kind == sim::MemoryKind::PathBlocked;
+        if (blocked) {
+            CHECK(island.contains(newest->location));
+            // The 40-tick lock was dropped long before it ran out.
+            CHECK(engine.people().action_lock_ticks()[idx] == 0u);
+            CHECK(engine.people().detour_ticks()[idx] == 0u);
+        }
+    }
+    CHECK(blocked);
+    sim_test::check_invariants(engine);
+}

@@ -174,3 +174,64 @@ TEST_CASE("spawn_offspring blends parents cleanly and falls back safely if paren
     const sim::PersonId orphan{store.spawn_offspring(mom, dad, sim::TileCoord{2, 2}, rng)};
     CHECK(store.is_alive(orphan));
 }
+
+TEST_CASE("B5 / P1-J: Socialize needs company and Migrate tracks the missing resource") {
+    std::mt19937_64 rng{5201u};
+    sim::PersonStorage store{};
+    const sim::PersonId pid{
+        store.spawn({sim::TileCoord{10, 10}, sim::CognitiveType::ENFJ, sim::BiologicalSex::Female,
+                     25.0f, 0.0f},
+                    rng)};
+    const std::size_t idx{*store.dense_index(pid)};
+    REQUIRE(store.set_social_need(pid, 1.0f));
+    REQUIRE(store.set_hunger(pid, 0.8f));
+    REQUIRE(store.set_thirst(pid, 0.0f));
+
+    // Hungry, water nearby, no food: Migrate must outrank lonely Socialize.
+    const sim::ActionId alone{store.evaluate_utility_action(idx, false, false, true, false, false,
+                                                            false, false, true, false)};
+    CHECK(alone == sim::ActionId::Migrate);
+
+    // With company and nothing urgent, Socialize is available again.
+    REQUIRE(store.set_hunger(pid, 0.0f));
+    const sim::ActionId together{store.evaluate_utility_action(idx, false, true, true, true,
+                                                               false, false, false, true, true)};
+    CHECK(together == sim::ActionId::Socialize);
+}
+
+TEST_CASE("B5 / P1-K: a PathBlocked memory makes the agent drop the blocked action") {
+    std::mt19937_64 rng{5202u};
+    sim::PersonStorage store{};
+    const sim::PersonId pid{
+        store.spawn({sim::TileCoord{10, 10}, sim::CognitiveType::ISTJ, sim::BiologicalSex::Male,
+                     25.0f, 0.0f},
+                    rng)};
+    const std::size_t idx{*store.dense_index(pid)};
+    REQUIRE(store.set_hunger(pid, 0.8f));
+    REQUIRE(store.set_action(pid, sim::ActionId::Forage, 0u));
+    REQUIRE(store.evaluate_utility_action(idx, false, true, true, false) ==
+            sim::ActionId::Forage);
+
+    REQUIRE(store.record_memory(pid, sim::MemoryEntry{1u, sim::PersonId{}, sim::TileCoord{20, 10},
+                                                      1.0f, sim::MemoryKind::PathBlocked}));
+    const sim::ActionId replanned{store.evaluate_utility_action(idx, false, true, true, false)};
+    CHECK(replanned != sim::ActionId::Forage);
+    CHECK(replanned != sim::ActionId::Hunt);
+    CHECK(replanned == sim::ActionId::Migrate);
+}
+
+TEST_CASE("B5: the detour column follows swap-and-pop") {
+    std::mt19937_64 rng{5203u};
+    sim::PersonStorage store{};
+    const sim::PersonId a{store.spawn({sim::TileCoord{1, 1}, sim::CognitiveType::INTP}, rng)};
+    const sim::PersonId b{store.spawn({sim::TileCoord{2, 2}, sim::CognitiveType::ESFP}, rng)};
+    const sim::PersonId c{store.spawn({sim::TileCoord{3, 3}, sim::CognitiveType::INFJ}, rng)};
+    REQUIRE(store.set_detour_ticks(a, 4u));
+    REQUIRE(store.set_detour_ticks(c, 9u));
+    CHECK(store.detour_ticks()[*store.dense_index(b)] == 0u);
+
+    REQUIRE(store.despawn(a));
+    CHECK_FALSE(store.set_detour_ticks(a, 1u));
+    CHECK(store.detour_ticks()[*store.dense_index(c)] == 9u);
+    CHECK(store.detour_ticks()[*store.dense_index(b)] == 0u);
+}

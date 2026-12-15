@@ -91,6 +91,8 @@ constexpr std::array<TraitGroupItem, 4> MORAL_TRAITS{{
         return "HelpedBy";
     case MemoryKind::LearnedSkill:
         return "LearnedSkill";
+    case MemoryKind::PathBlocked:
+        return "PathBlocked";
     }
     return "Unknown";
 }

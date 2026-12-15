@@ -50,6 +50,7 @@ void PersonStorage::reserve(std::size_t capacity) {
     m_grief.reserve(capacity);
     m_current_actions.reserve(capacity);
     m_action_lock_ticks.reserve(capacity);
+    m_detour_ticks.reserve(capacity);
     m_memories.reserve(capacity);
     m_knowledge.reserve(capacity);
 }
@@ -94,6 +95,7 @@ PersonId PersonStorage::push_person(TileCoord pos, CognitiveType type, Biologica
 
     m_current_actions.push_back(ActionId::Rest);
     m_action_lock_ticks.push_back(0u);
+    m_detour_ticks.push_back(0u);
     m_memories.emplace_back();
     m_knowledge.push_back(std::move(initial_knowledge));
 
@@ -242,6 +244,7 @@ bool PersonStorage::despawn(PersonId id) noexcept {
 
     swap_and_pop_at(m_current_actions, r, s);
     swap_and_pop_at(m_action_lock_ticks, r, s);
+    swap_and_pop_at(m_detour_ticks, r, s);
     swap_and_pop_at(m_memories, r, s);
     swap_and_pop_at(m_knowledge, r, s);
 
@@ -280,6 +283,7 @@ void PersonStorage::clear() noexcept {
     m_grief.clear();
     m_current_actions.clear();
     m_action_lock_ticks.clear();
+    m_detour_ticks.clear();
     m_memories.clear();
     m_knowledge.clear();
 }
@@ -399,13 +403,21 @@ ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool thre
                                                 bool can_teach_nearby,
                                                 bool can_farm_nearby,
                                                 bool can_gather_material_nearby,
-                                                bool can_build_now) const noexcept {
+                                                bool can_build_now,
+                                                bool has_company) const noexcept {
     std::array<float, TRAIT_COUNT> traits{};
     effective_traits(dense_idx, traits);
 
     const CognitiveType cog_type{m_cognitive_types[dense_idx]};
     const bool gripped{has_flag(m_flags[dense_idx], PersonFlag::InInferiorGrip)};
     const ActionId prev_action{m_current_actions[dense_idx]};
+    const MemoryEntry* newest{m_memories[dense_idx].recent(0)};
+    const bool path_blocked{newest != nullptr && newest->kind == MemoryKind::PathBlocked};
+    // The resource a blocked action was after is out of reach, so it does not count as nearby.
+    const bool food_reachable{
+        food_nearby &&
+        !(path_blocked && (prev_action == ActionId::Forage || prev_action == ActionId::Hunt))};
+    const bool water_reachable{water_nearby && !(path_blocked && prev_action == ActionId::Drink)};
 
     const float hunger_val{m_hunger[dense_idx]};
     const float thirst_val{m_thirst[dense_idx]};
@@ -430,17 +442,17 @@ ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool thre
         switch (candidate) {
         case ActionId::Drink:
             urgency = quadratic_urgency(thirst_val);
-            context = water_nearby ? 1.0f : 0.0f;
+            context = water_reachable ? 1.0f : 0.0f;
             break;
         case ActionId::Forage:
             urgency = quadratic_urgency(hunger_val);
-            context = food_nearby ? 1.0f : 0.0f;
+            context = food_reachable ? 1.0f : 0.0f;
             knowledge_gate = 0.80f + (0.20f * clamp_unit(kmap.xp(KnowledgeDomain::Foraging) /
                                                          KNOWLEDGE_LV2_XP));
             break;
         case ActionId::Hunt:
             urgency = std::max(quadratic_urgency(hunger_val), 0.12f * calm);
-            context = food_nearby ? 0.8f : 0.0f;
+            context = food_reachable ? 0.8f : 0.0f;
             knowledge_gate =
                 kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.45f;
             break;
@@ -488,6 +500,7 @@ ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool thre
             break;
         case ActionId::Socialize:
             urgency = quadratic_urgency(social_val);
+            context = has_company ? 1.0f : 0.0f;
             break;
         case ActionId::ShareFood:
             urgency = (hunger_val < 0.35f && food_nearby) ? 0.20f : 0.0f;
@@ -497,7 +510,8 @@ ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool thre
             knowledge_gate = can_teach_nearby ? 1.0f : 0.0f;
             break;
         case ActionId::Migrate:
-            urgency = (!food_nearby && !water_nearby) ? 0.45f : 0.02f;
+            urgency = std::max({food_reachable ? 0.0f : quadratic_urgency(hunger_val),
+                                water_reachable ? 0.0f : quadratic_urgency(thirst_val), 0.02f});
             break;
         case ActionId::Farm:
             urgency = can_farm_nearby ? std::max(hunger_val * 0.6f, 0.22f * calm) : 0.0f;
@@ -518,8 +532,13 @@ ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool thre
             break;
         }
 
+        const bool blocked_action{path_blocked && candidate == prev_action};
+        if (blocked_action) {
+            context *= 0.25f;
+        }
         const float score{score_utility_action(candidate, urgency, traits, cog_type, gripped,
-                                               context, knowledge_gate, candidate == prev_action,
+                                               context, knowledge_gate,
+                                               candidate == prev_action && !blocked_action,
                                                mem_threat)};
         if (score > best_score) {
             best_score = score;
@@ -743,6 +762,15 @@ bool PersonStorage::set_action(PersonId id, ActionId action, std::uint16_t lock_
     }
     m_current_actions[*idx] = action;
     m_action_lock_ticks[*idx] = lock_ticks;
+    return true;
+}
+
+bool PersonStorage::set_detour_ticks(PersonId id, std::uint8_t ticks) noexcept {
+    const auto idx{dense_index(id)};
+    if (!idx.has_value()) {
+        return false;
+    }
+    m_detour_ticks[*idx] = ticks;
     return true;
 }
 

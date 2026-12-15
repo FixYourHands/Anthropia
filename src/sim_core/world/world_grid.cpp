@@ -389,6 +389,90 @@ std::optional<TileCoord> WorldGrid::step_toward(TileCoord from, TileCoord to) co
     return std::nullopt;
 }
 
+std::optional<DetourStep> WorldGrid::step_toward_with_detour(TileCoord from,
+                                                             TileCoord to) const noexcept {
+    constexpr std::int32_t R{DETOUR_RADIUS};
+    constexpr std::int32_t SIDE{(2 * R) + 1};
+    constexpr std::size_t CELLS{static_cast<std::size_t>(SIDE * SIDE)};
+    constexpr std::uint16_t UNSEEN{0xFFFFu};
+    constexpr std::uint16_t BLOCKED{0xFFFEu};
+    constexpr std::array<TileCoord, 8> NEIGHBOURS{
+        TileCoord{1, 0}, TileCoord{-1, 0}, TileCoord{0, 1},  TileCoord{0, -1},
+        TileCoord{1, 1}, TileCoord{-1, 1}, TileCoord{1, -1}, TileCoord{-1, -1},
+    };
+    static_assert(CELLS < BLOCKED, "detour window must fit 16-bit cell indices");
+
+    const auto origin{normalize_coord(from)};
+    if (!origin.has_value()) {
+        return std::nullopt;
+    }
+    const TileCoord goal{shortest_delta(*origin, to)};
+    const auto goal_dist{[goal](std::int32_t x, std::int32_t y) {
+        return std::max(std::abs(goal.x - x), std::abs(goal.y - y));
+    }};
+    const auto cell_of{[](std::int32_t x, std::int32_t y) {
+        return static_cast<std::uint16_t>(((y + R) * SIDE) + (x + R));
+    }};
+
+    std::array<std::uint16_t, CELLS> parent{};
+    std::array<std::uint16_t, CELLS> queue{};
+    parent.fill(UNSEEN);
+    const std::uint16_t start{cell_of(0, 0)};
+    parent[start] = start;
+    queue[0] = start;
+    std::size_t head{0u};
+    std::size_t tail{1u};
+    std::uint16_t best{start};
+    std::int32_t best_dist{goal_dist(0, 0)};
+
+    while (head < tail && best_dist > 0) {
+        const std::uint16_t cell{queue[head++]};
+        const std::int32_t cx{(static_cast<std::int32_t>(cell) % SIDE) - R};
+        const std::int32_t cy{(static_cast<std::int32_t>(cell) / SIDE) - R};
+        for (const TileCoord step : NEIGHBOURS) {
+            const std::int32_t nx{cx + step.x};
+            const std::int32_t ny{cy + step.y};
+            if (std::abs(nx) > R || std::abs(ny) > R) {
+                continue;
+            }
+            const std::uint16_t n{cell_of(nx, ny)};
+            if (parent[n] != UNSEEN) {
+                continue;
+            }
+            if (!is_walkable(TileCoord{origin->x + nx, origin->y + ny})) {
+                parent[n] = BLOCKED;
+                continue;
+            }
+            parent[n] = cell;
+            queue[tail++] = n;
+            if (const std::int32_t d{goal_dist(nx, ny)}; d < best_dist) {
+                best_dist = d;
+                best = n;
+                if (d == 0) {
+                    break;
+                }
+            }
+        }
+    }
+
+    if (best == start) {
+        return std::nullopt;
+    }
+    std::int32_t length{1};
+    std::uint16_t first{best};
+    while (parent[first] != start) {
+        first = parent[first];
+        ++length;
+    }
+    const std::int32_t fx{(static_cast<std::int32_t>(first) % SIDE) - R};
+    const std::int32_t fy{(static_cast<std::int32_t>(first) / SIDE) - R};
+    const auto next{normalize_coord(TileCoord{origin->x + fx, origin->y + fy})};
+    if (!next.has_value()) {
+        return std::nullopt;
+    }
+    return DetourStep{*next, length, best_dist == 0};
+}
+
 std::optional<TileCoord> WorldGrid::step_away(TileCoord from, TileCoord threat) const noexcept {
     const TileCoord away{shortest_delta(threat, from)};
     const std::int32_t sx{away.x > 0 ? 1 : (away.x < 0 ? -1 : 0)};

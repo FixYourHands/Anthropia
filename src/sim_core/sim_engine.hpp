@@ -145,6 +145,11 @@ private:
     [[nodiscard]] NearbyWildlife scan_nearby_wildlife(TileCoord pos,
                                                         std::int32_t max_radius);
     void execute_person_action(std::size_t dense_idx, const NearbyWildlife& nearby);
+    /// Moves a person one tile toward target. Takes a greedy step unless the person is following
+    /// a detour; when the greedy step is blocked, follows WorldGrid::step_toward_with_detour.
+    /// If no reachable tile is nearer the target, drops the action lock and records a
+    /// PathBlocked memory at the target. Returns true if the person moved.
+    bool step_person_toward(std::size_t dense_idx, TileCoord target);
     [[nodiscard]] bool has_teachable_peer(std::size_t teacher_idx) const noexcept;
     void perform_experiment(std::size_t dense_idx);
     void perform_teach(std::size_t teacher_idx);

@@ -136,3 +136,89 @@ TEST_CASE("WorldGrid tracks settlement territory, structures, fertility decay, a
     CHECK(grid.is_territory_clear(center, 6));
     CHECK(grid.tile_structure(center) == sim::StructureKind::None);
 }
+
+namespace {
+
+void paint_ocean(sim::WorldGrid& grid, sim::TileCoord lo, sim::TileCoord hi) {
+    for (std::int32_t y{lo.y}; y <= hi.y; ++y) {
+        for (std::int32_t x{lo.x}; x <= hi.x; ++x) {
+            REQUIRE(grid.set_biome(sim::TileCoord{x, y}, sim::BiomeType::Ocean));
+        }
+    }
+}
+
+/// Follows step_toward_with_detour from `from` and returns the tile it ends on.
+[[nodiscard]] sim::TileCoord follow_detour(const sim::WorldGrid& grid, sim::TileCoord from,
+                                           sim::TileCoord to, std::int32_t max_steps) {
+    sim::TileCoord pos{from};
+    for (std::int32_t i{0}; i < max_steps && pos != to; ++i) {
+        const auto step{grid.step_toward_with_detour(pos, to)};
+        if (!step.has_value()) {
+            break;
+        }
+        REQUIRE(grid.is_walkable(step->next));
+        REQUIRE(grid.chebyshev_distance(pos, step->next) == 1);
+        pos = step->next;
+    }
+    return pos;
+}
+
+} // namespace
+
+TEST_CASE("B5 / P1-K: step_toward_with_detour leaves a U-shaped pocket greedy steps stick in") {
+    sim::WorldGrid grid{64, 64, false};
+    paint_ocean(grid, {34, 26}, {34, 38}); // base
+    paint_ocean(grid, {24, 26}, {34, 26}); // north arm
+    paint_ocean(grid, {24, 38}, {34, 38}); // south arm
+    const sim::TileCoord pocket{33, 32};
+    const sim::TileCoord target{40, 32};
+
+    CHECK_FALSE(grid.step_toward(pocket, target).has_value());
+
+    const auto first{grid.step_toward_with_detour(pocket, target)};
+    REQUIRE(first.has_value());
+    CHECK(first->reaches_target);
+    // Out of the opening at x = 23, around an arm, and back east: much longer than 7.
+    CHECK(first->path_length > 20);
+    CHECK(follow_detour(grid, pocket, target, first->path_length) == target);
+}
+
+TEST_CASE("B5 / step_toward_with_detour takes the direct step in open terrain") {
+    const sim::WorldGrid grid{64, 64, false};
+    const auto step{grid.step_toward_with_detour({10, 10}, {20, 10})};
+    REQUIRE(step.has_value());
+    CHECK(step->path_length == 10);
+    CHECK(step->reaches_target);
+    CHECK(grid.chebyshev_distance(step->next, {20, 10}) == 9);
+    CHECK_FALSE(grid.step_toward_with_detour({10, 10}, {10, 10}).has_value());
+}
+
+TEST_CASE("B5 / step_toward_with_detour reports no progress toward an unreachable target") {
+    sim::WorldGrid grid{64, 64, false};
+    // A walled island: the target at (40,32) is ringed by Ocean two tiles thick.
+    paint_ocean(grid, {37, 29}, {43, 35});
+    for (std::int32_t y{30}; y <= 34; ++y) {
+        for (std::int32_t x{38}; x <= 42; ++x) {
+            if (x == 38 || x == 42 || y == 30 || y == 34) {
+                continue;
+            }
+            REQUIRE(grid.set_biome({x, y}, sim::BiomeType::Forest));
+        }
+    }
+
+    // From afar it still closes in on the nearest reachable shore tile...
+    const auto approach{grid.step_toward_with_detour({20, 32}, {40, 32})};
+    REQUIRE(approach.has_value());
+    CHECK_FALSE(approach->reaches_target);
+    // ...and on that shore there is nowhere nearer to go.
+    CHECK_FALSE(grid.step_toward_with_detour({36, 32}, {40, 32}).has_value());
+}
+
+TEST_CASE("B5 / step_toward_with_detour crosses the wrap_x seam") {
+    sim::WorldGrid grid{64, 64, true};
+    paint_ocean(grid, {0, 0}, {0, 20}); // a wall on x = 0 with a gap below y = 20
+    const auto step{grid.step_toward_with_detour({2, 10}, {62, 10})};
+    REQUIRE(step.has_value());
+    CHECK(step->reaches_target);
+    CHECK(follow_detour(grid, {2, 10}, {62, 10}, step->path_length) == sim::TileCoord{62, 10});
+}

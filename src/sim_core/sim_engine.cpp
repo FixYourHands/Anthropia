@@ -454,7 +454,7 @@ void SimEngine::step_people() {
             }
             const ActionId chosen{m_people.evaluate_utility_action(
                 i, threat_nearby, food_nearby, water_nearby, has_company || has_hut, can_teach,
-                can_farm, can_gather, can_build_now)};
+                can_farm, can_gather, can_build_now, has_company)};
             m_people.set_action(pid, chosen, ACTION_METADATA[to_index(chosen)].min_lock_ticks);
         }
 
@@ -499,14 +499,8 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
     const TileCoord pos{m_people.positions()[dense_idx]};
     const ActionId action{m_people.current_actions()[dense_idx]};
 
-    auto move_toward_opt{[this, pid, pos](std::optional<TileCoord> target) {
-        if (!target.has_value()) {
-            return false;
-        }
-        if (const auto next{m_world.step_toward(pos, *target)}; next.has_value()) {
-            return move_person(pid, *next);
-        }
-        return false;
+    auto move_toward_opt{[this, dense_idx](std::optional<TileCoord> target) {
+        return target.has_value() && step_person_toward(dense_idx, *target);
     }};
 
     switch (action) {
@@ -612,7 +606,11 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
             const float yielded{m_world.harvest_flora(pos, FORAGE_HARVEST_REQUEST)};
             m_people.relieve_hunger(pid, yielded * PersonStorage::FORAGE_HUNGER_PER_FLORA);
         } else {
-            (void)move_toward_opt(m_world.find_nearest_flora(pos, LOCAL_SEARCH_RADIUS));
+            auto flora{m_world.find_nearest_flora(pos, LOCAL_SEARCH_RADIUS)};
+            if (!flora.has_value()) {
+                flora = m_world.find_nearest_flora(pos, WIDE_SEARCH_RADIUS);
+            }
+            (void)move_toward_opt(flora);
         }
         break;
     case ActionId::Rest: {
@@ -781,6 +779,36 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
     case ActionId::Count:
         break;
     }
+}
+
+bool SimEngine::step_person_toward(std::size_t dense_idx, TileCoord target) {
+    const PersonId pid{m_people.ids()[dense_idx]};
+    const TileCoord pos{m_people.positions()[dense_idx]};
+    const std::int32_t dist{m_world.chebyshev_distance(pos, target)};
+    if (dist == 0 || (dist == 1 && !m_world.is_walkable(target))) {
+        return false;
+    }
+    if (m_people.detour_ticks()[dense_idx] == 0u) {
+        if (const auto next{m_world.step_toward(pos, target)}; next.has_value()) {
+            return move_person(pid, *next);
+        }
+    }
+    if (const auto detour{m_world.step_toward_with_detour(pos, target)}; detour.has_value()) {
+        const std::int32_t remaining{std::clamp(detour->path_length - 1, 0, 255)};
+        (void)m_people.set_detour_ticks(pid, static_cast<std::uint8_t>(remaining));
+        return move_person(pid, detour->next);
+    }
+
+    // Nothing reachable is nearer the target: re-plan next tick and remember why.
+    (void)m_people.set_detour_ticks(pid, 0u);
+    (void)m_people.set_action(pid, m_people.current_actions()[dense_idx], 0u);
+    const MemoryEntry* newest{m_people.memories()[dense_idx].recent(0)};
+    if (newest == nullptr || newest->kind != MemoryKind::PathBlocked ||
+        newest->location != target) {
+        (void)m_people.record_memory(
+            pid, MemoryEntry{m_tick, PersonId{}, target, 1.0f, MemoryKind::PathBlocked});
+    }
+    return false;
 }
 
 void SimEngine::grant_xp_with_memory(PersonId pid, KnowledgeDomain domain, float delta_xp,
@@ -1271,8 +1299,8 @@ void SimEngine::perform_farm(std::size_t dense_idx) {
                     (void)m_people.relieve_hunger(pid, meal);
                 }
             }
-        } else if (const auto next{m_world.step_toward(pos, *ripe)}; next.has_value()) {
-            move_person(pid, *next);
+        } else {
+            (void)step_person_toward(dense_idx, *ripe);
         }
         return;
     }
@@ -1290,8 +1318,8 @@ void SimEngine::perform_farm(std::size_t dense_idx) {
                     grant_xp_with_memory(pid, KnowledgeDomain::Agriculture, 0.35f * m_delta_hours,
                                          *plot_tile);
                 }
-            } else if (const auto next{m_world.step_toward(pos, *plot_tile)}; next.has_value()) {
-                move_person(pid, *next);
+            } else {
+                (void)step_person_toward(dense_idx, *plot_tile);
             }
             return;
         }
@@ -1302,8 +1330,8 @@ void SimEngine::perform_farm(std::size_t dense_idx) {
             if (m_world.chebyshev_distance(pos, rec.pos) <= 1) {
                 grant_xp_with_memory(pid, KnowledgeDomain::Agriculture, 0.25f * m_delta_hours,
                                      rec.pos);
-            } else if (const auto next{m_world.step_toward(pos, rec.pos)}; next.has_value()) {
-                move_person(pid, *next);
+            } else {
+                (void)step_person_toward(dense_idx, rec.pos);
             }
             return;
         }
@@ -1380,8 +1408,8 @@ void SimEngine::perform_gather_material(std::size_t dense_idx) {
             }
             (void)m_settlements.deposit_resource(sid, target_res, gathered);
             grant_xp_with_memory(pid, xp_domain, 0.30f * m_delta_hours, *source);
-        } else if (const auto next{m_world.step_toward(pos, *source)}; next.has_value()) {
-            move_person(pid, *next);
+        } else {
+            (void)step_person_toward(dense_idx, *source);
         }
         return;
     }
@@ -1418,8 +1446,8 @@ void SimEngine::perform_settlement_build(std::size_t dense_idx) {
                                                        0.45f * m_delta_hours * lv_bonus);
             grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction,
                                  0.45f * m_delta_hours, *pending);
-        } else if (const auto next{m_world.step_toward(pos, *pending)}; next.has_value()) {
-            move_person(pid, *next);
+        } else {
+            (void)step_person_toward(dense_idx, *pending);
         }
         return;
     }

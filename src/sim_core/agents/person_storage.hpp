@@ -46,7 +46,9 @@ enum class MemoryKind : std::uint8_t {
     Starved,
     AttackedBy,
     HelpedBy,
-    LearnedSkill
+    LearnedSkill,
+    /// The agent could not get any nearer its target; `location` is the target.
+    PathBlocked
 };
 
 /// Fixed-size memory record stored inside each person's ring buffer.
@@ -207,13 +209,17 @@ public:
     void advance_aging(float delta_hours, std::mt19937_64& rng) noexcept;
 
     /// Evaluates candidate actions for one agent using local chunk context flags.
+    /// Socialize scores 0 without company. If the newest memory is PathBlocked, the previous
+    /// action lost its momentum and most of its context, and the resource it was after counts
+    /// as not nearby (so Migrate can win).
     [[nodiscard]] ActionId evaluate_utility_action(std::size_t dense_idx, bool threat_nearby,
                                                    bool food_nearby, bool water_nearby,
                                                    bool shelter_nearby,
                                                    bool can_teach_nearby = false,
                                                    bool can_farm_nearby = false,
                                                    bool can_gather_material_nearby = false,
-                                                   bool can_build_now = true) const noexcept;
+                                                   bool can_build_now = true,
+                                                   bool has_company = true) const noexcept;
 
     /// Computes an on-demand explanation for the UI inspector (never call in hot tick loops).
     [[nodiscard]] std::optional<DecisionExplanation> explain_decision(
@@ -252,6 +258,10 @@ public:
     }
     [[nodiscard]] std::span<const std::uint16_t> action_lock_ticks() const noexcept {
         return m_action_lock_ticks;
+    }
+    /// Steps left to follow a detour (WorldGrid::step_toward_with_detour) before greedy steps.
+    [[nodiscard]] std::span<const std::uint8_t> detour_ticks() const noexcept {
+        return m_detour_ticks;
     }
     [[nodiscard]] std::span<const MemoryRingBuffer> memories() const noexcept { return m_memories; }
     [[nodiscard]] std::span<const BandId> band_ids() const noexcept { return m_band_ids; }
@@ -303,6 +313,7 @@ public:
     bool set_anger(PersonId id, float value) noexcept;
     bool set_grief(PersonId id, float value) noexcept;
     bool set_action(PersonId id, ActionId action, std::uint16_t lock_ticks) noexcept;
+    bool set_detour_ticks(PersonId id, std::uint8_t ticks) noexcept;
     bool record_memory(PersonId id, const MemoryEntry& entry) noexcept;
     bool clear_threat_interrupt(PersonId id) noexcept;
     bool apply_damage(PersonId id, float amount) noexcept;
@@ -365,6 +376,7 @@ private:
     // Decision state, knowledge & short-term memory
     std::vector<ActionId> m_current_actions{};
     std::vector<std::uint16_t> m_action_lock_ticks{};
+    std::vector<std::uint8_t> m_detour_ticks{};
     std::vector<MemoryRingBuffer> m_memories{};
     std::vector<KnowledgeMap> m_knowledge{};
 };

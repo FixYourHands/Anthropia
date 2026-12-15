@@ -19,8 +19,8 @@ namespace {
 //
 // Goldens are pinned for libstdc++ only: std::uniform_*_distribution output differs between
 // standard libraries until the project-owned sim_random lands (audit P2-E, batch B14).
-constexpr std::uint64_t GOLDEN_SOAK_BASIC{14761159522539148149ull};
-constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{17941233023160037027ull};
+constexpr std::uint64_t GOLDEN_SOAK_BASIC{14965460805981080425ull};
+constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{1832855850613413433ull};
 
 constexpr std::uint64_t SOAK_SEED{99u};
 constexpr std::uint64_t SOAK_TICKS{2000u};
@@ -70,10 +70,12 @@ TEST_CASE("state_hash matches across engines and step granularity (BasicInstinct
     }
 
     CHECK(mismatches == 0u);
-    CHECK(single_steps.people().size() == 344u);
-    CHECK(single_steps.wildlife().size() == 104u);
-    CHECK(single_steps.bands().size() == 56u);
-    CHECK(single_steps.settlements().size() == 21u);
+    // End counts re-baselined in B5 (Migrate urgency, Socialize gate and detours: fewer people
+    // starve in place, so more survive and found settlements).
+    CHECK(single_steps.people().size() == 387u);
+    CHECK(single_steps.wildlife().size() == 96u);
+    CHECK(single_steps.bands().size() == 54u);
+    CHECK(single_steps.settlements().size() == 26u);
     check_golden(single_steps.state_hash(), GOLDEN_SOAK_BASIC);
 }
 
@@ -84,11 +86,11 @@ TEST_CASE("state_hash golden for the ZeroKnowledge soak") {
         engine.step(CHECKPOINT_TICKS * 4u);
         sim_test::check_invariants(engine);
     }
-    // End counts re-baselined in B4 (second prune and threat hysteresis change trajectories).
-    CHECK(engine.people().size() == 436u);
-    CHECK(engine.wildlife().size() == 235u);
+    // End counts re-baselined in B5 (Migrate urgency, Socialize gate and detours).
+    CHECK(engine.people().size() == 460u);
+    CHECK(engine.wildlife().size() == 213u);
     CHECK(engine.bands().size() == 63u);
-    CHECK(engine.settlements().size() == 13u);
+    CHECK(engine.settlements().size() == 15u);
     check_golden(engine.state_hash(), GOLDEN_SOAK_ZERO_KNOWLEDGE);
 }
 
