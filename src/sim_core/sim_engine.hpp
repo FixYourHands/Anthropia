@@ -13,8 +13,10 @@
 #include "sim_core/world/world_grid.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace sim {
@@ -30,6 +32,9 @@ struct SimConfig {
     std::uint8_t default_naming_rule_id{NameTable::RULE_TWO_PART_PATRILINEAL};
 };
 
+/// The civic container a person lives in: none, one Band, or one Settlement (never both).
+using Residency = std::variant<std::monostate, BandId, SettlementId>;
+
 /// Top-level headless simulation engine owning all world state and deterministic PRNG.
 /// The engine's generator is private: nothing outside SimEngine may draw from it, because any
 /// outside draw shifts every later draw for every agent. Code outside the engine derives its own
@@ -39,10 +44,20 @@ public:
     explicit SimEngine(const SimConfig& config = {});
 
     /// Spawns a person into PersonStorage and registers them in ChunkGrid and SocialGraph.
+    /// Returns an invalid id, without drawing from the PRNG, if the position is outside the
+    /// world (x is wrapped first on wrap_x worlds). Stored positions are always normalized.
     [[nodiscard]] PersonId spawn_person(const PersonSpawnDesc& desc);
 
     /// Spawns an offspring from two live parents, inheriting traits, names, Band, and kinship.
+    /// Returns an invalid id if pos is outside the world.
     [[nodiscard]] PersonId spawn_offspring(PersonId parent_a, PersonId parent_b, TileCoord pos);
+
+    /// The only way to change a person's civic container. Leaves the current Band or Settlement
+    /// (erasing it if it empties, as despawn does), joins the target and updates PersonStorage,
+    /// so band_ids/members and settlement_ids/residents stay in sync and exclusive. Returns
+    /// false, changing nothing, if the person or the target container is not alive. Moving to
+    /// the container the person is already in is a successful no-op.
+    bool transfer_residency(PersonId id, Residency to);
 
     /// Removes a person from BandStorage, SocialGraph, ChunkGrid, and PersonStorage.
     bool despawn_person(PersonId id) noexcept;
@@ -51,6 +66,7 @@ public:
     bool move_person(PersonId id, TileCoord to);
 
     /// Spawns a wildlife entity into WildlifeStorage and registers it in WildlifeChunkGrid.
+    /// Returns an invalid id if the position is outside the world.
     [[nodiscard]] WildlifeId spawn_wildlife(const WildlifeSpawnDesc& desc);
 
     /// Removes a wildlife entity from both WildlifeChunkGrid and WildlifeStorage.
@@ -69,10 +85,10 @@ public:
     [[nodiscard]] float delta_hours() const noexcept { return m_delta_hours; }
 
     [[nodiscard]] const PersonStorage& people() const noexcept { return m_people; }
+    /// Needs, emotions and traits only: structural PersonStorage mutators take an EngineKey.
     [[nodiscard]] PersonStorage& people_mut() noexcept { return m_people; }
 
     [[nodiscard]] const WildlifeStorage& wildlife() const noexcept { return m_wildlife; }
-    [[nodiscard]] WildlifeStorage& wildlife_mut() noexcept { return m_wildlife; }
 
     [[nodiscard]] const ChunkGrid& chunk_grid() const noexcept { return m_chunk_grid; }
     [[nodiscard]] const WildlifeChunkGrid& wildlife_grid() const noexcept {
@@ -85,9 +101,7 @@ public:
     [[nodiscard]] const SocialGraph& social_graph() const noexcept { return m_social_graph; }
     [[nodiscard]] SocialGraph& social_graph_mut() noexcept { return m_social_graph; }
     [[nodiscard]] const BandStorage& bands() const noexcept { return m_bands; }
-    [[nodiscard]] BandStorage& bands_mut() noexcept { return m_bands; }
     [[nodiscard]] const SettlementStorage& settlements() const noexcept { return m_settlements; }
-    [[nodiscard]] SettlementStorage& settlements_mut() noexcept { return m_settlements; }
     [[nodiscard]] const KnowledgeRegistry& knowledge_registry() const noexcept {
         return m_knowledge_registry;
     }
@@ -106,6 +120,8 @@ public:
     [[nodiscard]] InvariantReport validate_invariants() const;
 
 private:
+    friend struct StorageTestAccess;
+
     struct NearbyWildlife {
         WildlifeId predator_id{};
         TileCoord predator_pos{};
@@ -124,6 +140,8 @@ private:
     [[nodiscard]] std::optional<TileCoord> find_settlement_build_tile(
         const SettlementData& settlement, bool prefer_fertile) const noexcept;
     void prune_dead_entities() noexcept;
+    void leave_civic_containers(PersonId id, BandId band_id,
+                                SettlementId settlement_id) noexcept;
     [[nodiscard]] NearbyWildlife scan_nearby_wildlife(TileCoord pos,
                                                         std::int32_t max_radius);
     void execute_person_action(std::size_t dense_idx, const NearbyWildlife& nearby);
@@ -154,6 +172,7 @@ private:
     std::vector<BandId> m_scratch_band_ids{};
     std::vector<SettlementId> m_scratch_settlement_ids{};
     std::vector<std::pair<PersonId, PersonId>> m_scratch_birth_pairs{};
+    std::vector<PersonId> m_scratch_movers{};
     std::uint64_t m_tick{0};
     float m_delta_hours{0.25f};
     KnowledgePreset m_knowledge_preset{KnowledgePreset::BasicInstincts};

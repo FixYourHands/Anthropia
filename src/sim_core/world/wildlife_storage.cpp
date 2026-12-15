@@ -82,7 +82,7 @@ void WildlifeStorage::advance_state(float delta_hours) noexcept {
     }
 }
 
-bool WildlifeStorage::set_position(WildlifeId id, TileCoord pos) noexcept {
+bool WildlifeStorage::set_position(EngineKey /*key*/, WildlifeId id, TileCoord pos) noexcept {
     const auto idx{dense_index(id)};
     if (!idx.has_value()) {
         return false;

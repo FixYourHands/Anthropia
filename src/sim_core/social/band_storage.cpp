@@ -41,7 +41,7 @@ bool BandStorage::erase_band(BandId id) noexcept {
     return m_bands.erase(id);
 }
 
-bool BandStorage::add_member(BandId band_id, PersonId person_id) {
+bool BandStorage::add_member(EngineKey /*key*/, BandId band_id, PersonId person_id) {
     if (!person_id.is_valid()) {
         return false;
     }
@@ -61,7 +61,8 @@ bool BandStorage::add_member(BandId band_id, PersonId person_id) {
     return true;
 }
 
-bool BandStorage::remove_member(BandId band_id, PersonId person_id) noexcept {
+bool BandStorage::remove_member(EngineKey /*key*/, BandId band_id,
+                                PersonId person_id) noexcept {
     BandData* band{m_bands.try_get(band_id)};
     if (band == nullptr) {
         return false;
@@ -239,8 +240,8 @@ bool BandStorage::should_split(BandId band_id) const noexcept {
     return band->cohesion < SPLIT_COHESION_THRESHOLD || band->members.size() > HARD_SPLIT_SIZE;
 }
 
-BandId BandStorage::split_band(BandId parent_id, std::uint32_t child_name_id, TileCoord new_camp,
-                               std::uint64_t tick, std::uint8_t color_index,
+BandId BandStorage::split_band(EngineKey key, BandId parent_id, std::uint32_t child_name_id,
+                               TileCoord new_camp, std::uint64_t tick, std::uint8_t color_index,
                                const PersonStorage& people, const SocialGraph& social,
                                const WorldGrid& world) {
     if (!should_split(parent_id)) {
@@ -314,8 +315,8 @@ BandId BandStorage::split_band(BandId parent_id, std::uint32_t child_name_id, Ti
     child->cohesion = 0.75f;
 
     for (const PersonId mover : departing) {
-        (void)remove_member(parent_id, mover);
-        (void)add_member(child_id, mover);
+        (void)remove_member(key, parent_id, mover);
+        (void)add_member(key, child_id, mover);
     }
 
     (void)elect_leader(parent_id, people, social);

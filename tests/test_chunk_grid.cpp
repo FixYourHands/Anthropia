@@ -32,13 +32,19 @@ TEST_CASE("ChunkGrid insert, move, remove, and radius queries") {
     CHECK(scratch.size() == 2);
 
     // Moving within the same chunk keeps total unchanged and keeps p1 in chunk (0,0).
-    grid.move(p1, sim::TileCoord{5, 5}, sim::TileCoord{12, 18});
+    CHECK(grid.move(p1, sim::TileCoord{5, 5}, sim::TileCoord{12, 18}));
     CHECK(grid.chunk_occupants(sim::ChunkCoord{0, 0}).size() == 1);
 
     // Moving across chunk boundary transfers bucket cleanly.
-    grid.move(p1, sim::TileCoord{12, 18}, sim::TileCoord{100, 100});
+    CHECK(grid.move(p1, sim::TileCoord{12, 18}, sim::TileCoord{100, 100}));
     CHECK(grid.chunk_occupants(sim::ChunkCoord{0, 0}).empty());
     CHECK(grid.chunk_occupants(sim::ChunkCoord{3, 3}).size() == 1);
+
+    // A stale "from" must not add a second entry for p1 (audit P1-D: chunk_grid.cpp ignored the
+    // result of remove and duplicated the handle).
+    CHECK_FALSE(grid.move(p1, sim::TileCoord{5, 5}, sim::TileCoord{200, 5}));
+    CHECK(grid.total_occupants() == 3);
+    CHECK(grid.chunk_occupants(sim::ChunkCoord{6, 0}).empty());
 
     CHECK(grid.remove(p1, sim::TileCoord{100, 100}));
     CHECK_FALSE(grid.remove(p1, sim::TileCoord{100, 100}));

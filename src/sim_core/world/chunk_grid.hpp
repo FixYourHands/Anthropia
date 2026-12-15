@@ -29,8 +29,10 @@ public:
     /// Removes an entity handle from the chunk corresponding to pos using swap-and-pop.
     bool remove(IdType id, TileCoord pos) noexcept;
 
-    /// Updates an entity handle's spatial bucket when moving from one tile to another.
-    void move(IdType id, TileCoord from, TileCoord to);
+    /// Updates an entity handle's spatial bucket when moving from one tile to another. Returns
+    /// false, and leaves every bucket unchanged, if id is invalid or if a move across chunks
+    /// does not find id in from's bucket (the caller's stored position was out of sync).
+    [[nodiscard]] bool move(IdType id, TileCoord from, TileCoord to);
 
     /// Returns a read-only view of all occupants inside the given chunk.
     [[nodiscard]] std::span<const IdType> chunk_occupants(ChunkCoord chunk) const noexcept;

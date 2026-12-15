@@ -2,6 +2,7 @@
 
 #include "sim_core/agents/cognitive_tables.hpp"
 #include "sim_core/agents/utility_ai_tables.hpp"
+#include "sim_core/core/engine_key.hpp"
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/core/slot_map.hpp"
 #include "sim_core/knowledge/knowledge_registry.hpp"
@@ -280,12 +281,14 @@ public:
     /// Assembles the compact 16-byte NameTokens tuple for a dense person index.
     [[nodiscard]] NameTokens name_tokens(std::size_t dense_idx) const noexcept;
 
+    // --- Structural mutators: SimEngine only (ChunkGrid and civic containers must follow) ---
+    bool set_position(EngineKey key, PersonId id, TileCoord pos) noexcept;
+    bool set_band(EngineKey key, PersonId id, BandId band_id) noexcept;
+    bool set_settlement(EngineKey key, PersonId id, SettlementId settlement_id) noexcept;
+
     // --- Safe per-handle mutators (no-op returning false on stale IDs) ---
-    bool set_position(PersonId id, TileCoord pos) noexcept;
     bool set_age(PersonId id, float age_years) noexcept;
     bool set_trait(PersonId id, TraitId trait, float value) noexcept;
-    bool set_band(PersonId id, BandId band_id) noexcept;
-    bool set_settlement(PersonId id, SettlementId settlement_id) noexcept;
     bool set_name_tokens(PersonId id, const NameTokens& tokens) noexcept;
     bool add_knowledge_xp(PersonId id, KnowledgeDomain domain, float delta_xp);
     [[nodiscard]] KnowledgeMap* knowledge_mut(PersonId id) noexcept;

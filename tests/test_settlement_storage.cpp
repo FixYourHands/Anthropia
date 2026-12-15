@@ -1,11 +1,13 @@
 #include <doctest/doctest.h>
 
+#include "storage_test_access.hpp"
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/social/name_table.hpp"
 #include "sim_core/social/settlement_storage.hpp"
 #include "sim_core/social/social_graph.hpp"
 #include "sim_core/world/world_grid.hpp"
 
+#include <algorithm>
 #include <random>
 #include <vector>
 
@@ -16,6 +18,7 @@ TEST_CASE("SettlementStorage manages stockpiles, separate stone/flint, structure
     sim::NameTable names{};
     sim::WorldGrid world{64, 64, false};
     sim::SettlementStorage settlements{};
+    const sim::EngineKey key{sim::StorageTestAccess::key()};
 
     REQUIRE(world.set_biome(sim::TileCoord{20, 21}, sim::BiomeType::Grassland));
     const std::uint32_t name_id{names.intern("Riverford")};
@@ -33,8 +36,8 @@ TEST_CASE("SettlementStorage manages stockpiles, separate stone/flint, structure
             rng, &names)};
         social.ensure_person(pid);
         residents.push_back(pid);
-        CHECK(settlements.add_resident(sid, pid));
-        CHECK(people.set_settlement(pid, sid));
+        CHECK(settlements.add_resident(key, sid, pid));
+        CHECK(people.set_settlement(key, pid, sid));
         CHECK_FALSE(people.band_ids()[*people.dense_index(pid)].is_valid());
     }
 
@@ -88,11 +91,16 @@ TEST_CASE("SettlementStorage manages stockpiles, separate stone/flint, structure
     CHECK(data->stockpile.food > food_before_harvest);
     CHECK_FALSE(settlements.find_ripe_crop_plot(sid).has_value());
 
-    // Mutual-exclusion invariant when moving back to a Band.
+    // Moving back to a Band: the resident leaves residents and the columns stay exclusive.
+    // SimEngine::transfer_residency does both steps; here they are done by hand (audit P1-9).
     const sim::BandId dummy_band{1u, 1u};
-    CHECK(people.set_band(residents[0], dummy_band));
+    CHECK(settlements.remove_resident(key, sid, residents[0]));
+    CHECK(people.set_band(key, residents[0], dummy_band));
     const auto idx0{people.dense_index(residents[0])};
     REQUIRE(idx0.has_value());
     CHECK(people.band_ids()[*idx0] == dummy_band);
     CHECK_FALSE(people.settlement_ids()[*idx0].is_valid());
+    const auto& left{settlements.try_get(sid)->residents};
+    CHECK(std::find(left.begin(), left.end(), residents[0]) == left.end());
+    CHECK(left.size() == 5u);
 }

@@ -69,17 +69,20 @@ bool SpatialChunkGrid<IdType>::remove(IdType id, TileCoord pos) noexcept {
 }
 
 template <typename IdType>
-void SpatialChunkGrid<IdType>::move(IdType id, TileCoord from, TileCoord to) {
+bool SpatialChunkGrid<IdType>::move(IdType id, TileCoord from, TileCoord to) {
     if (!id.is_valid()) {
-        return;
+        return false;
     }
     const ChunkCoord from_chunk{world_to_chunk(from)};
     const ChunkCoord to_chunk{world_to_chunk(to)};
     if (from_chunk == to_chunk) {
-        return;
+        return true;
     }
-    remove(id, from);
+    if (!remove(id, from)) {
+        return false;
+    }
     m_buckets[flat_chunk_index(to_chunk)].push_back(id);
+    return true;
 }
 
 template <typename IdType>

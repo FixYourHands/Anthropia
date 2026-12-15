@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sim_core/core/engine_key.hpp"
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/core/slot_map.hpp"
 #include "sim_core/knowledge/knowledge_registry.hpp"
@@ -112,11 +113,12 @@ public:
     /// Removes a Settlement from storage.
     bool erase_settlement(SettlementId id) noexcept;
 
-    /// Adds a resident if not already present.
-    bool add_resident(SettlementId settlement_id, PersonId person_id);
+    /// Adds a resident if not already present. SimEngine only: PersonStorage::settlement_ids
+    /// must follow.
+    bool add_resident(EngineKey key, SettlementId settlement_id, PersonId person_id);
 
-    /// Removes a resident from the Settlement and updates leadership if needed.
-    bool remove_resident(SettlementId settlement_id, PersonId person_id) noexcept;
+    /// Removes a resident from the Settlement and updates leadership if needed. SimEngine only.
+    bool remove_resident(EngineKey key, SettlementId settlement_id, PersonId person_id) noexcept;
 
     /// Deposits a resource into the Settlement's stockpile (clamped to cap).
     bool deposit_resource(SettlementId settlement_id, SettlementResource kind,

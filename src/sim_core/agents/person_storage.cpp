@@ -607,7 +607,7 @@ NameTokens PersonStorage::name_tokens(std::size_t dense_idx) const noexcept {
     };
 }
 
-bool PersonStorage::set_position(PersonId id, TileCoord pos) noexcept {
+bool PersonStorage::set_position(EngineKey /*key*/, PersonId id, TileCoord pos) noexcept {
     const auto idx{dense_index(id)};
     if (!idx.has_value()) {
         return false;
@@ -625,7 +625,7 @@ bool PersonStorage::set_age(PersonId id, float age_years) noexcept {
     return true;
 }
 
-bool PersonStorage::set_band(PersonId id, BandId band_id) noexcept {
+bool PersonStorage::set_band(EngineKey /*key*/, PersonId id, BandId band_id) noexcept {
     const auto idx{dense_index(id)};
     if (!idx.has_value()) {
         return false;
@@ -637,7 +637,8 @@ bool PersonStorage::set_band(PersonId id, BandId band_id) noexcept {
     return true;
 }
 
-bool PersonStorage::set_settlement(PersonId id, SettlementId settlement_id) noexcept {
+bool PersonStorage::set_settlement(EngineKey /*key*/, PersonId id,
+                                   SettlementId settlement_id) noexcept {
     const auto idx{dense_index(id)};
     if (!idx.has_value()) {
         return false;

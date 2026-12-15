@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sim_core/core/engine_key.hpp"
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/core/slot_map.hpp"
 
@@ -50,7 +51,8 @@ public:
     /// Advances wildlife hunger and decrements attack cooldowns for every live animal.
     void advance_state(float delta_hours) noexcept;
 
-    bool set_position(WildlifeId id, TileCoord pos) noexcept;
+    /// Structural: SimEngine only, because WildlifeChunkGrid must follow the position.
+    bool set_position(EngineKey key, WildlifeId id, TileCoord pos) noexcept;
     bool apply_damage(WildlifeId id, float amount) noexcept;
     bool set_attack_cooldown(WildlifeId id, std::uint16_t ticks) noexcept;
 

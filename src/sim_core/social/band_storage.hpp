@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sim_core/core/engine_key.hpp"
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/core/slot_map.hpp"
 #include "sim_core/knowledge/knowledge_registry.hpp"
@@ -47,11 +48,11 @@ public:
     /// Removes a Band from storage.
     bool erase_band(BandId id) noexcept;
 
-    /// Adds a member if not already present.
-    bool add_member(BandId band_id, PersonId person_id);
+    /// Adds a member if not already present. SimEngine only: PersonStorage::band_ids must follow.
+    bool add_member(EngineKey key, BandId band_id, PersonId person_id);
 
-    /// Removes a member from the Band.
-    bool remove_member(BandId band_id, PersonId person_id) noexcept;
+    /// Removes a member from the Band. SimEngine only: PersonStorage::band_ids must follow.
+    bool remove_member(EngineKey key, BandId band_id, PersonId person_id) noexcept;
 
     /// Deposits food into the Band's shared stockpile (clamped to MAX_POOLED_FOOD).
     bool deposit_food(BandId band_id, float amount) noexcept;
@@ -74,10 +75,12 @@ public:
     [[nodiscard]] bool should_split(BandId band_id) const noexcept;
 
     /// Splits a subgroup from parent_id into a newly created Band and transfers proportional food.
-    [[nodiscard]] BandId split_band(BandId parent_id, std::uint32_t child_name_id,
-                                    TileCoord new_camp, std::uint64_t tick,
-                                    std::uint8_t color_index, const PersonStorage& people,
-                                    const SocialGraph& social, const WorldGrid& world);
+    /// SimEngine only: the movers' PersonStorage::band_ids must be repointed to the child.
+    [[nodiscard]] BandId split_band(EngineKey key, BandId parent_id,
+                                    std::uint32_t child_name_id, TileCoord new_camp,
+                                    std::uint64_t tick, std::uint8_t color_index,
+                                    const PersonStorage& people, const SocialGraph& social,
+                                    const WorldGrid& world);
 
     [[nodiscard]] bool is_alive(BandId id) const noexcept { return m_bands.is_alive(id); }
     [[nodiscard]] BandData* try_get(BandId id) noexcept { return m_bands.try_get(id); }

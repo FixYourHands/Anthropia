@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "engine_test_support.hpp"
+#include "storage_test_access.hpp"
 #include "sim_core/sim_engine.hpp"
 #include "sim_core/sim_scenario.hpp"
 
@@ -121,6 +122,9 @@ TEST_CASE("state_hash is read-only and sensitive to single-field changes") {
 }
 
 TEST_CASE("validate_invariants detects grid, civic and bounds corruption") {
+    // Since B3 these corruptions are only reachable through the test-only StorageTestAccess.
+    using Access = sim::StorageTestAccess;
+    const sim::EngineKey key{Access::key()};
     sim::SimConfig cfg{};
     cfg.seed = 11u;
     cfg.world_width_tiles = 64;
@@ -136,7 +140,7 @@ TEST_CASE("validate_invariants detects grid, civic and bounds corruption") {
     SUBCASE("position written behind ChunkGrid's back (audit P1-D)") {
         sim::SimEngine engine{cfg};
         const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{{5, 5}})};
-        REQUIRE(engine.people_mut().set_position(pid, sim::TileCoord{50, 50}));
+        REQUIRE(Access::people(engine).set_position(key, pid, sim::TileCoord{50, 50}));
         const sim::InvariantReport report{engine.validate_invariants()};
         CHECK_FALSE(report.ok());
         CHECK(report.has(sim::InvariantKind::PersonGridMismatch));
@@ -145,23 +149,23 @@ TEST_CASE("validate_invariants detects grid, civic and bounds corruption") {
     SUBCASE("wildlife position written behind WildlifeChunkGrid's back") {
         sim::SimEngine engine{cfg};
         const sim::WildlifeId wid{engine.spawn_wildlife(sim::WildlifeSpawnDesc{{5, 5}})};
-        REQUIRE(engine.wildlife_mut().set_position(wid, sim::TileCoord{50, 50}));
+        REQUIRE(Access::wildlife(engine).set_position(key, wid, sim::TileCoord{50, 50}));
         CHECK(engine.validate_invariants().has(sim::InvariantKind::WildlifeGridMismatch));
     }
 
     SUBCASE("band_ids set without BandData::members") {
         sim::SimEngine engine{cfg};
         const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{{5, 5}})};
-        const sim::BandId band{engine.bands_mut().create_band(0u, {5, 5}, 0u, 0u)};
-        REQUIRE(engine.people_mut().set_band(pid, band));
+        const sim::BandId band{Access::bands(engine).create_band(0u, {5, 5}, 0u, 0u)};
+        REQUIRE(Access::people(engine).set_band(key, pid, band));
         CHECK(engine.validate_invariants().has(sim::InvariantKind::BandMembershipMismatch));
     }
 
     SUBCASE("members entry without band_ids") {
         sim::SimEngine engine{cfg};
         const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{{5, 5}})};
-        const sim::BandId band{engine.bands_mut().create_band(0u, {5, 5}, 0u, 0u)};
-        REQUIRE(engine.bands_mut().add_member(band, pid));
+        const sim::BandId band{Access::bands(engine).create_band(0u, {5, 5}, 0u, 0u)};
+        REQUIRE(Access::bands(engine).add_member(key, band, pid));
         CHECK(engine.validate_invariants().has(sim::InvariantKind::BandMembershipMismatch));
     }
 
@@ -169,14 +173,14 @@ TEST_CASE("validate_invariants detects grid, civic and bounds corruption") {
         sim::SimEngine engine{cfg};
         const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{{5, 5}})};
         const sim::SettlementId sid{
-            engine.settlements_mut().create_settlement(0u, {5, 5}, 0u, 0u)};
-        REQUIRE(engine.settlements_mut().add_resident(sid, pid));
-        REQUIRE(engine.people_mut().set_settlement(pid, sid));
+            Access::settlements(engine).create_settlement(0u, {5, 5}, 0u, 0u)};
+        REQUIRE(Access::settlements(engine).add_resident(key, sid, pid));
+        REQUIRE(Access::people(engine).set_settlement(key, pid, sid));
         REQUIRE(engine.validate_invariants().ok());
 
-        const sim::BandId band{engine.bands_mut().create_band(0u, {5, 5}, 0u, 0u)};
-        REQUIRE(engine.bands_mut().add_member(band, pid));
-        REQUIRE(engine.people_mut().set_band(pid, band));
+        const sim::BandId band{Access::bands(engine).create_band(0u, {5, 5}, 0u, 0u)};
+        REQUIRE(Access::bands(engine).add_member(key, band, pid));
+        REQUIRE(Access::people(engine).set_band(key, pid, band));
         CHECK(engine.validate_invariants().has(sim::InvariantKind::SettlementResidencyMismatch));
     }
 
@@ -186,15 +190,15 @@ TEST_CASE("validate_invariants detects grid, civic and bounds corruption") {
         // members entry in the band is what breaks, and the validator must catch it.
         sim::SimEngine engine{cfg};
         const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{{5, 5}})};
-        const sim::BandId band{engine.bands_mut().create_band(0u, {5, 5}, 0u, 0u)};
+        const sim::BandId band{Access::bands(engine).create_band(0u, {5, 5}, 0u, 0u)};
         const sim::SettlementId sid{
-            engine.settlements_mut().create_settlement(0u, {5, 5}, 0u, 0u)};
-        REQUIRE(engine.bands_mut().add_member(band, pid));
-        REQUIRE(engine.people_mut().set_band(pid, band));
+            Access::settlements(engine).create_settlement(0u, {5, 5}, 0u, 0u)};
+        REQUIRE(Access::bands(engine).add_member(key, band, pid));
+        REQUIRE(Access::people(engine).set_band(key, pid, band));
         REQUIRE(engine.validate_invariants().ok());
 
-        REQUIRE(engine.settlements_mut().add_resident(sid, pid));
-        REQUIRE(engine.people_mut().set_settlement(pid, sid));
+        REQUIRE(Access::settlements(engine).add_resident(key, sid, pid));
+        REQUIRE(Access::people(engine).set_settlement(key, pid, sid));
         CHECK_FALSE(engine.people().band_ids()[0].is_valid());
         const sim::InvariantReport report{engine.validate_invariants()};
         CHECK(report.has(sim::InvariantKind::BandMembershipMismatch));
@@ -202,8 +206,10 @@ TEST_CASE("validate_invariants detects grid, civic and bounds corruption") {
     }
 
     SUBCASE("stored position outside the world (audit P1-11)") {
+        // spawn_person now rejects {5, -3}, so write the bad position directly.
         sim::SimEngine engine{cfg};
-        (void)engine.spawn_person(sim::PersonSpawnDesc{{5, -3}});
+        const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{{5, 0}})};
+        REQUIRE(Access::people(engine).set_position(key, pid, sim::TileCoord{5, -3}));
         CHECK(engine.validate_invariants().has(sim::InvariantKind::PersonPositionOutOfBounds));
     }
 }

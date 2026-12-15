@@ -74,7 +74,8 @@ bool SettlementStorage::erase_settlement(SettlementId id) noexcept {
     return m_settlements.erase(id);
 }
 
-bool SettlementStorage::add_resident(SettlementId settlement_id, PersonId person_id) {
+bool SettlementStorage::add_resident(EngineKey /*key*/, SettlementId settlement_id,
+                                     PersonId person_id) {
     if (!person_id.is_valid()) {
         return false;
     }
@@ -94,7 +95,8 @@ bool SettlementStorage::add_resident(SettlementId settlement_id, PersonId person
     return true;
 }
 
-bool SettlementStorage::remove_resident(SettlementId settlement_id, PersonId person_id) noexcept {
+bool SettlementStorage::remove_resident(EngineKey /*key*/, SettlementId settlement_id,
+                                        PersonId person_id) noexcept {
     SettlementData* s{m_settlements.try_get(settlement_id)};
     if (s == nullptr) {
         return false;

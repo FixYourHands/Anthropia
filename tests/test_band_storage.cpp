@@ -2,6 +2,7 @@
 
 #include "sim_core/agents/person_storage.hpp"
 #include "engine_test_support.hpp"
+#include "storage_test_access.hpp"
 #include "sim_core/sim_engine.hpp"
 #include "sim_core/social/band_storage.hpp"
 #include "sim_core/social/name_table.hpp"
@@ -32,7 +33,7 @@ TEST_CASE("BandStorage handles membership, pooled food, leadership election, and
             rng, &names)};
         social.ensure_person(pid);
         members.push_back(pid);
-        CHECK(bands.add_member(band_id, pid));
+        CHECK(bands.add_member(sim::StorageTestAccess::key(), band_id, pid));
     }
 
     // Member 2 gets high respect + ambition -> should win leadership election.
@@ -57,7 +58,8 @@ TEST_CASE("BandStorage handles membership, pooled food, leadership election, and
     CHECK(bands.should_split(band_id));
 
     const sim::WorldGrid world{64, 64};
-    const sim::BandId child_band{bands.split_band(band_id, names.intern("Ash Band"),
+    const sim::BandId child_band{bands.split_band(sim::StorageTestAccess::key(), band_id,
+                                                  names.intern("Ash Band"),
                                                   sim::TileCoord{32, 32}, 10u, 1u, people,
                                                   social, world)};
     REQUIRE(bands.is_alive(child_band));
@@ -118,7 +120,7 @@ TEST_CASE("BandStorage camp centroid respects the wrap_x seam (audit P1-C)") {
     for (const std::int32_t x : {1, 254}) {
         const sim::PersonId pid{people.spawn({sim::TileCoord{x, 100}}, rng)};
         social.ensure_person(pid);
-        REQUIRE(bands.add_member(band_id, pid));
+        REQUIRE(bands.add_member(sim::StorageTestAccess::key(), band_id, pid));
     }
 
     bands.refresh_metrics(band_id, people, social, world, 0.0f);
@@ -139,7 +141,7 @@ TEST_CASE("BandStorage camp centroid is the floored mean on non-wrapping worlds"
     for (const sim::TileCoord pos : {sim::TileCoord{20, 7}, sim::TileCoord{11, 8}}) {
         const sim::PersonId pid{people.spawn({pos}, rng)};
         social.ensure_person(pid);
-        REQUIRE(bands.add_member(band_id, pid));
+        REQUIRE(bands.add_member(sim::StorageTestAccess::key(), band_id, pid));
     }
 
     bands.refresh_metrics(band_id, people, social, world, 0.0f);

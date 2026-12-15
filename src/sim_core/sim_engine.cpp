@@ -51,11 +51,16 @@ SimEngine::SimEngine(const SimConfig& config)
     m_scratch_band_ids.reserve(32);
     m_scratch_settlement_ids.reserve(16);
     m_scratch_birth_pairs.reserve(16);
+    m_scratch_movers.reserve(32);
 }
 
 PersonId SimEngine::spawn_person(const PersonSpawnDesc& desc) {
+    const auto norm_pos{m_world.normalize_coord(desc.position)};
+    if (!norm_pos.has_value()) {
+        return PersonId{};
+    }
     PersonSpawnDesc normalized{desc};
-    normalized.position = m_world.normalize_coord(desc.position).value_or(desc.position);
+    normalized.position = *norm_pos;
     const PersonId id{m_people.spawn(normalized, m_rng, &m_name_table, &m_knowledge_registry,
                                      m_knowledge_preset, m_tick)};
     m_social_graph.ensure_person(id);
@@ -64,7 +69,11 @@ PersonId SimEngine::spawn_person(const PersonSpawnDesc& desc) {
 }
 
 PersonId SimEngine::spawn_offspring(PersonId parent_a, PersonId parent_b, TileCoord pos) {
-    const TileCoord norm_pos{m_world.normalize_coord(pos).value_or(pos)};
+    const auto maybe_pos{m_world.normalize_coord(pos)};
+    if (!maybe_pos.has_value()) {
+        return PersonId{};
+    }
+    const TileCoord norm_pos{*maybe_pos};
     float status_a{0.0f};
     float status_b{0.0f};
     std::uint32_t settlement_name_id{NameTable::EMPTY_TOKEN_ID};
@@ -108,8 +117,7 @@ PersonId SimEngine::spawn_offspring(PersonId parent_a, PersonId parent_b, TileCo
         }
     }
     if (m_settlements.is_alive(inherited_settlement) &&
-        m_settlements.add_resident(inherited_settlement, child)) {
-        (void)m_people.set_settlement(child, inherited_settlement);
+        transfer_residency(child, inherited_settlement)) {
         return child;
     }
 
@@ -122,8 +130,8 @@ PersonId SimEngine::spawn_offspring(PersonId parent_a, PersonId parent_b, TileCo
             inherited_band = m_people.band_ids()[*idx_b];
         }
     }
-    if (m_bands.is_alive(inherited_band) && m_bands.add_member(inherited_band, child)) {
-        (void)m_people.set_band(child, inherited_band);
+    if (m_bands.is_alive(inherited_band)) {
+        (void)transfer_residency(child, inherited_band);
     }
 
     return child;
@@ -159,22 +167,61 @@ bool SimEngine::despawn_person(PersonId id) noexcept {
         }
     }
 
-    if (band_id.is_valid() && m_bands.remove_member(band_id, id)) {
+    leave_civic_containers(id, band_id, settlement_id);
+
+    m_social_graph.remove_person(id);
+    m_chunk_grid.remove(id, pos);
+    return m_people.despawn(id);
+}
+
+void SimEngine::leave_civic_containers(PersonId id, BandId band_id,
+                                       SettlementId settlement_id) noexcept {
+    if (band_id.is_valid() && m_bands.remove_member(EngineKey{}, band_id, id)) {
         if (const BandData* b{m_bands.try_get(band_id)}; b != nullptr && b->members.empty()) {
             (void)m_bands.erase_band(band_id);
         }
     }
-    if (settlement_id.is_valid() && m_settlements.remove_resident(settlement_id, id)) {
+    if (settlement_id.is_valid() && m_settlements.remove_resident(EngineKey{}, settlement_id, id)) {
         if (const SettlementData* s{m_settlements.try_get(settlement_id)};
             s != nullptr && s->residents.empty()) {
             m_world.clear_settlement_territory(settlement_id);
             (void)m_settlements.erase_settlement(settlement_id);
         }
     }
+}
 
-    m_social_graph.remove_person(id);
-    m_chunk_grid.remove(id, pos);
-    return m_people.despawn(id);
+bool SimEngine::transfer_residency(PersonId id, Residency to) {
+    const auto idx{m_people.dense_index(id)};
+    if (!idx.has_value()) {
+        return false;
+    }
+    const BandId* to_band{std::get_if<BandId>(&to)};
+    const SettlementId* to_settlement{std::get_if<SettlementId>(&to)};
+    if ((to_band != nullptr && !m_bands.is_alive(*to_band)) ||
+        (to_settlement != nullptr && !m_settlements.is_alive(*to_settlement))) {
+        return false;
+    }
+
+    const BandId from_band{m_people.band_ids()[*idx]};
+    const SettlementId from_settlement{m_people.settlement_ids()[*idx]};
+    if ((to_band != nullptr && *to_band == from_band) ||
+        (to_settlement != nullptr && *to_settlement == from_settlement)) {
+        return true;
+    }
+
+    leave_civic_containers(id, from_band, from_settlement);
+    // set_band/set_settlement clear the other column, so the columns stay exclusive.
+    if (to_band != nullptr) {
+        (void)m_bands.add_member(EngineKey{}, *to_band, id);
+        (void)m_people.set_band(EngineKey{}, id, *to_band);
+    } else if (to_settlement != nullptr) {
+        (void)m_settlements.add_resident(EngineKey{}, *to_settlement, id);
+        (void)m_people.set_settlement(EngineKey{}, id, *to_settlement);
+    } else {
+        (void)m_people.set_band(EngineKey{}, id, BandId{});
+        (void)m_people.set_settlement(EngineKey{}, id, SettlementId{});
+    }
+    return true;
 }
 
 void SimEngine::resolve_person_name(PersonId id, std::string& out) const {
@@ -193,13 +240,19 @@ bool SimEngine::move_person(PersonId id, TileCoord to) {
         return false;
     }
     const TileCoord from{m_people.positions()[*idx]};
-    m_chunk_grid.move(id, from, *norm);
-    return m_people.set_position(id, *norm);
+    if (!m_chunk_grid.move(id, from, *norm)) {
+        return false;
+    }
+    return m_people.set_position(EngineKey{}, id, *norm);
 }
 
 WildlifeId SimEngine::spawn_wildlife(const WildlifeSpawnDesc& desc) {
+    const auto norm_pos{m_world.normalize_coord(desc.position)};
+    if (!norm_pos.has_value()) {
+        return WildlifeId{};
+    }
     WildlifeSpawnDesc normalized{desc};
-    normalized.position = m_world.normalize_coord(desc.position).value_or(desc.position);
+    normalized.position = *norm_pos;
     const WildlifeId id{m_wildlife.spawn(normalized)};
     m_wildlife_grid.insert(id, normalized.position);
     return id;
@@ -222,8 +275,10 @@ bool SimEngine::move_wildlife(WildlifeId id, TileCoord to) {
         return false;
     }
     const TileCoord from{m_wildlife.positions()[*idx]};
-    m_wildlife_grid.move(id, from, *norm);
-    return m_wildlife.set_position(id, *norm);
+    if (!m_wildlife_grid.move(id, from, *norm)) {
+        return false;
+    }
+    return m_wildlife.set_position(EngineKey{}, id, *norm);
 }
 
 void SimEngine::populate_wildlife(std::size_t prey_count, std::size_t predator_count) {
@@ -887,8 +942,7 @@ void SimEngine::step_social_and_bands() {
                 break;
             }
         }
-        if (nearby_settlement.is_valid() && m_settlements.add_resident(nearby_settlement, pid)) {
-            (void)m_people.set_settlement(pid, nearby_settlement);
+        if (nearby_settlement.is_valid() && transfer_residency(pid, nearby_settlement)) {
             continue;
         }
 
@@ -919,20 +973,16 @@ void SimEngine::step_social_and_bands() {
         }
 
         if (target_band.is_valid()) {
-            if (m_bands.add_member(target_band, pid)) {
-                (void)m_people.set_band(pid, target_band);
-            }
+            (void)transfer_residency(pid, target_band);
         } else if (unbanded_peer.is_valid()) {
             const NameTokens founder_names{m_people.name_tokens(i)};
             const std::uint32_t band_name{m_name_table.generate_band_name(
                 founder_names.family_name_id, founder_names.given_name_id, m_rng)};
             const BandId created{m_bands.create_band(band_name, pos, m_tick, m_next_band_color++)};
-            if (m_bands.add_member(created, pid)) {
-                (void)m_people.set_band(pid, created);
-            }
-            if (m_bands.add_member(created, unbanded_peer)) {
-                (void)m_people.set_band(unbanded_peer, created);
-            }
+            // The peer may be a Settlement resident (only band_ids is checked above), so it
+            // must leave its residents list too (audit P1-9).
+            (void)transfer_residency(pid, created);
+            (void)transfer_residency(unbanded_peer, created);
             m_social_graph.adjust_mutual(pid, unbanded_peer, 0.10f, 0.10f, 0.0f, 0.05f, m_tick);
             (void)m_bands.elect_leader(created, m_people, m_social_graph);
         }
@@ -973,12 +1023,13 @@ void SimEngine::step_social_and_bands() {
             }
             const std::uint32_t child_name{m_name_table.generate_band_name(
                 split_names.family_name_id, split_names.given_name_id, m_rng)};
-            const BandId child_band{m_bands.split_band(bid, child_name, new_camp, m_tick,
-                                                       m_next_band_color++, m_people,
+            const BandId child_band{m_bands.split_band(EngineKey{}, bid, child_name, new_camp,
+                                                       m_tick, m_next_band_color++, m_people,
                                                        m_social_graph, m_world)};
+            // split_band moved the members; repoint their band_ids to match (audit P1-D).
             if (const BandData* cb{m_bands.try_get(child_band)}; cb != nullptr) {
                 for (const PersonId mover : cb->members) {
-                    (void)m_people.set_band(mover, child_band);
+                    (void)m_people.set_band(EngineKey{}, mover, child_band);
                     (void)m_people.set_action(mover, ActionId::Migrate, 24u);
                 }
             }
@@ -1107,14 +1158,16 @@ bool SimEngine::try_found_settlement_from_band(BandId band_id) {
         (void)m_settlements.deposit_resource(sid, SettlementResource::Food, band->pooled_food);
     }
 
-    for (const PersonId member : band->members) {
-        if (m_people.is_alive(member) && m_settlements.add_resident(sid, member)) {
-            (void)m_people.set_settlement(member, sid);
-        }
+    // Copy first: each transfer removes the member from the band, and the last one erases it.
+    m_scratch_movers.assign(band->members.begin(), band->members.end());
+    band = nullptr;
+    for (const PersonId member : m_scratch_movers) {
+        (void)transfer_residency(member, sid);
     }
 
     (void)m_settlements.elect_leader(sid, m_people, m_social_graph);
     m_settlements.refresh_metrics(sid, m_people, m_social_graph, m_world, 0.0f);
+    // Still alive only if it held dead members that the transfers skipped.
     (void)m_bands.erase_band(band_id);
     return true;
 }
