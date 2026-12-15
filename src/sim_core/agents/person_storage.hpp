@@ -125,6 +125,10 @@ struct LocalContext {
     bool can_gather_material{false};
     bool can_build_now{true};
     bool has_company{true};
+    /// Other people in the agent's own and adjacent chunks, counted once per decision (P2-H).
+    std::uint16_t ally_count{0u};
+    /// Predators within the threat radius; 0 when threat_nearby is false.
+    std::uint16_t threat_count{0u};
 };
 
 /// The action evaluate_utility_action picked and the score it won with.

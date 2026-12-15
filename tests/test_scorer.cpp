@@ -7,6 +7,7 @@
 #include "sim_core/core/rng_stream.hpp"
 #include "sim_core/core/sim_random.hpp"
 #include "sim_core/core/sim_types.hpp"
+#include "sim_core/knowledge/knowledge_registry.hpp"
 #include "sim_core/sim_engine.hpp"
 #include "sim_core/sim_scenario.hpp"
 
@@ -169,4 +170,159 @@ TEST_CASE("B16a / P2-I: a ThreatSeen memory does not raise an Si type's non-thre
         CHECK(people.score_action(idx, sim::ActionId::Flee, ctx).total >
               before[sim::to_index(sim::ActionId::Flee)]);
     }
+}
+
+// Batch B16b reproducers: KnowledgeGate and threat-context semantics (audit P2-G, P2-H).
+
+namespace {
+
+/// A calm, hungry, thirsty agent with every resource and permission in reach, so only the
+/// KnowledgeGate can hold an action at 0.
+struct GateFixture {
+    sim::PersonStorage people{};
+    sim::PersonId pid{};
+    std::size_t idx{0u};
+    sim::LocalContext ctx{.food_nearby = true,
+                          .water_nearby = true,
+                          .shelter_nearby = true,
+                          .can_teach = false,
+                          .can_farm = true,
+                          .can_gather_material = true,
+                          .can_build_now = true,
+                          .has_company = true};
+
+    explicit GateFixture(const sim::KnowledgeRegistry* registry, sim::KnowledgePreset preset) {
+        sim::RngStream rng{16101u};
+        pid = people.spawn({sim::TileCoord{10, 10}, sim::CognitiveType::ISTJ}, rng, nullptr,
+                           registry, preset);
+        idx = *people.dense_index(pid);
+        REQUIRE(people.set_hunger(pid, 0.4f));
+        REQUIRE(people.set_thirst(pid, 0.4f));
+        REQUIRE(people.set_fear(pid, 0.0f));
+    }
+
+    [[nodiscard]] sim::ScoreBreakdown score(sim::ActionId action) const {
+        return people.score_action(idx, action, ctx);
+    }
+};
+
+/// A frightened agent with a predator in range; the caller sets health and the ally count.
+struct ThreatFixture {
+    sim::PersonStorage people{};
+    sim::PersonId pid{};
+    std::size_t idx{0u};
+
+    ThreatFixture() {
+        sim::RngStream rng{16102u};
+        pid = people.spawn({sim::TileCoord{10, 10}, sim::CognitiveType::ESFJ}, rng);
+        idx = *people.dense_index(pid);
+        REQUIRE(people.set_fear(pid, 0.7f));
+    }
+
+    [[nodiscard]] float score(sim::ActionId action, std::uint16_t allies,
+                              std::uint16_t threats = 1u) const {
+        const sim::LocalContext ctx{.threat_nearby = true,
+                                    .has_company = allies > 0u,
+                                    .ally_count = allies,
+                                    .threat_count = threats};
+        return people.score_action(idx, action, ctx).total;
+    }
+};
+
+} // namespace
+
+TEST_CASE("B16b / P2-G: ZeroKnowledge gates non-survival actions to 0, survival stays open") {
+    const GateFixture f{nullptr, sim::KnowledgePreset::ZeroKnowledge};
+    for (const sim::ActionId locked :
+         {sim::ActionId::Build, sim::ActionId::Craft, sim::ActionId::GatherMaterial}) {
+        CAPTURE(static_cast<int>(locked));
+        const sim::ScoreBreakdown s{f.score(locked)};
+        CHECK(s.knowledge_gate == 0.0f);
+        CHECK(s.total == 0.0f);
+    }
+    for (const sim::ActionId open : {sim::ActionId::Drink, sim::ActionId::Forage,
+                                     sim::ActionId::Hunt, sim::ActionId::Rest}) {
+        CAPTURE(static_cast<int>(open));
+        const sim::ScoreBreakdown s{f.score(open)};
+        CHECK(s.knowledge_gate == 1.0f);
+        CHECK(s.total > 0.0f);
+    }
+}
+
+TEST_CASE("B16b / P2-G: meeting the prerequisite opens the gate at exactly 1, never above") {
+    GateFixture f{nullptr, sim::KnowledgePreset::ZeroKnowledge};
+    (void)f.people.add_knowledge_xp(f.pid, sim::KnowledgeDomain::NaturalShelter,
+                                    sim::KNOWLEDGE_LV1_XP);
+    (void)f.people.add_knowledge_xp(f.pid, sim::KnowledgeDomain::Toolmaking, 60.0f);
+    (void)f.people.add_knowledge_xp(f.pid, sim::KnowledgeDomain::Agriculture, 60.0f);
+    (void)f.people.add_knowledge_xp(f.pid, sim::KnowledgeDomain::Foraging, 60.0f);
+    for (std::size_t a{0}; a < sim::ACTION_COUNT; ++a) {
+        CAPTURE(a);
+        const float gate{f.score(static_cast<sim::ActionId>(a)).knowledge_gate};
+        CHECK((gate == 0.0f || gate == 1.0f));
+    }
+    CHECK(f.score(sim::ActionId::Build).total > 0.0f);
+    CHECK(f.score(sim::ActionId::Craft).total > 0.0f);
+    CHECK(f.score(sim::ActionId::GatherMaterial).total > 0.0f);
+}
+
+TEST_CASE("B16b / P2-G: BasicInstincts starts with the non-survival gates open") {
+    const sim::KnowledgeRegistry registry{};
+    const GateFixture f{&registry, sim::KnowledgePreset::BasicInstincts};
+    CHECK(f.score(sim::ActionId::Build).knowledge_gate == 1.0f);
+    CHECK(f.score(sim::ActionId::Craft).knowledge_gate == 1.0f);
+    CHECK(f.score(sim::ActionId::GatherMaterial).knowledge_gate == 1.0f);
+}
+
+TEST_CASE("B16b / P2-H: Rally scores below 0.1 with zero allies") {
+    const ThreatFixture f{};
+    CHECK(f.score(sim::ActionId::Rally, 0u) < 0.1f);
+    CHECK(f.score(sim::ActionId::Rally, 3u) > f.score(sim::ActionId::Rally, 0u));
+}
+
+TEST_CASE("B16b / P2-H: Defend scales with nearby allies") {
+    const ThreatFixture f{};
+    CHECK(f.score(sim::ActionId::Defend, 1u) > f.score(sim::ActionId::Defend, 0u));
+    CHECK(f.score(sim::ActionId::Defend, 3u) > f.score(sim::ActionId::Defend, 1u));
+}
+
+TEST_CASE("B16b / P2-H: Flee rises as (1 - health) rises and when outnumbered") {
+    ThreatFixture f{};
+    float prev{-1.0f};
+    for (const float health : {1.0f, 0.75f, 0.5f, 0.25f}) {
+        CAPTURE(health);
+        REQUIRE(f.people.set_health(f.pid, health));
+        const float flee{f.score(sim::ActionId::Flee, 2u)};
+        CHECK(flee > prev);
+        prev = flee;
+    }
+    REQUIRE(f.people.set_health(f.pid, 1.0f));
+    CHECK(f.score(sim::ActionId::Flee, 1u, 3u) > f.score(sim::ActionId::Flee, 3u, 1u));
+}
+
+TEST_CASE("B16b / P2-H: the engine counts allies and threats once per decision") {
+    sim::SimConfig cfg{};
+    cfg.seed = 16103u;
+    cfg.world_width_tiles = 64;
+    cfg.world_height_tiles = 64;
+    sim::SimEngine engine{cfg};
+    const sim::PersonId a{engine.spawn_person({sim::TileCoord{20, 20}})};
+    const sim::PersonId b{engine.spawn_person({sim::TileCoord{21, 20}})};
+    const sim::PersonId c{engine.spawn_person({sim::TileCoord{22, 21}})};
+    REQUIRE(a.is_valid());
+    REQUIRE(b.is_valid());
+    REQUIRE(c.is_valid());
+    const auto alone_ctx{engine.local_context(a)};
+    REQUIRE(alone_ctx.has_value());
+    CHECK(alone_ctx->ally_count == 2u);
+    CHECK(alone_ctx->threat_count == 0u);
+
+    for (const sim::TileCoord pos : {sim::TileCoord{24, 20}, sim::TileCoord{20, 24}}) {
+        REQUIRE(engine.spawn_wildlife({pos, sim::WildlifeKind::Predator}).is_valid());
+    }
+    const auto threat_ctx{engine.local_context(a)};
+    REQUIRE(threat_ctx.has_value());
+    CHECK(threat_ctx->threat_nearby);
+    CHECK(threat_ctx->threat_count == 2u);
+    CHECK(threat_ctx->ally_count == 2u);
 }

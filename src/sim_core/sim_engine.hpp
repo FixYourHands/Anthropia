@@ -181,6 +181,8 @@ private:
         WildlifeId prey_id{};
         TileCoord prey_pos{};
         std::int32_t prey_dist{0};
+        /// Predators within the threat radius the scan was given (saturates at 65535).
+        std::uint16_t threat_count{0u};
     };
 
     void step_wildlife();
@@ -194,8 +196,10 @@ private:
     void prune_dead_entities() noexcept;
     void leave_civic_containers(PersonId id, BandId band_id,
                                 SettlementId settlement_id) noexcept;
-    /// Nearest predator and prey within max_radius; scratch is the query buffer.
+    /// Nearest predator and prey within max_radius, and the predators within threat_radius;
+    /// scratch is the query buffer.
     [[nodiscard]] NearbyWildlife scan_nearby_wildlife(TileCoord pos, std::int32_t max_radius,
+                                                        std::int32_t threat_radius,
                                                         std::vector<WildlifeId>& scratch) const;
     /// The one LocalContext builder (audit P2-3): step_people and local_context both call it.
     /// stats receives the teach-peer scan, or nothing if null.

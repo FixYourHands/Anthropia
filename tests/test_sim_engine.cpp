@@ -212,7 +212,8 @@ TEST_CASE("Phase 2 multi-tick loop: Bands form, couples pair & reproduce determi
         CHECK(a == b);
     }
 
-    // Pre-seed friendly social familiarity so some adults pair early and reproduce past 480 ticks.
+    // Pre-seed friendly social familiarity so some adults pair early and reproduce. B16b's
+    // ungated Forage leaves less time to socialize: the first birth on this seed is at tick 973.
     for (std::size_t i{0u}; i + 1u < 16u; i += 2u) {
         engine_a.social_graph_mut().adjust_mutual(engine_a.people().ids()[i],
                                                   engine_a.people().ids()[i + 1u], 0.45f, 0.30f,
@@ -222,9 +223,9 @@ TEST_CASE("Phase 2 multi-tick loop: Bands form, couples pair & reproduce determi
                                                   0.0f, 0.20f, 0u);
     }
 
-    engine_a.step(700u);
+    engine_a.step(1000u);
     sim_test::check_invariants(engine_a);
-    engine_b.step(700u);
+    engine_b.step(1000u);
     sim_test::check_invariants(engine_b);
     CHECK(engine_a.state_hash() == engine_b.state_hash());
 

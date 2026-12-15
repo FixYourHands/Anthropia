@@ -10,6 +10,9 @@ namespace sim {
 
 namespace {
 
+/// Allies beyond this many add nothing to Defend or Rally (audit P2-H).
+constexpr std::uint16_t ALLY_SUPPORT_CAP{3u};
+
 template <typename Vec>
 void swap_and_pop_at(Vec& vec, std::size_t removed_idx, std::size_t last_idx) noexcept {
     if (removed_idx != last_idx) {
@@ -417,6 +420,7 @@ struct PersonStorage::ScoringInputs {
     float fear{0.0f};
     float anger{0.0f};
     float calm{0.0f};
+    float health{1.0f};
     float mem_threat{0.0f};
 };
 
@@ -445,6 +449,7 @@ PersonStorage::ScoringInputs PersonStorage::scoring_inputs(std::size_t dense_idx
     in.fear = m_fear[dense_idx];
     in.anger = m_anger[dense_idx];
     in.calm = calm_needs_factor(in.hunger, in.thirst, in.fear);
+    in.health = clamp_unit(m_health[dense_idx]);
     in.mem_threat = m_memories[dense_idx].has_kind(MemoryKind::ThreatSeen) ? 0.5f : 0.0f;
     return in;
 }
@@ -454,7 +459,17 @@ ScoreBreakdown PersonStorage::score_prepared(const ScoringInputs& in, ActionId a
     const KnowledgeMap& kmap{*in.kmap};
     float urgency{0.0f};
     float context{1.0f};
+    // Survival actions are always open; a non-survival action is 0 until its prerequisite is
+    // met and exactly 1 after, with no partial floor and nothing above 1 (audit P2-G).
     float knowledge_gate{1.0f};
+    auto requires_lv1{[&kmap](KnowledgeDomain domain) {
+        return kmap.xp(domain) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.0f;
+    }};
+    // Threat responses read the allies counted once per decision (audit P2-H), capped at 3.
+    const float ally_support{
+        static_cast<float>(std::min<std::uint16_t>(ctx.ally_count, ALLY_SUPPORT_CAP)) /
+        static_cast<float>(ALLY_SUPPORT_CAP)};
+    const bool outnumbered{std::max<std::uint16_t>(ctx.threat_count, 1u) > ctx.ally_count};
 
     switch (action) {
     case ActionId::Drink:
@@ -464,13 +479,13 @@ ScoreBreakdown PersonStorage::score_prepared(const ScoringInputs& in, ActionId a
     case ActionId::Forage:
         urgency = quadratic_urgency(in.hunger);
         context = in.food_reachable ? 1.0f : 0.0f;
-        knowledge_gate = 0.80f + (0.20f * clamp_unit(kmap.xp(KnowledgeDomain::Foraging) /
-                                                     KNOWLEDGE_LV2_XP));
         break;
     case ActionId::Hunt:
         urgency = std::max(quadratic_urgency(in.hunger), 0.12f * in.calm);
-        context = in.food_reachable ? 0.8f : 0.0f;
-        knowledge_gate = kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.45f;
+        // Unarmed hunting is weaker, which is context (weapon tier), not a knowledge gate.
+        context = !in.food_reachable                                        ? 0.0f
+                  : kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP ? 0.8f
+                                                                            : 0.36f;
         break;
     case ActionId::Rest:
         urgency = std::max(quadratic_urgency(in.fatigue), 0.08f);
@@ -482,11 +497,14 @@ ScoreBreakdown PersonStorage::score_prepared(const ScoringInputs& in, ActionId a
         break;
     case ActionId::Flee:
         urgency = quadratic_urgency(in.fear);
-        context = ctx.threat_nearby ? 1.2f : 0.0f;
+        context = ctx.threat_nearby
+                      ? std::min(1.5f, 0.9f + (0.4f * (1.0f - in.health)) +
+                                           (outnumbered ? 0.2f : 0.0f))
+                      : 0.0f;
         break;
     case ActionId::Defend:
         urgency = ctx.threat_nearby ? 0.9f : 0.0f;
-        context = ctx.threat_nearby ? 1.0f : 0.0f;
+        context = ctx.threat_nearby ? (0.7f + (0.3f * ally_support)) : 0.0f;
         break;
     case ActionId::Attack:
         urgency = std::max(quadratic_urgency(in.anger), in.hunger * 0.5f);
@@ -494,7 +512,7 @@ ScoreBreakdown PersonStorage::score_prepared(const ScoringInputs& in, ActionId a
         break;
     case ActionId::Rally:
         urgency = ctx.threat_nearby ? 0.8f : 0.0f;
-        context = ctx.threat_nearby ? 0.9f : 0.0f;
+        context = ctx.threat_nearby ? (0.9f * ally_support) : 0.0f;
         break;
     case ActionId::ProtectDependant:
         urgency = ctx.threat_nearby ? (0.7f * std::max(0.3f, in.fear)) : 0.0f;
@@ -506,12 +524,11 @@ ScoreBreakdown PersonStorage::score_prepared(const ScoringInputs& in, ActionId a
     case ActionId::Build:
         urgency = std::max(in.warmth_def * 0.7f, 0.20f * in.calm);
         context = ctx.can_build_now ? 1.0f : 0.20f;
-        knowledge_gate =
-            kmap.xp(KnowledgeDomain::NaturalShelter) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.40f;
+        knowledge_gate = requires_lv1(KnowledgeDomain::NaturalShelter);
         break;
     case ActionId::Craft:
         urgency = 0.18f * in.calm;
-        knowledge_gate = kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.40f;
+        knowledge_gate = requires_lv1(KnowledgeDomain::Toolmaking);
         break;
     case ActionId::Socialize:
         urgency = quadratic_urgency(in.social);
@@ -530,17 +547,13 @@ ScoreBreakdown PersonStorage::score_prepared(const ScoringInputs& in, ActionId a
         break;
     case ActionId::Farm:
         urgency = ctx.can_farm ? std::max(in.hunger * 0.6f, 0.22f * in.calm) : 0.0f;
+        // The prerequisite (Agriculture Lv 1 or an existing CropPlot) is in can_farm.
         context = ctx.can_farm ? 1.0f : 0.0f;
-        knowledge_gate = 0.90f + (0.20f * clamp_unit(kmap.xp(KnowledgeDomain::Agriculture) /
-                                                     KNOWLEDGE_LV2_XP));
         break;
     case ActionId::GatherMaterial:
         urgency = ctx.can_gather_material ? (0.24f * in.calm) : 0.0f;
         context = ctx.can_gather_material ? 1.0f : 0.0f;
-        knowledge_gate = kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP
-                             ? (1.0f + (0.15f * clamp_unit(kmap.xp(KnowledgeDomain::Toolmaking) /
-                                                           KNOWLEDGE_LV2_XP)))
-                             : 0.65f;
+        knowledge_gate = requires_lv1(KnowledgeDomain::Toolmaking);
         break;
     case ActionId::Count:
         break;

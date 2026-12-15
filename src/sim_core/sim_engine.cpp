@@ -533,11 +533,11 @@ void SimEngine::step_people() {
 
         const PersonId pid{m_people.ids()[i]};
         const TileCoord pos{m_people.positions()[i]};
-        const NearbyWildlife nearby{
-            scan_nearby_wildlife(pos, PREY_HUNT_RADIUS, m_scratch_wildlife)};
         const bool interrupted{has_flag(m_people.flags()[i], PersonFlag::ThreatInterrupted)};
         const std::int32_t threat_radius{interrupted ? THREAT_RELEASE_RADIUS
                                                      : THREAT_SENSE_RADIUS};
+        const NearbyWildlife nearby{
+            scan_nearby_wildlife(pos, PREY_HUNT_RADIUS, threat_radius, m_scratch_wildlife)};
         const bool threat_nearby{nearby.predator_id.is_valid() &&
                                  nearby.predator_dist <= threat_radius};
 
@@ -573,7 +573,9 @@ LocalContext SimEngine::build_local_context(std::size_t dense_idx, const NearbyW
     const SettlementData* settlement{m_settlements.try_get(sid)};
     // O(9) from bucket sizes. Everyone in the grid is alive during step_people: deaths so far
     // this tick were pruned before it, and people cannot kill people in it.
-    const bool has_company{m_chunk_grid.count_chunk_radius(pos, 1) > 1u};
+    // Allies are counted once here, from the same bucket sizes (audit P2-H).
+    const std::size_t people_near{m_chunk_grid.count_chunk_radius(pos, 1)};
+    const bool has_company{people_near > 1u};
     const bool has_hut{settlement != nullptr &&
                        m_settlements.has_built_structure(sid, StructureKind::Hut)};
     const bool has_crop_plots{settlement != nullptr &&
@@ -605,6 +607,9 @@ LocalContext SimEngine::build_local_context(std::size_t dense_idx, const NearbyW
          settlement->stockpile.flint < 20.0f || settlement->stockpile.clay < 20.0f);
     ctx.can_build_now = can_build_now;
     ctx.has_company = has_company;
+    ctx.ally_count = static_cast<std::uint16_t>(
+        std::min<std::size_t>(people_near > 0u ? people_near - 1u : 0u, UINT16_MAX));
+    ctx.threat_count = threat_nearby ? nearby.threat_count : std::uint16_t{0u};
     return ctx;
 }
 
@@ -614,16 +619,18 @@ std::optional<LocalContext> SimEngine::local_context(PersonId id) const {
         return std::nullopt;
     }
     const TileCoord pos{m_people.positions()[*idx]};
-    std::vector<WildlifeId> scratch{};
-    const NearbyWildlife nearby{scan_nearby_wildlife(pos, PREY_HUNT_RADIUS, scratch)};
     const bool interrupted{has_flag(m_people.flags()[*idx], PersonFlag::ThreatInterrupted)};
     const std::int32_t threat_radius{interrupted ? THREAT_RELEASE_RADIUS : THREAT_SENSE_RADIUS};
+    std::vector<WildlifeId> scratch{};
+    const NearbyWildlife nearby{
+        scan_nearby_wildlife(pos, PREY_HUNT_RADIUS, threat_radius, scratch)};
     const bool threat_nearby{nearby.predator_id.is_valid() &&
                              nearby.predator_dist <= threat_radius};
     return build_local_context(*idx, nearby, threat_nearby, nullptr);
 }
 
 SimEngine::NearbyWildlife SimEngine::scan_nearby_wildlife(TileCoord pos, std::int32_t max_radius,
+                                                          std::int32_t threat_radius,
                                                           std::vector<WildlifeId>& scratch) const {
     NearbyWildlife result{};
     result.predator_dist = max_radius + 1;
@@ -641,6 +648,9 @@ SimEngine::NearbyWildlife SimEngine::scan_nearby_wildlife(TileCoord pos, std::in
             continue;
         }
         if (m_wildlife.kinds()[*w_idx] == WildlifeKind::Predator) {
+            if (dist <= threat_radius && result.threat_count < UINT16_MAX) {
+                ++result.threat_count;
+            }
             if (dist < result.predator_dist) {
                 result.predator_dist = dist;
                 result.predator_id = wid;

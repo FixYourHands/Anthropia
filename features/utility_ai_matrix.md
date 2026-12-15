@@ -25,9 +25,14 @@ $$\text{Score}(A) = \text{BaseUrgency}(A) \times \text{TraitMult}(A) \times \tex
      * **Judging (`Te/Ti/Fe/Fi`):** `Fe` boosts `GroupNorm` and penalizes `CovertOrTaboo`; `Fi` resists norm pressure on value-aligned acts; `Te` boosts productive/defensive throughput; `Ti` boosts `Experiment` and ignores arbitrary taboos.
 4. **`LocalContext(A)` (`0.0f` to `1.5f`):**
    * Sourced from `32×32` `ChunkGrid` neighbor queries: resource/target presence (`0.0f` if none in range), distance falloff `1.0f / (1.0f + dist * 0.05f)`, and threat/ally ratios.
-5. **`KnowledgeGate(A)` (`0.0f`, or `0.5f..1.5f`):**
-   * `0.0f` if an action requires an unmet Mastery XP threshold (under `Basic Instincts`, survival actions start unlocked); otherwise scales mildly with mastery confidence (`1.0f + 0.005f * mastery_xp`).
-   * **Decision (audit P2-G, recorded in B6; scorer change ships in B16b):** survival actions (`Drink`, `Forage`, `Hunt`, `Rest`, `SeekShelter`, `Flee`) are **always open** under both presets, so `ZeroKnowledge` can't lock a population out of food and water. Non-survival actions (`Build`, `Craft`, `Farm`, `GatherMaterial`, `Teach`, …) get `KnowledgeGate = 0.0f` when their prerequisite is unmet, with no partial floor. The current floors (Hunt 0.45, Build 0.40, Craft 0.40, Gather 0.65, Forage 0.80) and the above-1 values (Farm ≤ 1.10, Gather ≤ 1.15) are drift that B16b removes.
+   * **Threat context (audit P2-H, B16b):** `step_people` counts once per decision `ally_count` (other people in the agent's own and adjacent chunks, from the `ChunkGrid` bucket sizes) and `threat_count` (predators within the threat radius). `ally_support = min(ally_count, 3) / 3`; `outnumbered = max(threat_count, 1) > ally_count`.
+     * `Flee`: `min(1.5, 0.9 + 0.4 * (1 - health) + (outnumbered ? 0.2 : 0))`.
+     * `Defend`: `0.7 + 0.3 * ally_support`.
+     * `Rally`: `0.9 * ally_support`, so `0.0f` with no allies.
+     * `Hunt`: `0.8` with `Toolmaking Lv 1` (armed), `0.36` without; weapon tier is context, not a knowledge gate.
+5. **`KnowledgeGate(A)` (`0.0f` or `1.0f`):**
+   * **Decision (audit P2-G, recorded in B6, shipped in B16b):** survival actions (`Drink`, `Forage`, `Hunt`, `Rest`, `SeekShelter`, `Flee`) are **always open** (`1.0f`) under both presets, so `ZeroKnowledge` can't lock a population out of food and water. A non-survival action is `0.0f` while its prerequisite is unmet and exactly `1.0f` once met: no partial floor, no mastery bonus above 1. Mastery shows up in outcomes (work rate, yields), not in the score.
+   * Prerequisites: `Build` needs `NaturalShelter Lv 1`; `Craft` and `GatherMaterial` need `Toolmaking Lv 1`; `Teach` needs a teachable peer (`can_teach`). `Farm`'s prerequisite (`Agriculture Lv 1` or an existing `CropPlot`) lives in `can_farm`, so its gate is `1.0f`. Under `ZeroKnowledge`, `Experiment` trains the root domains, so every gate can open.
    * **XP grants follow the DAG (B6):** every XP grant goes through `SimEngine::grant_xp_with_memory`, which checks `KnowledgeRegistry::can_learn` (a present mentor's knowledge counts for Teach). If the primary domain is locked, the grant goes to the action's fallback domain if one is set and that domain is learnable (Hunt → `Toolmaking`, Craft and clay gathering → `Toolmaking`, Build → `NaturalShelter`), and otherwise to nothing. Farm has no fallback.
 
 ---
