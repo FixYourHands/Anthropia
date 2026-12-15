@@ -550,10 +550,7 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
                 m_people.relieve_hunger(
                     pid, yielded * PersonStorage::FORAGE_HUNGER_PER_FLORA * mastery_bonus);
                 grant_xp_with_memory(pid, KnowledgeDomain::Foraging, 0.35f * m_delta_hours, pos);
-                if (m_knowledge_registry.can_learn(m_people.knowledge()[dense_idx],
-                                                   KnowledgeDomain::Botany)) {
-                    grant_xp_with_memory(pid, KnowledgeDomain::Botany, 0.22f * m_delta_hours, pos);
-                }
+                grant_xp_with_memory(pid, KnowledgeDomain::Botany, 0.22f * m_delta_hours, pos);
                 if (m_people.hunger()[dense_idx] < 0.35f) {
                     if (m_settlements.is_alive(sid)) {
                         (void)m_settlements.deposit_resource(sid, SettlementResource::Food,
@@ -590,12 +587,8 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
                     } else if (m_bands.is_alive(band_id)) {
                         (void)m_bands.deposit_food(band_id, 0.40f);
                     }
-                    if (m_knowledge_registry.can_learn(m_people.knowledge()[dense_idx],
-                                                       KnowledgeDomain::HuntingCombat)) {
-                        grant_xp_with_memory(pid, KnowledgeDomain::HuntingCombat, 0.50f, pos);
-                    } else {
-                        grant_xp_with_memory(pid, KnowledgeDomain::Toolmaking, 0.35f, pos);
-                    }
+                    grant_xp_with_memory(pid, KnowledgeDomain::HuntingCombat, 0.50f, pos,
+                                         XpFallback{KnowledgeDomain::Toolmaking, 0.35f});
                     m_people.record_memory(
                         pid, MemoryEntry{m_tick, PersonId{}, pos, 1.0f, MemoryKind::FoodFound});
                 }
@@ -746,15 +739,12 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
         break;
     case ActionId::Craft: {
         const SettlementId sid{m_people.settlement_ids()[dense_idx]};
-        if (m_knowledge_registry.can_learn(m_people.knowledge()[dense_idx],
-                                           KnowledgeDomain::Pottery)) {
-            grant_xp_with_memory(pid, KnowledgeDomain::Pottery, 0.40f * m_delta_hours, pos);
-            if (m_settlements.is_alive(sid)) {
-                (void)m_settlements.withdraw_resource(sid, SettlementResource::Clay,
-                                                      0.10f * m_delta_hours);
-            }
-        } else {
-            grant_xp_with_memory(pid, KnowledgeDomain::Toolmaking, 0.30f * m_delta_hours, pos);
+        const auto granted{grant_xp_with_memory(
+            pid, KnowledgeDomain::Pottery, 0.40f * m_delta_hours, pos,
+            XpFallback{KnowledgeDomain::Toolmaking, 0.30f * m_delta_hours})};
+        if (granted == KnowledgeDomain::Pottery && m_settlements.is_alive(sid)) {
+            (void)m_settlements.withdraw_resource(sid, SettlementResource::Clay,
+                                                  0.10f * m_delta_hours);
         }
         break;
     }
@@ -811,12 +801,29 @@ bool SimEngine::step_person_toward(std::size_t dense_idx, TileCoord target) {
     return false;
 }
 
-void SimEngine::grant_xp_with_memory(PersonId pid, KnowledgeDomain domain, float delta_xp,
-                                     TileCoord pos) {
-    if (m_people.add_knowledge_xp(pid, domain, delta_xp)) {
+std::optional<KnowledgeDomain> SimEngine::grant_xp_with_memory(
+    PersonId pid, KnowledgeDomain domain, float delta_xp, TileCoord pos,
+    std::optional<XpFallback> fallback, const KnowledgeMap* mentor) {
+    const auto idx{m_people.dense_index(pid)};
+    if (!idx.has_value()) {
+        return std::nullopt;
+    }
+    const KnowledgeMap& kmap{m_people.knowledge()[*idx]};
+    KnowledgeDomain granted{domain};
+    float granted_xp{delta_xp};
+    if (!m_knowledge_registry.can_learn(kmap, domain, mentor)) {
+        if (!fallback.has_value() ||
+            !m_knowledge_registry.can_learn(kmap, fallback->domain, mentor)) {
+            return std::nullopt;
+        }
+        granted = fallback->domain;
+        granted_xp = fallback->delta_xp;
+    }
+    if (m_people.add_knowledge_xp(pid, granted, granted_xp)) {
         (void)m_people.record_memory(
             pid, MemoryEntry{m_tick, PersonId{}, pos, 1.0f, MemoryKind::LearnedSkill});
     }
+    return granted;
 }
 
 bool SimEngine::has_teachable_peer(std::size_t teacher_idx) const noexcept {
@@ -942,12 +949,10 @@ void SimEngine::perform_teach(std::size_t teacher_idx) {
     const float capped_delta{std::min(transfer, std::max(0.0f, teacher_cap - student_cur))};
     if (capped_delta > 0.0f) {
         grant_xp_with_memory(best_student, best_domain, capped_delta,
-                             m_people.positions()[*s_idx]);
+                             m_people.positions()[*s_idx], std::nullopt, &teacher_kmap);
     }
 
-    if (m_knowledge_registry.can_learn(teacher_kmap, KnowledgeDomain::Teaching)) {
-        grant_xp_with_memory(teacher_id, KnowledgeDomain::Teaching, 0.45f * m_delta_hours, pos);
-    }
+    grant_xp_with_memory(teacher_id, KnowledgeDomain::Teaching, 0.45f * m_delta_hours, pos);
 
     m_social_graph.adjust_link(best_student, teacher_id, 0.05f, 0.06f, 0.0f, 0.08f, m_tick);
     m_social_graph.adjust_link(teacher_id, best_student, 0.04f, 0.04f, 0.0f, 0.02f, m_tick);
@@ -1407,7 +1412,8 @@ void SimEngine::perform_gather_material(std::size_t dense_idx) {
                 gathered += m_world.harvest_flora(*source, 0.25f);
             }
             (void)m_settlements.deposit_resource(sid, target_res, gathered);
-            grant_xp_with_memory(pid, xp_domain, 0.30f * m_delta_hours, *source);
+            grant_xp_with_memory(pid, xp_domain, 0.30f * m_delta_hours, *source,
+                                 XpFallback{KnowledgeDomain::Toolmaking, 0.30f * m_delta_hours});
         } else {
             (void)step_person_toward(dense_idx, *source);
         }
@@ -1416,7 +1422,8 @@ void SimEngine::perform_gather_material(std::size_t dense_idx) {
 
     // Surface scavenge fallback when rich deposits are absent in search radius.
     (void)m_settlements.deposit_resource(sid, target_res, 0.25f * m_delta_hours);
-    grant_xp_with_memory(pid, xp_domain, 0.20f * m_delta_hours, pos);
+    grant_xp_with_memory(pid, xp_domain, 0.20f * m_delta_hours, pos,
+                         XpFallback{KnowledgeDomain::Toolmaking, 0.20f * m_delta_hours});
 }
 
 void SimEngine::perform_settlement_build(std::size_t dense_idx) {
@@ -1425,14 +1432,11 @@ void SimEngine::perform_settlement_build(std::size_t dense_idx) {
     const SettlementId sid{m_people.settlement_ids()[dense_idx]};
     const SettlementData* s{m_settlements.try_get(sid)};
 
+    // Building without PrimitiveConstruction's prerequisites trains NaturalShelter instead.
+    const XpFallback shelter_xp{KnowledgeDomain::NaturalShelter, 0.30f * m_delta_hours};
     if (s == nullptr) {
-        if (m_knowledge_registry.can_learn(m_people.knowledge()[dense_idx],
-                                           KnowledgeDomain::PrimitiveConstruction)) {
-            grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction,
-                                 0.40f * m_delta_hours, pos);
-        } else {
-            grant_xp_with_memory(pid, KnowledgeDomain::NaturalShelter, 0.30f * m_delta_hours, pos);
-        }
+        grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction, 0.40f * m_delta_hours,
+                             pos, shelter_xp);
         return;
     }
 
@@ -1445,7 +1449,7 @@ void SimEngine::perform_settlement_build(std::size_t dense_idx) {
             (void)m_settlements.advance_structure_work(sid, *pending,
                                                        0.45f * m_delta_hours * lv_bonus);
             grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction,
-                                 0.45f * m_delta_hours, *pending);
+                                 0.45f * m_delta_hours, *pending, shelter_xp);
         } else {
             (void)step_person_toward(dense_idx, *pending);
         }
@@ -1476,17 +1480,13 @@ void SimEngine::perform_settlement_build(std::size_t dense_idx) {
                 m_settlements.place_structure(sid, desired, *tile)) {
                 (void)m_world.set_tile_structure(*tile, desired);
                 grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction,
-                                     0.35f * m_delta_hours, *tile);
+                                     0.35f * m_delta_hours, *tile, shelter_xp);
                 return;
             }
         }
     }
 
-    if (m_knowledge_registry.can_learn(m_people.knowledge()[dense_idx],
-                                       KnowledgeDomain::PrimitiveConstruction)) {
-        grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction, 0.30f * m_delta_hours,
-                             pos);
-    }
+    grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction, 0.30f * m_delta_hours, pos);
 }
 
 std::optional<TileCoord> SimEngine::random_walkable_step(TileCoord from) {

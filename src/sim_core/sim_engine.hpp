@@ -122,6 +122,12 @@ public:
 private:
     friend struct StorageTestAccess;
 
+    /// Where XP goes when the primary domain's DAG prerequisites are unmet.
+    struct XpFallback {
+        KnowledgeDomain domain{KnowledgeDomain::Toolmaking};
+        float delta_xp{0.0f};
+    };
+
     struct NearbyWildlife {
         WildlifeId predator_id{};
         TileCoord predator_pos{};
@@ -156,7 +162,13 @@ private:
     void perform_farm(std::size_t dense_idx);
     void perform_gather_material(std::size_t dense_idx);
     void perform_settlement_build(std::size_t dense_idx);
-    void grant_xp_with_memory(PersonId pid, KnowledgeDomain domain, float delta_xp, TileCoord pos);
+    /// The single XP choke point: grants delta_xp in domain only if the knowledge DAG allows it
+    /// (KnowledgeRegistry::can_learn, optionally through a present mentor), otherwise grants
+    /// fallback->delta_xp in fallback->domain if that is learnable, otherwise nothing. Records a
+    /// LearnedSkill memory on a level-up. Returns the domain that got the XP, or nullopt.
+    std::optional<KnowledgeDomain> grant_xp_with_memory(
+        PersonId pid, KnowledgeDomain domain, float delta_xp, TileCoord pos,
+        std::optional<XpFallback> fallback = std::nullopt, const KnowledgeMap* mentor = nullptr);
     [[nodiscard]] std::optional<TileCoord> random_walkable_step(TileCoord from);
 
     std::mt19937_64 m_rng;

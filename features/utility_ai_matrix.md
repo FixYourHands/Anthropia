@@ -27,6 +27,8 @@ $$\text{Score}(A) = \text{BaseUrgency}(A) \times \text{TraitMult}(A) \times \tex
    * Sourced from `32×32` `ChunkGrid` neighbor queries: resource/target presence (`0.0f` if none in range), distance falloff `1.0f / (1.0f + dist * 0.05f)`, and threat/ally ratios.
 5. **`KnowledgeGate(A)` (`0.0f`, or `0.5f..1.5f`):**
    * `0.0f` if an action requires an unmet Mastery XP threshold (under `Basic Instincts`, survival actions start unlocked); otherwise scales mildly with mastery confidence (`1.0f + 0.005f * mastery_xp`).
+   * **Decision (audit P2-G, recorded in B6; scorer change ships in B16b):** survival actions (`Drink`, `Forage`, `Hunt`, `Rest`, `SeekShelter`, `Flee`) are **always open** under both presets, so `ZeroKnowledge` can't lock a population out of food and water. Non-survival actions (`Build`, `Craft`, `Farm`, `GatherMaterial`, `Teach`, …) get `KnowledgeGate = 0.0f` when their prerequisite is unmet, with no partial floor. The current floors (Hunt 0.45, Build 0.40, Craft 0.40, Gather 0.65, Forage 0.80) and the above-1 values (Farm ≤ 1.10, Gather ≤ 1.15) are drift that B16b removes.
+   * **XP grants follow the DAG (B6):** every XP grant goes through `SimEngine::grant_xp_with_memory`, which checks `KnowledgeRegistry::can_learn` (a present mentor's knowledge counts for Teach). If the primary domain is locked, the grant goes to the action's fallback domain if one is set and that domain is learnable (Hunt → `Toolmaking`, Craft and clay gathering → `Toolmaking`, Build → `NaturalShelter`), and otherwise to nothing. Farm has no fallback.
 
 ---
 
