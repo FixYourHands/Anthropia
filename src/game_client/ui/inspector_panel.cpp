@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <string_view>
 
 namespace sim::client {
@@ -216,62 +217,6 @@ void select_and_focus_person(const SimEngine& engine, DirectorState& director, P
     selected_person = target;
     selected_settlement.reset();
     director.request_focus_tile = engine.people().positions()[*idx];
-}
-
-[[nodiscard]] float estimate_action_urgency(const PersonStorage& people, std::size_t idx,
-                                            ActionId action) noexcept {
-    const float hunger{people.hunger()[idx]};
-    const float thirst{people.thirst()[idx]};
-    const float fatigue{people.fatigue()[idx]};
-    const float warmth_def{clamp_unit(1.0f - people.warmth()[idx])};
-    const float social{people.social_need()[idx]};
-    const float fear{people.fear()[idx]};
-    const float anger{people.anger()[idx]};
-    const float calm{calm_needs_factor(hunger, thirst, fear)};
-
-    switch (action) {
-    case ActionId::Drink:
-        return quadratic_urgency(thirst);
-    case ActionId::Forage:
-        return quadratic_urgency(hunger);
-    case ActionId::Hunt:
-        return std::max(quadratic_urgency(hunger), 0.12f * calm);
-    case ActionId::Rest:
-        return std::max(quadratic_urgency(fatigue), 0.08f);
-    case ActionId::SeekShelter:
-        return std::max(quadratic_urgency(warmth_def), fear * 0.6f);
-    case ActionId::Flee:
-        return quadratic_urgency(fear);
-    case ActionId::Defend:
-        return 0.9f;
-    case ActionId::Attack:
-        return std::max(quadratic_urgency(anger), hunger * 0.5f);
-    case ActionId::Rally:
-        return 0.8f;
-    case ActionId::ProtectDependant:
-        return 0.7f * std::max(0.3f, fear);
-    case ActionId::Experiment:
-        return 0.15f * calm;
-    case ActionId::Build:
-        return std::max(warmth_def * 0.7f, 0.20f * calm);
-    case ActionId::Craft:
-        return 0.18f * calm;
-    case ActionId::Socialize:
-        return quadratic_urgency(social);
-    case ActionId::ShareFood:
-        return 0.20f;
-    case ActionId::Teach:
-        return 0.15f * calm;
-    case ActionId::Migrate:
-        return 0.45f;
-    case ActionId::Farm:
-        return std::max(hunger * 0.6f, 0.22f * calm);
-    case ActionId::GatherMaterial:
-        return 0.20f * calm;
-    case ActionId::Count:
-        break;
-    }
-    return 0.25f;
 }
 
 void draw_trait_group(const char* title, const std::array<float, TRAIT_COUNT>& traits,
@@ -837,8 +782,11 @@ void InspectorPanel::draw_person_overview_tab(const SimEngine& engine, std::size
                                               PersonId person_id) {
     const PersonStorage& people{engine.people()};
     const ActionId action{people.current_actions()[dense_idx]};
-    const float urgency{estimate_action_urgency(people, dense_idx, action)};
-    const auto explanation{people.explain_decision(person_id, action, urgency)};
+    // Re-scored now by the simulation's own scorer, with the context it would see now.
+    std::optional<DecisionExplanation> explanation{};
+    if (const auto ctx{engine.local_context(person_id)}; ctx.has_value()) {
+        explanation = people.explain_decision(person_id, action, *ctx);
+    }
 
     ImGui::Spacing();
     ImGui::TextColored(ImVec4{0.62f, 0.82f, 0.98f, 1.0f}, "Current Action & Utility AI - Why?");
@@ -856,8 +804,9 @@ void InspectorPanel::draw_person_overview_tab(const SimEngine& engine, std::size
 
         if (explanation.has_value()) {
             char score_buf[32]{};
-            std::snprintf(score_buf, sizeof(score_buf), "Score: %.2f",
-                          static_cast<double>(explanation->total_score));
+            const ScoreBreakdown& score{explanation->score};
+            std::snprintf(score_buf, sizeof(score_buf), "Score now: %.2f",
+                          static_cast<double>(score.total));
             const float score_w{ImGui::CalcTextSize(score_buf).x + 20.0f};
             ImGui::SameLine();
             if (ImGui::GetContentRegionAvail().x >= score_w) {
@@ -869,10 +818,18 @@ void InspectorPanel::draw_person_overview_tab(const SimEngine& engine, std::size
             draw_pill_badge(score_buf, IM_COL32(26, 56, 74, 255), IM_COL32(68, 174, 202, 255),
                             IM_COL32(180, 236, 248, 255));
 
-            ImGui::TextWrapped("Breakdown: Urgency %.2f  x  Trait %.2f  x  Lens %.2f",
-                               static_cast<double>(explanation->base_urgency),
-                               static_cast<double>(explanation->trait_multiplier),
-                               static_cast<double>(explanation->appraisal_lens));
+            ImGui::TextWrapped("Breakdown: Urgency %.2f  x  Context %.2f  x  Knowledge %.2f",
+                               static_cast<double>(score.base_urgency),
+                               static_cast<double>(score.local_context),
+                               static_cast<double>(score.knowledge_gate));
+            if (score.total > 0.0f) {
+                ImGui::TextWrapped("  x  Trait %.2f  x  Lens %.2f  x  Momentum %.2f",
+                                   static_cast<double>(score.trait_multiplier),
+                                   static_cast<double>(score.appraisal_lens),
+                                   static_cast<double>(score.momentum));
+            } else {
+                ImGui::TextDisabled("Gated to 0 now (no urgency, context or knowledge).");
+            }
 
             const std::string_view t1{trait_name(explanation->top_trait_1)};
             const std::string_view t2{trait_name(explanation->top_trait_2)};

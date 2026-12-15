@@ -160,6 +160,11 @@ public:
         return m_scan_stats;
     }
 
+    /// The LocalContext the scorer would see for id if it decided now, from the same builder
+    /// step_people uses (for the inspector and tests; allocates, and records no scan stats).
+    /// nullopt if id is stale.
+    [[nodiscard]] std::optional<LocalContext> local_context(PersonId id) const;
+
 private:
     friend struct StorageTestAccess;
 
@@ -189,21 +194,33 @@ private:
     void prune_dead_entities() noexcept;
     void leave_civic_containers(PersonId id, BandId band_id,
                                 SettlementId settlement_id) noexcept;
-    [[nodiscard]] NearbyWildlife scan_nearby_wildlife(TileCoord pos,
-                                                        std::int32_t max_radius);
+    /// Nearest predator and prey within max_radius; scratch is the query buffer.
+    [[nodiscard]] NearbyWildlife scan_nearby_wildlife(TileCoord pos, std::int32_t max_radius,
+                                                        std::vector<WildlifeId>& scratch) const;
+    /// The one LocalContext builder (audit P2-3): step_people and local_context both call it.
+    /// stats receives the teach-peer scan, or nothing if null.
+    [[nodiscard]] LocalContext build_local_context(std::size_t dense_idx,
+                                                   const NearbyWildlife& nearby,
+                                                   bool threat_nearby,
+                                                   NeighborScanStats* stats) const;
     void execute_person_action(std::size_t dense_idx, const NearbyWildlife& nearby);
     /// Moves a person one tile toward target. Takes a greedy step unless the person is following
     /// a detour; when the greedy step is blocked, follows WorldGrid::step_toward_with_detour.
     /// If no reachable tile is nearer the target, drops the action lock and records a
     /// PathBlocked memory at the target. Returns true if the person moved.
     bool step_person_toward(std::size_t dense_idx, TileCoord target);
-    [[nodiscard]] bool has_teachable_peer(std::size_t teacher_idx);
+    [[nodiscard]] bool has_teachable_peer(std::size_t teacher_idx,
+                                          NeighborScanStats* stats) const;
     /// Visits at most NEIGHBOR_SCAN_CAP people in the 3x3 chunk block around pos, own chunk
     /// first. Each bucket's start is keyed on (seed, tick, sampler), so the same sampler gets
     /// the same sample for every scan it makes in one tick.
     /// visitor(PersonId) returns true to stop. Records the scan in m_scan_stats.
     template <typename Visitor>
     void visit_nearby_people(TileCoord pos, std::uint64_t sampler, Visitor&& visitor);
+    /// The same scan, recording it in stats if that is not null.
+    template <typename Visitor>
+    void visit_nearby_people(TileCoord pos, std::uint64_t sampler, Visitor&& visitor,
+                             NeighborScanStats* stats) const;
     void perform_experiment(std::size_t dense_idx);
     void perform_teach(std::size_t teacher_idx);
     void perform_farm(std::size_t dense_idx);

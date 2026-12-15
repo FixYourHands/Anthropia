@@ -17,7 +17,7 @@ $$\text{Score}(A) = \text{BaseUrgency}(A) \times \text{TraitMult}(A) \times \tex
 1. **`BaseUrgency(A)` (`0.0f` to `1.0f+`):**
    * Uses quadratic response curves (`x * x`) on dynamic states (`0.0f..1.0f`) so low needs stay quiet and critical needs dominate survival, plus low steady baselines (`~0.15f–0.20f`) for proactive tasks when survival needs are calm.
 2. **`TraitMult(A)` (`std::exp2(std::clamp(bias, -2.0f, 2.0f))`, strictly `0.25f..4.0f`):**
-   * Dot product of the agent's 16 effective traits (`-1.0f..1.0f`, including `INFERIOR_GRIP_DELTAS` when `PersonFlag::InInferiorGrip` is latched at `stress > 0.85f` until `< 0.65f`) against row `A` of `TRAIT_ACTION_WEIGHTS[19][16]`.
+   * Dot product of the agent's 16 effective traits (`-1.0f..1.0f`, including `INFERIOR_GRIP_DELTAS` when `PersonFlag::InInferiorGrip` is latched at `stress > 0.85f` until `< 0.65f`) against row `A` of `TRAIT_ACTION_WEIGHTS[ACTION_COUNT][16]` (`ACTION_COUNT` is `ActionId::Count`, currently 19).
    * `bias = 0.0f` $\rightarrow$ `1.0×`; `+1.0f` $\rightarrow$ `2.0×`; `-1.0f` $\rightarrow$ `0.5×`.
 3. **`AppraisalLens(A)` (`~0.6f` to `1.5f`):**
    * Driven by `ActionTag` bitflags and `CognitiveType` (`TYPE_STACKS[cognitive_type]`):
@@ -87,7 +87,7 @@ Columns match `TraitId` order (`0..15`):
 | **`Farm`** | `0.0` | `-0.1` | `0.1` | `0.2` | `0.0` | `0.0` | `0.1` | `0.0` | `0.7` | `0.3` | `0.6` | `-0.1` | `0.1` | `0.3` | `0.0` | `0.1` |
 | **`GatherMaterial`** | `0.0` | `0.0` | `0.1` | `0.1` | `0.0` | `0.0` | `0.1` | `0.0` | `0.7` | `0.3` | `0.4` | `0.0` | `0.0` | `0.4` | `0.0` | `0.1` |
 
-*(Total size in `sim_core`: `19 × 16 × 4 bytes = 1,216 bytes` as a `constexpr` array.)*
+*(Total size in `sim_core`: `ACTION_COUNT × 16 × 4 bytes` (1,216 bytes at 19 actions) as a `constexpr` array.)*
 
 ---
 

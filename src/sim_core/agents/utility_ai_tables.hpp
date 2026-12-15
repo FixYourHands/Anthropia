@@ -12,7 +12,6 @@
 
 namespace sim {
 
-inline constexpr std::size_t ACTION_COUNT{19};
 inline constexpr float ACTIVE_ACTION_MOMENTUM{1.15f};
 inline constexpr float MIN_TRAIT_BIAS{-2.0f};
 inline constexpr float MAX_TRAIT_BIAS{2.0f};
@@ -42,6 +41,10 @@ enum class ActionId : std::uint8_t {
     GatherMaterial,
     Count
 };
+
+/// Sized from the enum (audit P2-3): a new ActionId resizes every per-action table. std::array
+/// zero-fills a missing row, so ACTION_METADATA is checked below for a row per action.
+inline constexpr std::size_t ACTION_COUNT{static_cast<std::size_t>(ActionId::Count)};
 
 /// Bitflags describing action traits read by the O(1) Jungian AppraisalLens.
 enum class ActionTag : std::uint8_t {
@@ -99,7 +102,18 @@ inline constexpr std::array<ActionMetadata, ACTION_COUNT> ACTION_METADATA{{
     {18u, ActionTag::ImmediateStimulus | ActionTag::DelayedPayoff} // GatherMaterial
 }};
 
-/// 19 x 16 trait-action weight matrix (1,216 bytes).
+/// Every action commits for at least one tick, so a zero lock marks a row left out.
+[[nodiscard]] constexpr bool every_action_has_metadata() noexcept {
+    for (const ActionMetadata& meta : ACTION_METADATA) {
+        if (meta.min_lock_ticks == 0u) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(every_action_has_metadata(), "ACTION_METADATA needs a row for every ActionId.");
+
+/// ACTION_COUNT x TRAIT_COUNT trait-action weight matrix.
 /// Columns match TraitId order: Agg, Bold, Alt, Conf, Para, Soc, Def, Veng, Ind, Frug, Pat, Cur,
 /// Hon, Prag, Emp, Amb.
 inline constexpr std::array<std::array<float, TRAIT_COUNT>, ACTION_COUNT> TRAIT_ACTION_WEIGHTS{{
@@ -162,8 +176,8 @@ inline constexpr std::array<std::array<float, TRAIT_COUNT>, ACTION_COUNT> TRAIT_
      0.1f}
 }};
 
-static_assert(sizeof(TRAIT_ACTION_WEIGHTS) == 1216,
-              "TRAIT_ACTION_WEIGHTS must remain exactly 1,216 bytes.");
+static_assert(sizeof(TRAIT_ACTION_WEIGHTS) == ACTION_COUNT * TRAIT_COUNT * sizeof(float),
+              "TRAIT_ACTION_WEIGHTS must be a dense ACTION_COUNT x TRAIT_COUNT float matrix.");
 
 /// Computes quadratic need urgency (x * x) for unit-range needs/emotions in [0.0f, 1.0f].
 [[nodiscard]] constexpr float quadratic_urgency(float state) noexcept {
@@ -296,22 +310,52 @@ inline constexpr std::array<double, 5> EXP2_WHOLE_TABLE{0.25, 0.5, 1.0, 2.0, 4.0
     return clamp_range(lens, MIN_APPRAISAL_LENS, MAX_APPRAISAL_LENS);
 }
 
+/// The six factors of Score(A) and their product, as the scorer computed them.
+struct ScoreBreakdown {
+    float base_urgency{0.0f};
+    float trait_multiplier{1.0f};
+    float appraisal_lens{1.0f};
+    float local_context{1.0f};
+    float knowledge_gate{1.0f};
+    float momentum{1.0f};
+    /// base_urgency * trait_multiplier * appraisal_lens * local_context * knowledge_gate *
+    /// momentum, or 0 when an early-exit guard fired (then the trait, lens and momentum terms
+    /// were not evaluated and keep their neutral defaults).
+    float total{0.0f};
+};
+
 /// Evaluates the full 6-term Utility AI score with early-exit guards.
+[[nodiscard]] inline ScoreBreakdown score_utility_breakdown(
+    ActionId action, float base_urgency, std::span<const float, TRAIT_COUNT> effective_traits,
+    CognitiveType cognitive_type, bool in_inferior_grip, float local_context, float knowledge_gate,
+    bool is_current_action, float positive_mem_match = 0.0f) noexcept {
+    ScoreBreakdown out{};
+    out.base_urgency = base_urgency;
+    out.local_context = local_context;
+    out.knowledge_gate = knowledge_gate;
+    if (base_urgency <= 0.001f || local_context <= 0.0f || knowledge_gate <= 0.0f) {
+        return out;
+    }
+
+    const ActionMetadata& meta{ACTION_METADATA[to_index(action)]};
+    out.trait_multiplier = compute_trait_multiplier(action, effective_traits);
+    out.appraisal_lens =
+        compute_appraisal_lens(cognitive_type, meta.tags, in_inferior_grip, positive_mem_match);
+    out.momentum = is_current_action ? ACTIVE_ACTION_MOMENTUM : 1.0f;
+    out.total = base_urgency * out.trait_multiplier * out.appraisal_lens * local_context *
+                knowledge_gate * out.momentum;
+    return out;
+}
+
+/// The total of score_utility_breakdown.
 [[nodiscard]] inline float score_utility_action(
     ActionId action, float base_urgency, std::span<const float, TRAIT_COUNT> effective_traits,
     CognitiveType cognitive_type, bool in_inferior_grip, float local_context, float knowledge_gate,
     bool is_current_action, float positive_mem_match = 0.0f) noexcept {
-    if (base_urgency <= 0.001f || local_context <= 0.0f || knowledge_gate <= 0.0f) {
-        return 0.0f;
-    }
-
-    const ActionMetadata& meta{ACTION_METADATA[to_index(action)]};
-    const float trait_mult{compute_trait_multiplier(action, effective_traits)};
-    const float appraisal{
-        compute_appraisal_lens(cognitive_type, meta.tags, in_inferior_grip, positive_mem_match)};
-    const float momentum{is_current_action ? ACTIVE_ACTION_MOMENTUM : 1.0f};
-
-    return base_urgency * trait_mult * appraisal * local_context * knowledge_gate * momentum;
+    return score_utility_breakdown(action, base_urgency, effective_traits, cognitive_type,
+                                   in_inferior_grip, local_context, knowledge_gate,
+                                   is_current_action, positive_mem_match)
+        .total;
 }
 
 /// Returns the human-readable name of an ActionId for UI inspector and logs.

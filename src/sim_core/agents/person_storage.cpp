@@ -399,179 +399,190 @@ void PersonStorage::advance_aging(float delta_hours, std::uint64_t seed,
     }
 }
 
-ActionId PersonStorage::evaluate_utility_action(std::size_t dense_idx, bool threat_nearby,
-                                                bool food_nearby, bool water_nearby,
-                                                bool shelter_nearby,
-                                                bool can_teach_nearby,
-                                                bool can_farm_nearby,
-                                                bool can_gather_material_nearby,
-                                                bool can_build_now,
-                                                bool has_company) const noexcept {
+struct PersonStorage::ScoringInputs {
     std::array<float, TRAIT_COUNT> traits{};
-    effective_traits(dense_idx, traits);
+    LocalContext ctx{};
+    const KnowledgeMap* kmap{nullptr};
+    CognitiveType cog_type{CognitiveType::INTP};
+    bool gripped{false};
+    ActionId prev_action{ActionId::Rest};
+    bool path_blocked{false};
+    bool food_reachable{false};
+    bool water_reachable{false};
+    float hunger{0.0f};
+    float thirst{0.0f};
+    float fatigue{0.0f};
+    float warmth_def{0.0f};
+    float social{0.0f};
+    float fear{0.0f};
+    float anger{0.0f};
+    float calm{0.0f};
+    float mem_threat{0.0f};
+};
 
-    const CognitiveType cog_type{m_cognitive_types[dense_idx]};
-    const bool gripped{has_flag(m_flags[dense_idx], PersonFlag::InInferiorGrip)};
-    const ActionId prev_action{m_current_actions[dense_idx]};
+PersonStorage::ScoringInputs PersonStorage::scoring_inputs(std::size_t dense_idx,
+                                                           const LocalContext& ctx) const noexcept {
+    ScoringInputs in{};
+    effective_traits(dense_idx, in.traits);
+    in.ctx = ctx;
+    in.kmap = &m_knowledge[dense_idx];
+    in.cog_type = m_cognitive_types[dense_idx];
+    in.gripped = has_flag(m_flags[dense_idx], PersonFlag::InInferiorGrip);
+    in.prev_action = m_current_actions[dense_idx];
     const MemoryEntry* newest{m_memories[dense_idx].recent(0)};
-    const bool path_blocked{newest != nullptr && newest->kind == MemoryKind::PathBlocked};
+    in.path_blocked = newest != nullptr && newest->kind == MemoryKind::PathBlocked;
     // The resource a blocked action was after is out of reach, so it does not count as nearby.
-    const bool food_reachable{
-        food_nearby &&
-        !(path_blocked && (prev_action == ActionId::Forage || prev_action == ActionId::Hunt))};
-    const bool water_reachable{water_nearby && !(path_blocked && prev_action == ActionId::Drink)};
+    in.food_reachable =
+        ctx.food_nearby && !(in.path_blocked && (in.prev_action == ActionId::Forage ||
+                                                 in.prev_action == ActionId::Hunt));
+    in.water_reachable =
+        ctx.water_nearby && !(in.path_blocked && in.prev_action == ActionId::Drink);
+    in.hunger = m_hunger[dense_idx];
+    in.thirst = m_thirst[dense_idx];
+    in.fatigue = m_fatigue[dense_idx];
+    in.warmth_def = clamp_unit(1.0f - m_warmth[dense_idx]);
+    in.social = m_social_need[dense_idx];
+    in.fear = m_fear[dense_idx];
+    in.anger = m_anger[dense_idx];
+    in.calm = calm_needs_factor(in.hunger, in.thirst, in.fear);
+    in.mem_threat = m_memories[dense_idx].has_kind(MemoryKind::ThreatSeen) ? 0.5f : 0.0f;
+    return in;
+}
 
-    const float hunger_val{m_hunger[dense_idx]};
-    const float thirst_val{m_thirst[dense_idx]};
-    const float fatigue_val{m_fatigue[dense_idx]};
-    const float warmth_def{clamp_unit(1.0f - m_warmth[dense_idx])};
-    const float social_val{m_social_need[dense_idx]};
-    const float fear_val{m_fear[dense_idx]};
-    const float anger_val{m_anger[dense_idx]};
-    const float calm{calm_needs_factor(hunger_val, thirst_val, fear_val)};
-    const float mem_threat{m_memories[dense_idx].has_kind(MemoryKind::ThreatSeen) ? 0.5f : 0.0f};
-    const KnowledgeMap& kmap{m_knowledge[dense_idx]};
+ScoreBreakdown PersonStorage::score_prepared(const ScoringInputs& in, ActionId action) noexcept {
+    const LocalContext& ctx{in.ctx};
+    const KnowledgeMap& kmap{*in.kmap};
+    float urgency{0.0f};
+    float context{1.0f};
+    float knowledge_gate{1.0f};
 
-    ActionId best_action{ActionId::Rest};
-    float best_score{-1.0f};
-
-    for (std::size_t a{0}; a < ACTION_COUNT; ++a) {
-        const ActionId candidate{static_cast<ActionId>(a)};
-        float urgency{0.0f};
-        float context{1.0f};
-        float knowledge_gate{1.0f};
-
-        switch (candidate) {
-        case ActionId::Drink:
-            urgency = quadratic_urgency(thirst_val);
-            context = water_reachable ? 1.0f : 0.0f;
-            break;
-        case ActionId::Forage:
-            urgency = quadratic_urgency(hunger_val);
-            context = food_reachable ? 1.0f : 0.0f;
-            knowledge_gate = 0.80f + (0.20f * clamp_unit(kmap.xp(KnowledgeDomain::Foraging) /
-                                                         KNOWLEDGE_LV2_XP));
-            break;
-        case ActionId::Hunt:
-            urgency = std::max(quadratic_urgency(hunger_val), 0.12f * calm);
-            context = food_reachable ? 0.8f : 0.0f;
-            knowledge_gate =
-                kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.45f;
-            break;
-        case ActionId::Rest:
-            urgency = std::max(quadratic_urgency(fatigue_val), 0.08f);
-            context = shelter_nearby ? 1.15f : 1.0f;
-            break;
-        case ActionId::SeekShelter:
-            urgency = std::max(quadratic_urgency(warmth_def), fear_val * 0.6f);
-            context = shelter_nearby ? 1.0f : 0.25f;
-            break;
-        case ActionId::Flee:
-            urgency = quadratic_urgency(fear_val);
-            context = threat_nearby ? 1.2f : 0.0f;
-            break;
-        case ActionId::Defend:
-            urgency = threat_nearby ? 0.9f : 0.0f;
-            context = threat_nearby ? 1.0f : 0.0f;
-            break;
-        case ActionId::Attack:
-            urgency = std::max(quadratic_urgency(anger_val), hunger_val * 0.5f);
-            context = threat_nearby ? 1.0f : 0.0f;
-            break;
-        case ActionId::Rally:
-            urgency = threat_nearby ? 0.8f : 0.0f;
-            context = threat_nearby ? 0.9f : 0.0f;
-            break;
-        case ActionId::ProtectDependant:
-            urgency = threat_nearby ? (0.7f * std::max(0.3f, fear_val)) : 0.0f;
-            context = threat_nearby ? 0.9f : 0.0f;
-            break;
-        case ActionId::Experiment:
-            urgency = (hunger_val > 0.5f || fear_val > 0.2f) ? 0.0f : (0.15f * calm);
-            break;
-        case ActionId::Build:
-            urgency = std::max(warmth_def * 0.7f, 0.20f * calm);
-            context = can_build_now ? 1.0f : 0.20f;
-            knowledge_gate =
-                kmap.xp(KnowledgeDomain::NaturalShelter) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.40f;
-            break;
-        case ActionId::Craft:
-            urgency = 0.18f * calm;
-            knowledge_gate =
-                kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.40f;
-            break;
-        case ActionId::Socialize:
-            urgency = quadratic_urgency(social_val);
-            context = has_company ? 1.0f : 0.0f;
-            break;
-        case ActionId::ShareFood:
-            urgency = (hunger_val < 0.35f && food_nearby) ? 0.20f : 0.0f;
-            break;
-        case ActionId::Teach:
-            urgency = 0.16f * calm;
-            knowledge_gate = can_teach_nearby ? 1.0f : 0.0f;
-            break;
-        case ActionId::Migrate:
-            urgency = std::max({food_reachable ? 0.0f : quadratic_urgency(hunger_val),
-                                water_reachable ? 0.0f : quadratic_urgency(thirst_val), 0.02f});
-            break;
-        case ActionId::Farm:
-            urgency = can_farm_nearby ? std::max(hunger_val * 0.6f, 0.22f * calm) : 0.0f;
-            context = can_farm_nearby ? 1.0f : 0.0f;
-            knowledge_gate = 0.90f + (0.20f * clamp_unit(kmap.xp(KnowledgeDomain::Agriculture) /
-                                                         KNOWLEDGE_LV2_XP));
-            break;
-        case ActionId::GatherMaterial:
-            urgency = can_gather_material_nearby ? (0.24f * calm) : 0.0f;
-            context = can_gather_material_nearby ? 1.0f : 0.0f;
-            knowledge_gate =
-                kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP
-                    ? (1.0f + (0.15f * clamp_unit(kmap.xp(KnowledgeDomain::Toolmaking) /
-                                                  KNOWLEDGE_LV2_XP)))
-                    : 0.65f;
-            break;
-        case ActionId::Count:
-            break;
-        }
-
-        const bool blocked_action{path_blocked && candidate == prev_action};
-        if (blocked_action) {
-            context *= 0.25f;
-        }
-        const float score{score_utility_action(candidate, urgency, traits, cog_type, gripped,
-                                               context, knowledge_gate,
-                                               candidate == prev_action && !blocked_action,
-                                               mem_threat)};
-        if (score > best_score) {
-            best_score = score;
-            best_action = candidate;
-        }
+    switch (action) {
+    case ActionId::Drink:
+        urgency = quadratic_urgency(in.thirst);
+        context = in.water_reachable ? 1.0f : 0.0f;
+        break;
+    case ActionId::Forage:
+        urgency = quadratic_urgency(in.hunger);
+        context = in.food_reachable ? 1.0f : 0.0f;
+        knowledge_gate = 0.80f + (0.20f * clamp_unit(kmap.xp(KnowledgeDomain::Foraging) /
+                                                     KNOWLEDGE_LV2_XP));
+        break;
+    case ActionId::Hunt:
+        urgency = std::max(quadratic_urgency(in.hunger), 0.12f * in.calm);
+        context = in.food_reachable ? 0.8f : 0.0f;
+        knowledge_gate = kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.45f;
+        break;
+    case ActionId::Rest:
+        urgency = std::max(quadratic_urgency(in.fatigue), 0.08f);
+        context = ctx.shelter_nearby ? 1.15f : 1.0f;
+        break;
+    case ActionId::SeekShelter:
+        urgency = std::max(quadratic_urgency(in.warmth_def), in.fear * 0.6f);
+        context = ctx.shelter_nearby ? 1.0f : 0.25f;
+        break;
+    case ActionId::Flee:
+        urgency = quadratic_urgency(in.fear);
+        context = ctx.threat_nearby ? 1.2f : 0.0f;
+        break;
+    case ActionId::Defend:
+        urgency = ctx.threat_nearby ? 0.9f : 0.0f;
+        context = ctx.threat_nearby ? 1.0f : 0.0f;
+        break;
+    case ActionId::Attack:
+        urgency = std::max(quadratic_urgency(in.anger), in.hunger * 0.5f);
+        context = ctx.threat_nearby ? 1.0f : 0.0f;
+        break;
+    case ActionId::Rally:
+        urgency = ctx.threat_nearby ? 0.8f : 0.0f;
+        context = ctx.threat_nearby ? 0.9f : 0.0f;
+        break;
+    case ActionId::ProtectDependant:
+        urgency = ctx.threat_nearby ? (0.7f * std::max(0.3f, in.fear)) : 0.0f;
+        context = ctx.threat_nearby ? 0.9f : 0.0f;
+        break;
+    case ActionId::Experiment:
+        urgency = (in.hunger > 0.5f || in.fear > 0.2f) ? 0.0f : (0.15f * in.calm);
+        break;
+    case ActionId::Build:
+        urgency = std::max(in.warmth_def * 0.7f, 0.20f * in.calm);
+        context = ctx.can_build_now ? 1.0f : 0.20f;
+        knowledge_gate =
+            kmap.xp(KnowledgeDomain::NaturalShelter) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.40f;
+        break;
+    case ActionId::Craft:
+        urgency = 0.18f * in.calm;
+        knowledge_gate = kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP ? 1.0f : 0.40f;
+        break;
+    case ActionId::Socialize:
+        urgency = quadratic_urgency(in.social);
+        context = ctx.has_company ? 1.0f : 0.0f;
+        break;
+    case ActionId::ShareFood:
+        urgency = (in.hunger < 0.35f && ctx.food_nearby) ? 0.20f : 0.0f;
+        break;
+    case ActionId::Teach:
+        urgency = 0.16f * in.calm;
+        knowledge_gate = ctx.can_teach ? 1.0f : 0.0f;
+        break;
+    case ActionId::Migrate:
+        urgency = std::max({in.food_reachable ? 0.0f : quadratic_urgency(in.hunger),
+                            in.water_reachable ? 0.0f : quadratic_urgency(in.thirst), 0.02f});
+        break;
+    case ActionId::Farm:
+        urgency = ctx.can_farm ? std::max(in.hunger * 0.6f, 0.22f * in.calm) : 0.0f;
+        context = ctx.can_farm ? 1.0f : 0.0f;
+        knowledge_gate = 0.90f + (0.20f * clamp_unit(kmap.xp(KnowledgeDomain::Agriculture) /
+                                                     KNOWLEDGE_LV2_XP));
+        break;
+    case ActionId::GatherMaterial:
+        urgency = ctx.can_gather_material ? (0.24f * in.calm) : 0.0f;
+        context = ctx.can_gather_material ? 1.0f : 0.0f;
+        knowledge_gate = kmap.xp(KnowledgeDomain::Toolmaking) >= KNOWLEDGE_LV1_XP
+                             ? (1.0f + (0.15f * clamp_unit(kmap.xp(KnowledgeDomain::Toolmaking) /
+                                                           KNOWLEDGE_LV2_XP)))
+                             : 0.65f;
+        break;
+    case ActionId::Count:
+        break;
     }
 
-    return best_action;
+    const bool blocked_action{in.path_blocked && action == in.prev_action};
+    if (blocked_action) {
+        context *= 0.25f;
+    }
+    return score_utility_breakdown(action, urgency, in.traits, in.cog_type, in.gripped, context,
+                                   knowledge_gate, action == in.prev_action && !blocked_action,
+                                   in.mem_threat);
+}
+
+ScoreBreakdown PersonStorage::score_action(std::size_t dense_idx, ActionId action,
+                                           const LocalContext& ctx) const noexcept {
+    return score_prepared(scoring_inputs(dense_idx, ctx), action);
+}
+
+ActionChoice PersonStorage::evaluate_utility_action(std::size_t dense_idx,
+                                                    const LocalContext& ctx) const noexcept {
+    const ScoringInputs in{scoring_inputs(dense_idx, ctx)};
+    ActionChoice best{};
+    for (std::size_t a{0}; a < ACTION_COUNT; ++a) {
+        const ActionId candidate{static_cast<ActionId>(a)};
+        const float score{score_prepared(in, candidate).total};
+        if (score > best.score) {
+            best = ActionChoice{candidate, score};
+        }
+    }
+    return best;
 }
 
 std::optional<DecisionExplanation> PersonStorage::explain_decision(
-    PersonId id, ActionId action, float base_urgency, float local_context,
-    float knowledge_gate) const noexcept {
+    PersonId id, ActionId action, const LocalContext& ctx) const noexcept {
     const auto idx{dense_index(id)};
     if (!idx.has_value()) {
         return std::nullopt;
     }
 
     const std::size_t i{*idx};
-    std::array<float, TRAIT_COUNT> traits{};
-    effective_traits(i, traits);
-
-    const CognitiveType type{m_cognitive_types[i]};
-    const bool gripped{has_flag(m_flags[i], PersonFlag::InInferiorGrip)};
-    const ActionMetadata& meta{ACTION_METADATA[to_index(action)]};
-
-    const float trait_mult{compute_trait_multiplier(action, traits)};
-    const float appraisal{compute_appraisal_lens(type, meta.tags, gripped)};
-    const float score{score_utility_action(action, base_urgency, traits, type, gripped,
-                                           local_context, knowledge_gate,
-                                           m_current_actions[i] == action)};
+    const ScoringInputs in{scoring_inputs(i, ctx)};
 
     TraitId top_1{TraitId::Aggression};
     float top_1_val{0.0f};
@@ -580,7 +591,7 @@ std::optional<DecisionExplanation> PersonStorage::explain_decision(
 
     const auto& weights{TRAIT_ACTION_WEIGHTS[to_index(action)]};
     for (std::size_t t{0}; t < TRAIT_COUNT; ++t) {
-        const float contrib{traits[t] * weights[t]};
+        const float contrib{in.traits[t] * weights[t]};
         if (std::abs(contrib) > std::abs(top_1_val)) {
             top_2 = top_1;
             top_2_val = top_1_val;
@@ -594,13 +605,10 @@ std::optional<DecisionExplanation> PersonStorage::explain_decision(
 
     return DecisionExplanation{
         action,
-        type,
-        TYPE_STACKS[to_index(type)][3],
-        gripped,
-        score,
-        base_urgency,
-        trait_mult,
-        appraisal,
+        in.cog_type,
+        TYPE_STACKS[to_index(in.cog_type)][3],
+        in.gripped,
+        score_prepared(in, action),
         top_1,
         top_1_val,
         top_2,

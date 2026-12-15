@@ -44,13 +44,21 @@ constexpr float BIRTH_CHANCE_PER_TICK{0.15f};
 } // namespace
 
 template <typename Visitor>
-void SimEngine::visit_nearby_people(TileCoord pos, std::uint64_t sampler, Visitor&& visitor) {
+void SimEngine::visit_nearby_people(TileCoord pos, std::uint64_t sampler, Visitor&& visitor,
+                                    NeighborScanStats* stats) const {
     const std::uint64_t start{stream_key(m_seed, m_tick, sampler, RngPurpose::NeighborSample)};
     const std::size_t visited{m_chunk_grid.visit_chunk_radius(
         pos, 1, start, NEIGHBOR_SCAN_CAP, std::forward<Visitor>(visitor))};
-    ++m_scan_stats.scans;
-    m_scan_stats.visits += visited;
-    m_scan_stats.max_visits_per_scan = std::max(m_scan_stats.max_visits_per_scan, visited);
+    if (stats != nullptr) {
+        ++stats->scans;
+        stats->visits += visited;
+        stats->max_visits_per_scan = std::max(stats->max_visits_per_scan, visited);
+    }
+}
+
+template <typename Visitor>
+void SimEngine::visit_nearby_people(TileCoord pos, std::uint64_t sampler, Visitor&& visitor) {
+    visit_nearby_people(pos, sampler, std::forward<Visitor>(visitor), &m_scan_stats);
 }
 
 SimEngine::SimEngine(const SimConfig& config)
@@ -525,7 +533,8 @@ void SimEngine::step_people() {
 
         const PersonId pid{m_people.ids()[i]};
         const TileCoord pos{m_people.positions()[i]};
-        const NearbyWildlife nearby{scan_nearby_wildlife(pos, PREY_HUNT_RADIUS)};
+        const NearbyWildlife nearby{
+            scan_nearby_wildlife(pos, PREY_HUNT_RADIUS, m_scratch_wildlife)};
         const bool interrupted{has_flag(m_people.flags()[i], PersonFlag::ThreatInterrupted)};
         const std::int32_t threat_radius{interrupted ? THREAT_RELEASE_RADIUS
                                                      : THREAT_SENSE_RADIUS};
@@ -546,43 +555,8 @@ void SimEngine::step_people() {
         }
 
         if (m_people.action_lock_ticks()[i] == 0u) {
-            const SettlementId sid{m_people.settlement_ids()[i]};
-            const SettlementData* settlement{m_settlements.try_get(sid)};
-            // O(9) from bucket sizes. Everyone in the grid is alive here: deaths so far this tick
-            // were pruned before step_people(), and people cannot kill people in it.
-            const bool has_company{m_chunk_grid.count_chunk_radius(pos, 1) > 1u};
-            const bool has_hut{settlement != nullptr &&
-                               m_settlements.has_built_structure(sid, StructureKind::Hut)};
-            const bool food_nearby{m_world.has_flora_in_chunk_radius(pos, 1) ||
-                                   nearby.prey_id.is_valid() ||
-                                   (settlement != nullptr && settlement->stockpile.food >= 0.25f)};
-            const bool water_nearby{m_world.has_water_in_chunk_radius(pos, 1)};
-            const bool can_teach{has_company && has_teachable_peer(i)};
-            const bool has_crop_plots{
-                settlement != nullptr &&
-                m_settlements.count_structures(sid, StructureKind::CropPlot) > 0u};
-            const bool can_plant_crop{
-                settlement != nullptr &&
-                m_people.knowledge()[i].level(KnowledgeDomain::Agriculture) >= 1u &&
-                m_settlements.can_afford(sid, StructureKind::CropPlot)};
-            const bool can_farm{has_crop_plots || can_plant_crop};
-            const bool can_gather{
-                settlement != nullptr &&
-                (settlement->stockpile.timber < 20.0f || settlement->stockpile.stone < 20.0f ||
-                 settlement->stockpile.flint < 20.0f || settlement->stockpile.clay < 20.0f)};
-            bool can_build_now{true};
-            if (settlement != nullptr) {
-                const bool has_pending{m_settlements.find_pending_structure(sid).has_value()};
-                const bool can_afford_next{
-                    m_settlements.can_afford(sid, StructureKind::CropPlot) ||
-                    m_settlements.can_afford(sid, StructureKind::Hut) ||
-                    m_settlements.can_afford(sid, StructureKind::Granary) ||
-                    m_settlements.can_afford(sid, StructureKind::Workshop)};
-                can_build_now = has_pending || can_afford_next;
-            }
-            const ActionId chosen{m_people.evaluate_utility_action(
-                i, threat_nearby, food_nearby, water_nearby, has_company || has_hut, can_teach,
-                can_farm, can_gather, can_build_now, has_company)};
+            const LocalContext ctx{build_local_context(i, nearby, threat_nearby, &m_scan_stats)};
+            const ActionId chosen{m_people.evaluate_utility_action(i, ctx).action};
             m_people.set_action(pid, chosen, ACTION_METADATA[to_index(chosen)].min_lock_ticks);
         }
 
@@ -590,14 +564,73 @@ void SimEngine::step_people() {
     }
 }
 
-SimEngine::NearbyWildlife SimEngine::scan_nearby_wildlife(TileCoord pos,
-                                                          std::int32_t max_radius) {
+LocalContext SimEngine::build_local_context(std::size_t dense_idx, const NearbyWildlife& nearby,
+                                            bool threat_nearby,
+                                            NeighborScanStats* stats) const {
+    const std::size_t i{dense_idx};
+    const TileCoord pos{m_people.positions()[i]};
+    const SettlementId sid{m_people.settlement_ids()[i]};
+    const SettlementData* settlement{m_settlements.try_get(sid)};
+    // O(9) from bucket sizes. Everyone in the grid is alive during step_people: deaths so far
+    // this tick were pruned before it, and people cannot kill people in it.
+    const bool has_company{m_chunk_grid.count_chunk_radius(pos, 1) > 1u};
+    const bool has_hut{settlement != nullptr &&
+                       m_settlements.has_built_structure(sid, StructureKind::Hut)};
+    const bool has_crop_plots{settlement != nullptr &&
+                              m_settlements.count_structures(sid, StructureKind::CropPlot) > 0u};
+    const bool can_plant_crop{settlement != nullptr &&
+                              m_people.knowledge()[i].level(KnowledgeDomain::Agriculture) >= 1u &&
+                              m_settlements.can_afford(sid, StructureKind::CropPlot)};
+    bool can_build_now{true};
+    if (settlement != nullptr) {
+        const bool has_pending{m_settlements.find_pending_structure(sid).has_value()};
+        const bool can_afford_next{m_settlements.can_afford(sid, StructureKind::CropPlot) ||
+                                   m_settlements.can_afford(sid, StructureKind::Hut) ||
+                                   m_settlements.can_afford(sid, StructureKind::Granary) ||
+                                   m_settlements.can_afford(sid, StructureKind::Workshop)};
+        can_build_now = has_pending || can_afford_next;
+    }
+
+    LocalContext ctx{};
+    ctx.threat_nearby = threat_nearby;
+    ctx.food_nearby = m_world.has_flora_in_chunk_radius(pos, 1) || nearby.prey_id.is_valid() ||
+                      (settlement != nullptr && settlement->stockpile.food >= 0.25f);
+    ctx.water_nearby = m_world.has_water_in_chunk_radius(pos, 1);
+    ctx.shelter_nearby = has_company || has_hut;
+    ctx.can_teach = has_company && has_teachable_peer(i, stats);
+    ctx.can_farm = has_crop_plots || can_plant_crop;
+    ctx.can_gather_material =
+        settlement != nullptr &&
+        (settlement->stockpile.timber < 20.0f || settlement->stockpile.stone < 20.0f ||
+         settlement->stockpile.flint < 20.0f || settlement->stockpile.clay < 20.0f);
+    ctx.can_build_now = can_build_now;
+    ctx.has_company = has_company;
+    return ctx;
+}
+
+std::optional<LocalContext> SimEngine::local_context(PersonId id) const {
+    const auto idx{m_people.dense_index(id)};
+    if (!idx.has_value()) {
+        return std::nullopt;
+    }
+    const TileCoord pos{m_people.positions()[*idx]};
+    std::vector<WildlifeId> scratch{};
+    const NearbyWildlife nearby{scan_nearby_wildlife(pos, PREY_HUNT_RADIUS, scratch)};
+    const bool interrupted{has_flag(m_people.flags()[*idx], PersonFlag::ThreatInterrupted)};
+    const std::int32_t threat_radius{interrupted ? THREAT_RELEASE_RADIUS : THREAT_SENSE_RADIUS};
+    const bool threat_nearby{nearby.predator_id.is_valid() &&
+                             nearby.predator_dist <= threat_radius};
+    return build_local_context(*idx, nearby, threat_nearby, nullptr);
+}
+
+SimEngine::NearbyWildlife SimEngine::scan_nearby_wildlife(TileCoord pos, std::int32_t max_radius,
+                                                          std::vector<WildlifeId>& scratch) const {
     NearbyWildlife result{};
     result.predator_dist = max_radius + 1;
     result.prey_dist = max_radius + 1;
 
-    m_wildlife_grid.query_chunk_radius(pos, 1, m_scratch_wildlife);
-    for (const WildlifeId wid : m_scratch_wildlife) {
+    m_wildlife_grid.query_chunk_radius(pos, 1, scratch);
+    for (const WildlifeId wid : scratch) {
         const auto w_idx{m_wildlife.dense_index(wid)};
         if (!w_idx.has_value() || m_wildlife.health()[*w_idx] <= 0.0f) {
             continue;
@@ -959,7 +992,7 @@ std::optional<KnowledgeDomain> SimEngine::grant_xp_with_memory(
     return granted;
 }
 
-bool SimEngine::has_teachable_peer(std::size_t teacher_idx) {
+bool SimEngine::has_teachable_peer(std::size_t teacher_idx, NeighborScanStats* stats) const {
     const PersonId teacher_id{m_people.ids()[teacher_idx]};
     const TileCoord pos{m_people.positions()[teacher_idx]};
     const KnowledgeMap& teacher_kmap{m_people.knowledge()[teacher_idx]};
@@ -996,7 +1029,7 @@ bool SimEngine::has_teachable_peer(std::size_t teacher_idx) {
             }
         }
         return false;
-    });
+    }, stats);
     return found;
 }
 

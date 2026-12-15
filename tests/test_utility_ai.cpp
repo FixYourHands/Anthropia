@@ -5,8 +5,10 @@
 #include <array>
 
 TEST_CASE("Utility AI matrix size and quadratic urgency curve") {
-    CHECK(sizeof(sim::TRAIT_ACTION_WEIGHTS) == 1216);
-    CHECK(sim::ACTION_COUNT == 19u);
+    // Sized from the enum (audit P2-3), so a new ActionId cannot leave the matrix short.
+    CHECK(sim::ACTION_COUNT == sim::to_index(sim::ActionId::Count));
+    CHECK(sizeof(sim::TRAIT_ACTION_WEIGHTS) ==
+          sim::ACTION_COUNT * sim::TRAIT_COUNT * sizeof(float));
     CHECK(sim::action_name(sim::ActionId::Farm) == "Farm");
     CHECK(sim::action_name(sim::ActionId::GatherMaterial) == "GatherMaterial");
     CHECK(sim::quadratic_urgency(0.1f) == doctest::Approx(0.01f));

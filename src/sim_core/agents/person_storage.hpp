@@ -112,16 +112,35 @@ struct PersonSpawnDesc {
     std::uint8_t naming_rule_id{NameTable::RULE_TWO_PART_PATRILINEAL};
 };
 
-/// On-demand breakdown of why an action won Utility AI evaluation for inspector UI.
+/// What the scorer knows about an agent's surroundings when it picks an action (audit P2-3).
+/// SimEngine builds it once per decision in one place (SimEngine::local_context reuses that
+/// builder), so a new context input is a new field here, not a new scorer parameter.
+struct LocalContext {
+    bool threat_nearby{false};
+    bool food_nearby{false};
+    bool water_nearby{false};
+    bool shelter_nearby{false};
+    bool can_teach{false};
+    bool can_farm{false};
+    bool can_gather_material{false};
+    bool can_build_now{true};
+    bool has_company{true};
+};
+
+/// The action evaluate_utility_action picked and the score it won with.
+struct ActionChoice {
+    ActionId action{ActionId::Rest};
+    float score{-1.0f};
+};
+
+/// On-demand breakdown of an action's score for the inspector UI. `score` comes from the same
+/// PersonStorage::score_action the decision loop uses, so it matches the decision bit for bit.
 struct DecisionExplanation {
     ActionId action{ActionId::Rest};
     CognitiveType cognitive_type{CognitiveType::INTP};
     CognitiveFunction inferior_function{CognitiveFunction::Fe};
     bool in_inferior_grip{false};
-    float total_score{0.0f};
-    float base_urgency{0.0f};
-    float trait_multiplier{1.0f};
-    float appraisal_lens{1.0f};
+    ScoreBreakdown score{};
     TraitId top_trait_1{TraitId::Aggression};
     float top_trait_1_contrib{0.0f};
     TraitId top_trait_2{TraitId::Boldness};
@@ -208,23 +227,21 @@ public:
     /// mortality roll draws from stream_key(seed, tick, person, RngPurpose::Mortality).
     void advance_aging(float delta_hours, std::uint64_t seed, std::uint64_t tick) noexcept;
 
-    /// Evaluates candidate actions for one agent using local chunk context flags.
-    /// Socialize scores 0 without company. If the newest memory is PathBlocked, the previous
-    /// action lost its momentum and most of its context, and the resource it was after counts
-    /// as not nearby (so Migrate can win).
-    [[nodiscard]] ActionId evaluate_utility_action(std::size_t dense_idx, bool threat_nearby,
-                                                   bool food_nearby, bool water_nearby,
-                                                   bool shelter_nearby,
-                                                   bool can_teach_nearby = false,
-                                                   bool can_farm_nearby = false,
-                                                   bool can_gather_material_nearby = false,
-                                                   bool can_build_now = true,
-                                                   bool has_company = true) const noexcept;
+    /// Scores every action with score_action and returns the best (the first on a tie).
+    [[nodiscard]] ActionChoice evaluate_utility_action(std::size_t dense_idx,
+                                                       const LocalContext& ctx) const noexcept;
 
-    /// Computes an on-demand explanation for the UI inspector (never call in hot tick loops).
+    /// The single scorer (audit P2-3/P2-R): BaseUrgency, LocalContext and KnowledgeGate for one
+    /// action, multiplied out by score_utility_breakdown. Socialize scores 0 without company.
+    /// If the newest memory is PathBlocked, the previous action loses its momentum and most of
+    /// its context, and the resource it was after counts as not nearby (so Migrate can win).
+    [[nodiscard]] ScoreBreakdown score_action(std::size_t dense_idx, ActionId action,
+                                              const LocalContext& ctx) const noexcept;
+
+    /// score_action plus the two traits that moved TraitMult most, for the UI inspector (never
+    /// call in hot tick loops).
     [[nodiscard]] std::optional<DecisionExplanation> explain_decision(
-        PersonId id, ActionId action, float base_urgency, float local_context = 1.0f,
-        float knowledge_gate = 1.0f) const noexcept;
+        PersonId id, ActionId action, const LocalContext& ctx) const noexcept;
 
     // --- Read-only SoA spans for hot simulation loops & rendering ---
     [[nodiscard]] std::span<const PersonId> ids() const noexcept { return m_ids; }
@@ -324,6 +341,13 @@ public:
     bool recover_rest(PersonId id, float delta_hours) noexcept;
 
 private:
+    /// Per-agent scorer inputs, read once per decision and shared by all candidate actions.
+    struct ScoringInputs;
+    [[nodiscard]] ScoringInputs scoring_inputs(std::size_t dense_idx,
+                                               const LocalContext& ctx) const noexcept;
+    [[nodiscard]] static ScoreBreakdown score_prepared(const ScoringInputs& in,
+                                                       ActionId action) noexcept;
+
     bool set_unit_column(std::vector<float>& column, PersonId id, float value) noexcept;
     [[nodiscard]] PersonId push_person(TileCoord pos, CognitiveType type, BiologicalSex sex,
                                        float age_years, std::uint64_t entry_tick,

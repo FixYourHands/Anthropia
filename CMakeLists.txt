@@ -94,6 +94,7 @@ if(SOCIETY_SIM_BUILD_TESTS)
         tests/test_sim_random.cpp
         tests/test_slot_map.cpp
         tests/test_social_graph.cpp
+        tests/test_scorer.cpp
         tests/test_storage_correctness.cpp
         tests/test_utility_ai.cpp
         tests/test_world_grid.cpp

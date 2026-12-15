@@ -145,18 +145,21 @@ TEST_CASE("Crisis reactions diverge by personality traits and explain_decision r
     REQUIRE(store.set_trait(fearful_survivor, sim::TraitId::Paranoia, 0.8f));
     REQUIRE(store.set_fear(fearful_survivor, 0.85f));
 
-    const sim::ActionId defender_choice{store.evaluate_utility_action(
-        *store.dense_index(brave_defender), true, false, false, true)};
-    const sim::ActionId fearful_choice{store.evaluate_utility_action(
-        *store.dense_index(fearful_survivor), true, false, false, true)};
+    const sim::LocalContext threat_ctx{.threat_nearby = true, .shelter_nearby = true};
+    const sim::ActionId defender_choice{
+        store.evaluate_utility_action(*store.dense_index(brave_defender), threat_ctx).action};
+    const sim::ActionId fearful_choice{
+        store.evaluate_utility_action(*store.dense_index(fearful_survivor), threat_ctx).action};
 
     CHECK(defender_choice != sim::ActionId::Flee);
     CHECK(fearful_choice == sim::ActionId::Flee);
 
-    const auto explanation{store.explain_decision(fearful_survivor, sim::ActionId::Flee, 0.7225f)};
+    const auto explanation{
+        store.explain_decision(fearful_survivor, sim::ActionId::Flee, threat_ctx)};
     REQUIRE(explanation.has_value());
     CHECK(explanation->action == sim::ActionId::Flee);
-    CHECK(explanation->trait_multiplier > 1.0f);
+    CHECK(explanation->score.base_urgency == sim::quadratic_urgency(0.85f));
+    CHECK(explanation->score.trait_multiplier > 1.0f);
     CHECK(explanation->top_trait_1 == sim::TraitId::Boldness);
 }
 
@@ -188,14 +191,17 @@ TEST_CASE("B5 / P1-J: Socialize needs company and Migrate tracks the missing res
     REQUIRE(store.set_thirst(pid, 0.0f));
 
     // Hungry, water nearby, no food: Migrate must outrank lonely Socialize.
-    const sim::ActionId alone{store.evaluate_utility_action(idx, false, false, true, false, false,
-                                                            false, false, true, false)};
+    const sim::ActionId alone{
+        store.evaluate_utility_action(idx, {.water_nearby = true, .has_company = false}).action};
     CHECK(alone == sim::ActionId::Migrate);
 
     // With company and nothing urgent, Socialize is available again.
     REQUIRE(store.set_hunger(pid, 0.0f));
-    const sim::ActionId together{store.evaluate_utility_action(idx, false, true, true, true,
-                                                               false, false, false, true, true)};
+    const sim::ActionId together{
+        store
+            .evaluate_utility_action(
+                idx, {.food_nearby = true, .water_nearby = true, .shelter_nearby = true})
+            .action};
     CHECK(together == sim::ActionId::Socialize);
 }
 
@@ -209,12 +215,12 @@ TEST_CASE("B5 / P1-K: a PathBlocked memory makes the agent drop the blocked acti
     const std::size_t idx{*store.dense_index(pid)};
     REQUIRE(store.set_hunger(pid, 0.8f));
     REQUIRE(store.set_action(pid, sim::ActionId::Forage, 0u));
-    REQUIRE(store.evaluate_utility_action(idx, false, true, true, false) ==
-            sim::ActionId::Forage);
+    const sim::LocalContext ctx{.food_nearby = true, .water_nearby = true};
+    REQUIRE(store.evaluate_utility_action(idx, ctx).action == sim::ActionId::Forage);
 
     REQUIRE(store.record_memory(pid, sim::MemoryEntry{1u, sim::PersonId{}, sim::TileCoord{20, 10},
                                                       1.0f, sim::MemoryKind::PathBlocked}));
-    const sim::ActionId replanned{store.evaluate_utility_action(idx, false, true, true, false)};
+    const sim::ActionId replanned{store.evaluate_utility_action(idx, ctx).action};
     CHECK(replanned != sim::ActionId::Forage);
     CHECK(replanned != sim::ActionId::Hunt);
     CHECK(replanned == sim::ActionId::Migrate);
