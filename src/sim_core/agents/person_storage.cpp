@@ -550,9 +550,10 @@ ScoreBreakdown PersonStorage::score_prepared(const ScoringInputs& in, ActionId a
     if (blocked_action) {
         context *= 0.25f;
     }
+    // No positive memory feeds the lens yet; a ThreatSeen memory primes threat responses only.
     return score_utility_breakdown(action, urgency, in.traits, in.cog_type, in.gripped, context,
                                    knowledge_gate, action == in.prev_action && !blocked_action,
-                                   in.mem_threat);
+                                   0.0f, in.mem_threat);
 }
 
 ScoreBreakdown PersonStorage::score_action(std::size_t dense_idx, ActionId action,

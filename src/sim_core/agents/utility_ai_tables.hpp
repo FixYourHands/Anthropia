@@ -242,17 +242,20 @@ inline constexpr std::array<double, 5> EXP2_WHOLE_TABLE{0.25, 0.5, 1.0, 2.0, 4.0
     return trait_exp2(compute_trait_bias(action, effective_traits));
 }
 
-/// Computes O(1) AppraisalLens(A) in [0.6f, 1.5f] from the agent's Jungian stack,
-/// Inferior Grip status, and recent memory affinity [0.0f, 1.0f].
+/// Computes O(1) AppraisalLens(A) in [0.6f, 1.5f] from the agent's Jungian stack, Inferior
+/// Grip status and two memory affinities in [0.0f, 1.0f]. Si recalls experience: a positive
+/// memory boosts every action, a threat memory only ThreatAction responses (audit P2-I).
 [[nodiscard]] constexpr float compute_appraisal_lens(CognitiveType type, ActionTag tags,
                                                      bool in_inferior_grip,
-                                                     float positive_mem_match = 0.0f) noexcept {
+                                                     float positive_mem_match = 0.0f,
+                                                     float threat_mem_match = 0.0f) noexcept {
     const auto& stack{TYPE_STACKS[to_index(type)]};
     // Under Inferior Grip, the active lens shifts heavily toward the 4th (Inferior) function.
     const CognitiveFunction primary_fn{in_inferior_grip ? stack[3] : stack[0]};
     const CognitiveFunction secondary_fn{in_inferior_grip ? stack[2] : stack[1]};
 
-    auto fn_lens{[tags, positive_mem_match](CognitiveFunction fn) noexcept -> float {
+    auto fn_lens{[tags, positive_mem_match,
+                  threat_mem_match](CognitiveFunction fn) noexcept -> float {
         float offset{0.0f};
         switch (fn) {
         case CognitiveFunction::Ne:
@@ -267,6 +270,9 @@ inline constexpr std::array<double, 5> EXP2_WHOLE_TABLE{0.25, 0.5, 1.0, 2.0, 4.0
             break;
         case CognitiveFunction::Si:
             offset += 0.20f * clamp_unit(positive_mem_match);
+            if (has_tag(tags, ActionTag::ThreatAction)) {
+                offset += 0.20f * clamp_unit(threat_mem_match);
+            }
             if (has_tag(tags, ActionTag::Novel)) {
                 offset -= 0.12f;
             }
@@ -328,7 +334,8 @@ struct ScoreBreakdown {
 [[nodiscard]] inline ScoreBreakdown score_utility_breakdown(
     ActionId action, float base_urgency, std::span<const float, TRAIT_COUNT> effective_traits,
     CognitiveType cognitive_type, bool in_inferior_grip, float local_context, float knowledge_gate,
-    bool is_current_action, float positive_mem_match = 0.0f) noexcept {
+    bool is_current_action, float positive_mem_match = 0.0f,
+    float threat_mem_match = 0.0f) noexcept {
     ScoreBreakdown out{};
     out.base_urgency = base_urgency;
     out.local_context = local_context;
@@ -339,8 +346,8 @@ struct ScoreBreakdown {
 
     const ActionMetadata& meta{ACTION_METADATA[to_index(action)]};
     out.trait_multiplier = compute_trait_multiplier(action, effective_traits);
-    out.appraisal_lens =
-        compute_appraisal_lens(cognitive_type, meta.tags, in_inferior_grip, positive_mem_match);
+    out.appraisal_lens = compute_appraisal_lens(cognitive_type, meta.tags, in_inferior_grip,
+                                                positive_mem_match, threat_mem_match);
     out.momentum = is_current_action ? ACTIVE_ACTION_MOMENTUM : 1.0f;
     out.total = base_urgency * out.trait_multiplier * out.appraisal_lens * local_context *
                 knowledge_gate * out.momentum;
@@ -351,10 +358,11 @@ struct ScoreBreakdown {
 [[nodiscard]] inline float score_utility_action(
     ActionId action, float base_urgency, std::span<const float, TRAIT_COUNT> effective_traits,
     CognitiveType cognitive_type, bool in_inferior_grip, float local_context, float knowledge_gate,
-    bool is_current_action, float positive_mem_match = 0.0f) noexcept {
+    bool is_current_action, float positive_mem_match = 0.0f,
+    float threat_mem_match = 0.0f) noexcept {
     return score_utility_breakdown(action, base_urgency, effective_traits, cognitive_type,
                                    in_inferior_grip, local_context, knowledge_gate,
-                                   is_current_action, positive_mem_match)
+                                   is_current_action, positive_mem_match, threat_mem_match)
         .total;
 }
 

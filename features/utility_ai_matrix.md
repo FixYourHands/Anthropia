@@ -21,7 +21,7 @@ $$\text{Score}(A) = \text{BaseUrgency}(A) \times \text{TraitMult}(A) \times \tex
    * `bias = 0.0f` $\rightarrow$ `1.0×`; `+1.0f` $\rightarrow$ `2.0×`; `-1.0f` $\rightarrow$ `0.5×`.
 3. **`AppraisalLens(A)` (`~0.6f` to `1.5f`):**
    * Driven by `ActionTag` bitflags and `CognitiveType` (`TYPE_STACKS[cognitive_type]`):
-     * **Perceiving (`Se/Si/Ne/Ni`):** `Ne` boosts `Novel`; `Ni` boosts `DelayedPayoff`; `Si` boosts actions matching positive `MemoryRingBuffer` entries; `Se` boosts `ImmediateStimulus` / close targets.
+     * **Perceiving (`Se/Si/Ne/Ni`):** `Ne` boosts `Novel`; `Ni` boosts `DelayedPayoff`; `Si` boosts actions matching positive `MemoryRingBuffer` entries, and a `ThreatSeen` memory boosts only `ThreatAction` responses, never other actions (B16a); `Se` boosts `ImmediateStimulus` / close targets.
      * **Judging (`Te/Ti/Fe/Fi`):** `Fe` boosts `GroupNorm` and penalizes `CovertOrTaboo`; `Fi` resists norm pressure on value-aligned acts; `Te` boosts productive/defensive throughput; `Ti` boosts `Experiment` and ignores arbitrary taboos.
 4. **`LocalContext(A)` (`0.0f` to `1.5f`):**
    * Sourced from `32×32` `ChunkGrid` neighbor queries: resource/target presence (`0.0f` if none in range), distance falloff `1.0f / (1.0f + dist * 0.05f)`, and threat/ally ratios.

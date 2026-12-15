@@ -1,4 +1,4 @@
-// Batch B16a reproducers: the scorer as the single source of truth (audit P2-3, P2-R).
+// Batch B16a reproducers: the scorer as the single source of truth (audit P2-3, P2-I, P2-R).
 
 #include <doctest/doctest.h>
 
@@ -127,4 +127,46 @@ TEST_CASE("B16a / P2-R: score_breakdown multiplies its six terms in order") {
     REQUIRE(s.total > 0.0f);
     CHECK(s.total == s.base_urgency * s.trait_multiplier * s.appraisal_lens * s.local_context *
                          s.knowledge_gate * s.momentum);
+}
+
+TEST_CASE("B16a / P2-I: a ThreatSeen memory does not raise an Si type's non-threat actions") {
+    sim::RngStream rng{16004u};
+    sim::PersonStorage people{};
+    // ISTJ and ISFJ lead with Si; ESTJ and ESFJ have it as the auxiliary.
+    for (const sim::CognitiveType type : {sim::CognitiveType::ISTJ, sim::CognitiveType::ISFJ,
+                                          sim::CognitiveType::ESTJ, sim::CognitiveType::ESFJ}) {
+        CAPTURE(static_cast<int>(type));
+        const sim::PersonId pid{people.spawn({sim::TileCoord{10, 10}, type}, rng)};
+        const std::size_t idx{*people.dense_index(pid)};
+        REQUIRE(people.set_hunger(pid, 0.6f));
+        REQUIRE(people.set_thirst(pid, 0.5f));
+        REQUIRE(people.set_fatigue(pid, 0.5f));
+        REQUIRE(people.set_fear(pid, 0.6f));
+        REQUIRE(people.set_anger(pid, 0.4f));
+        const sim::LocalContext ctx{.threat_nearby = true,
+                                    .food_nearby = true,
+                                    .water_nearby = true,
+                                    .shelter_nearby = true};
+
+        std::array<float, sim::ACTION_COUNT> before{};
+        for (std::size_t a{0}; a < sim::ACTION_COUNT; ++a) {
+            before[a] = people.score_action(idx, static_cast<sim::ActionId>(a), ctx).total;
+        }
+        REQUIRE(people.record_memory(pid, sim::MemoryEntry{1u, sim::PersonId{}, sim::TileCoord{},
+                                                           1.0f, sim::MemoryKind::ThreatSeen}));
+
+        for (std::size_t a{0}; a < sim::ACTION_COUNT; ++a) {
+            const auto action{static_cast<sim::ActionId>(a)};
+            CAPTURE(a);
+            const float after{people.score_action(idx, action, ctx).total};
+            if (sim::has_tag(sim::ACTION_METADATA[a].tags, sim::ActionTag::ThreatAction)) {
+                CHECK(after >= before[a]);
+            } else {
+                CHECK(after == before[a]);
+            }
+        }
+        // The memory still primes the remembered response: Flee gets the Si recall boost.
+        CHECK(people.score_action(idx, sim::ActionId::Flee, ctx).total >
+              before[sim::to_index(sim::ActionId::Flee)]);
+    }
 }
