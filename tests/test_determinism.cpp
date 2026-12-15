@@ -5,7 +5,9 @@
 #include "sim_core/sim_engine.hpp"
 #include "sim_core/sim_scenario.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace {
 
@@ -17,8 +19,8 @@ namespace {
 //
 // Goldens are pinned for libstdc++ only: std::uniform_*_distribution output differs between
 // standard libraries until the project-owned sim_random lands (audit P2-E, batch B14).
-constexpr std::uint64_t GOLDEN_SOAK_BASIC{8031520270056378932ull};
-constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{17218209383571126124ull};
+constexpr std::uint64_t GOLDEN_SOAK_BASIC{14761159522539148149ull};
+constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{17941233023160037027ull};
 
 constexpr std::uint64_t SOAK_SEED{99u};
 constexpr std::uint64_t SOAK_TICKS{2000u};
@@ -68,9 +70,9 @@ TEST_CASE("state_hash matches across engines and step granularity (BasicInstinct
     }
 
     CHECK(mismatches == 0u);
-    CHECK(single_steps.people().size() == 341u);
-    CHECK(single_steps.wildlife().size() == 82u);
-    CHECK(single_steps.bands().size() == 54u);
+    CHECK(single_steps.people().size() == 344u);
+    CHECK(single_steps.wildlife().size() == 104u);
+    CHECK(single_steps.bands().size() == 56u);
     CHECK(single_steps.settlements().size() == 21u);
     check_golden(single_steps.state_hash(), GOLDEN_SOAK_BASIC);
 }
@@ -82,11 +84,11 @@ TEST_CASE("state_hash golden for the ZeroKnowledge soak") {
         engine.step(CHECKPOINT_TICKS * 4u);
         sim_test::check_invariants(engine);
     }
-    // End counts as independently observed by the audit's Pass 2B harness.
-    CHECK(engine.people().size() == 430u);
-    CHECK(engine.wildlife().size() == 227u);
-    CHECK(engine.bands().size() == 64u);
-    CHECK(engine.settlements().size() == 11u);
+    // End counts re-baselined in B4 (second prune and threat hysteresis change trajectories).
+    CHECK(engine.people().size() == 436u);
+    CHECK(engine.wildlife().size() == 235u);
+    CHECK(engine.bands().size() == 63u);
+    CHECK(engine.settlements().size() == 13u);
     check_golden(engine.state_hash(), GOLDEN_SOAK_ZERO_KNOWLEDGE);
 }
 
@@ -212,4 +214,41 @@ TEST_CASE("validate_invariants detects grid, civic and bounds corruption") {
         REQUIRE(Access::people(engine).set_position(key, pid, sim::TileCoord{5, -3}));
         CHECK(engine.validate_invariants().has(sim::InvariantKind::PersonPositionOutOfBounds));
     }
+}
+
+TEST_CASE("B4 / P1-I: no fear spike over 0.40 on an already-interrupted agent (soak)") {
+    // Attack hits are excluded: a predator bite lowers health and legitimately spikes fear.
+    constexpr float MAX_UNPROVOKED_SPIKE{0.40f};
+    sim::SimEngine engine{soak_config(sim::KnowledgePreset::BasicInstincts)};
+    sim::populate_soak_scenario(engine, SOAK_SCENARIO);
+
+    std::vector<sim::PersonId> ids{};
+    std::vector<float> fear{};
+    std::vector<float> health{};
+    std::vector<bool> interrupted{};
+    std::uint64_t violations{0u};
+    while (engine.tick() < SOAK_TICKS) {
+        const sim::PersonStorage& people{engine.people()};
+        ids.assign(people.ids().begin(), people.ids().end());
+        fear.assign(people.fear().begin(), people.fear().end());
+        health.assign(people.health().begin(), people.health().end());
+        interrupted.clear();
+        for (const std::uint8_t flags : people.flags()) {
+            interrupted.push_back(sim::has_flag(flags, sim::PersonFlag::ThreatInterrupted));
+        }
+
+        engine.step(1u);
+
+        for (std::size_t k{0u}; k < ids.size(); ++k) {
+            const auto idx{engine.people().dense_index(ids[k])};
+            if (!interrupted[k] || !idx.has_value() ||
+                engine.people().health()[*idx] < health[k]) {
+                continue;
+            }
+            if (engine.people().fear()[*idx] - fear[k] > MAX_UNPROVOKED_SPIKE) {
+                ++violations;
+            }
+        }
+    }
+    CHECK(violations == 0u);
 }

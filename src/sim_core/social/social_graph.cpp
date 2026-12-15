@@ -310,6 +310,10 @@ bool SocialGraph::can_pair(const PersonStorage& people, PersonId a, PersonId b) 
     if (!idx_a.has_value() || !idx_b.has_value()) {
         return false;
     }
+    // Defense in depth for audit P1-H: a corpse still awaiting the prune is never a partner.
+    if (people.health()[*idx_a] <= 0.0f || people.health()[*idx_b] <= 0.0f) {
+        return false;
+    }
     if (people.sexes()[*idx_a] == people.sexes()[*idx_b]) {
         return false;
     }

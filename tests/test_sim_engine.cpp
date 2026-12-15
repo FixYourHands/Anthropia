@@ -4,6 +4,7 @@
 #include "sim_core/sim_engine.hpp"
 
 #include <cstddef>
+#include <cstdint>
 
 TEST_CASE("SimEngine completes 1000 empty ticks with zero crashes") {
     sim::SimEngine engine{sim::SimConfig{42u, 256, 256, false, 0.25f}};
@@ -321,4 +322,130 @@ TEST_CASE("Phase 3A: Band founds Tier 2 Settlement, migrates residency, builds, 
     CHECK(engine_a.settlements().empty());
     CHECK(engine_a.world().is_territory_clear(s_a.center_pos, 6));
     sim_test::check_invariants(engine_a);
+}
+
+namespace {
+
+[[nodiscard]] sim::SimEngine make_grassland_engine(std::uint64_t seed) {
+    sim::SimEngine engine{sim::SimConfig{seed, 64, 64, false, 0.25f}};
+    for (std::int32_t y{0}; y < 64; ++y) {
+        for (std::int32_t x{0}; x < 64; ++x) {
+            (void)engine.world_mut().set_biome(sim::TileCoord{x, y}, sim::BiomeType::Grassland);
+        }
+    }
+    return engine;
+}
+
+} // namespace
+
+TEST_CASE("B4 / P1-H: a person who died earlier in the tick is not a live neighbor") {
+    sim::SimEngine engine{make_grassland_engine(4101u)};
+    const sim::PersonId a{engine.spawn_person(sim::PersonSpawnDesc{
+        {30, 30}, sim::CognitiveType::ENFJ, sim::BiologicalSex::Female, 25.0f, 0.0f})};
+    const sim::PersonId b{engine.spawn_person(sim::PersonSpawnDesc{
+        {31, 30}, sim::CognitiveType::ISTJ, sim::BiologicalSex::Male, 25.0f, 0.0f})};
+    engine.social_graph_mut().adjust_mutual(a, b, 0.9f, 0.9f, 0.0f, 0.5f, 0u);
+    REQUIRE(engine.people_mut().set_social_need(a, 1.0f));
+    REQUIRE(engine.people_mut().set_health(b, 0.0f));
+
+    engine.step(1u);
+    sim_test::check_invariants(engine);
+
+    CHECK_FALSE(engine.people().is_alive(b));
+    const auto a_idx{engine.people().dense_index(a)};
+    REQUIRE(a_idx.has_value());
+    CHECK(engine.people().grief()[*a_idx] == 0.0f);
+    const sim::KinshipRecord* kin{engine.social_graph().kinship(a)};
+    CHECK((kin == nullptr || kin->partner != b));
+}
+
+TEST_CASE("B4 / P1-I: an interrupted agent re-locked into a non-threat action is not re-spiked") {
+    sim::SimEngine engine{make_grassland_engine(4102u)};
+    const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{
+        {30, 30}, sim::CognitiveType::ISTJ, sim::BiologicalSex::Male, 25.0f, 0.0f})};
+    (void)engine.spawn_wildlife(
+        sim::WildlifeSpawnDesc{{35, 30}, sim::WildlifeKind::Predator, 0.5f, 0.9f});
+
+    REQUIRE(engine.people_mut().apply_threat_interrupt(pid, 0.0f, 0.0f, {35, 30}, 0u));
+    REQUIRE(engine.people_mut().set_action(pid, sim::ActionId::Drink, 10u));
+    const std::size_t idx{*engine.people().dense_index(pid)};
+    const float fear_before{engine.people().fear()[idx]};
+    const float stress_before{engine.people().stress()[idx]};
+
+    engine.step(1u);
+    sim_test::check_invariants(engine);
+
+    const std::size_t after{*engine.people().dense_index(pid)};
+    CHECK(engine.people().fear()[after] - fear_before < 0.1f);
+    CHECK(engine.people().stress()[after] - stress_before < 0.05f);
+    CHECK(sim::has_flag(engine.people().flags()[after], sim::PersonFlag::ThreatInterrupted));
+    // The lock is still broken so the agent re-plans under threat instead of drinking on.
+    CHECK(engine.people().current_actions()[after] != sim::ActionId::Drink);
+}
+
+TEST_CASE("B4 / P1-I: threat sensing has hysteresis (set at <= 8, clear at > 10)") {
+    SUBCASE("a predator at distance 9 keeps an existing interrupt") {
+        sim::SimEngine engine{make_grassland_engine(4103u)};
+        const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{
+            {30, 30}, sim::CognitiveType::ISTJ, sim::BiologicalSex::Male, 25.0f, 0.0f})};
+        // The predator chases one tile (10 -> 9) before people sense it.
+        const sim::WildlifeId wolf{engine.spawn_wildlife(
+            sim::WildlifeSpawnDesc{{40, 30}, sim::WildlifeKind::Predator, 0.5f, 0.9f})};
+        REQUIRE(engine.people_mut().apply_threat_interrupt(pid, 0.0f, 0.0f, {40, 30}, 0u));
+        REQUIRE(engine.people_mut().set_action(pid, sim::ActionId::Rest, 10u));
+
+        engine.step(1u);
+
+        const auto w_idx{engine.wildlife().dense_index(wolf)};
+        REQUIRE(w_idx.has_value());
+        REQUIRE(engine.world().chebyshev_distance(engine.wildlife().positions()[*w_idx],
+                                                  sim::TileCoord{30, 30}) == 9);
+        const std::size_t idx{*engine.people().dense_index(pid)};
+        CHECK(sim::has_flag(engine.people().flags()[idx], sim::PersonFlag::ThreatInterrupted));
+    }
+
+    SUBCASE("a predator at distance 9 does not start a new interrupt") {
+        sim::SimEngine engine{make_grassland_engine(4104u)};
+        const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{
+            {30, 30}, sim::CognitiveType::ISTJ, sim::BiologicalSex::Male, 25.0f, 0.0f})};
+        (void)engine.spawn_wildlife(
+            sim::WildlifeSpawnDesc{{40, 30}, sim::WildlifeKind::Predator, 0.5f, 0.9f});
+
+        engine.step(1u);
+
+        const std::size_t idx{*engine.people().dense_index(pid)};
+        CHECK_FALSE(
+            sim::has_flag(engine.people().flags()[idx], sim::PersonFlag::ThreatInterrupted));
+    }
+
+    SUBCASE("a predator beyond distance 10 clears the interrupt") {
+        sim::SimEngine engine{make_grassland_engine(4105u)};
+        const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{
+            {30, 30}, sim::CognitiveType::ISTJ, sim::BiologicalSex::Male, 25.0f, 0.0f})};
+        (void)engine.spawn_wildlife(
+            sim::WildlifeSpawnDesc{{43, 30}, sim::WildlifeKind::Predator, 0.5f, 0.9f});
+        REQUIRE(engine.people_mut().apply_threat_interrupt(pid, 0.0f, 0.0f, {43, 30}, 0u));
+
+        engine.step(1u);
+
+        const std::size_t idx{*engine.people().dense_index(pid)};
+        CHECK_FALSE(
+            sim::has_flag(engine.people().flags()[idx], sim::PersonFlag::ThreatInterrupted));
+    }
+}
+
+TEST_CASE("B4 / P1-I: SeekShelter counts as a threat response") {
+    sim::SimEngine engine{make_grassland_engine(4106u)};
+    const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{
+        {30, 30}, sim::CognitiveType::ISFJ, sim::BiologicalSex::Female, 25.0f, 0.0f})};
+    (void)engine.spawn_wildlife(
+        sim::WildlifeSpawnDesc{{35, 30}, sim::WildlifeKind::Predator, 0.5f, 0.9f});
+    REQUIRE(engine.people_mut().apply_threat_interrupt(pid, 0.0f, 0.0f, {35, 30}, 0u));
+    REQUIRE(engine.people_mut().set_action(pid, sim::ActionId::SeekShelter, 12u));
+
+    engine.step(1u);
+
+    const std::size_t idx{*engine.people().dense_index(pid)};
+    CHECK(engine.people().current_actions()[idx] == sim::ActionId::SeekShelter);
+    CHECK(engine.people().action_lock_ticks()[idx] == 11u);
 }

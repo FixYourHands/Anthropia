@@ -10,7 +10,11 @@ namespace sim {
 
 namespace {
 
+// Threat sensing hysteresis: a predator within THREAT_SENSE_RADIUS starts an interrupt, which
+// holds until it is beyond THREAT_RELEASE_RADIUS (its chase range), so a fleeing agent does not
+// re-trigger the fear spike every time the chaser crosses the inner line (audit P1-I).
 constexpr std::int32_t THREAT_SENSE_RADIUS{8};
+constexpr std::int32_t THREAT_RELEASE_RADIUS{10};
 constexpr std::int32_t PREY_HUNT_RADIUS{12};
 constexpr std::int32_t PREDATOR_CHASE_RADIUS{10};
 constexpr std::int32_t PREY_FLEE_RADIUS{5};
@@ -30,7 +34,7 @@ constexpr float GRIEF_ON_KIN_DEATH{0.25f};
 [[nodiscard]] constexpr bool is_threat_response(ActionId action) noexcept {
     return action == ActionId::Flee || action == ActionId::Defend ||
            action == ActionId::Attack || action == ActionId::Rally ||
-           action == ActionId::ProtectDependant;
+           action == ActionId::ProtectDependant || action == ActionId::SeekShelter;
 }
 
 } // namespace
@@ -313,6 +317,10 @@ void SimEngine::step(std::uint64_t ticks) {
         m_people.advance_aging(m_delta_hours, m_rng);
 
         step_wildlife();
+        // Remove needs, old-age and predator deaths before people sense their neighbors, so no
+        // one socializes with, pairs with, feeds or teaches a corpse (audit P1-H). People cannot
+        // kill people in step_people(), so the final prune below catches every later death.
+        prune_dead_entities();
         step_people();
         step_social_and_bands();
         prune_dead_entities();
@@ -391,18 +399,22 @@ void SimEngine::step_people() {
         const PersonId pid{m_people.ids()[i]};
         const TileCoord pos{m_people.positions()[i]};
         const NearbyWildlife nearby{scan_nearby_wildlife(pos, PREY_HUNT_RADIUS)};
+        const bool interrupted{has_flag(m_people.flags()[i], PersonFlag::ThreatInterrupted)};
+        const std::int32_t threat_radius{interrupted ? THREAT_RELEASE_RADIUS
+                                                     : THREAT_SENSE_RADIUS};
         const bool threat_nearby{nearby.predator_id.is_valid() &&
-                                 nearby.predator_dist <= THREAT_SENSE_RADIUS};
+                                 nearby.predator_dist <= threat_radius};
 
         if (threat_nearby) {
-            const bool interrupted{
-                has_flag(m_people.flags()[i], PersonFlag::ThreatInterrupted)};
-            const bool locked_non_threat{m_people.action_lock_ticks()[i] > 0u &&
-                                         !is_threat_response(m_people.current_actions()[i])};
-            if (!interrupted || locked_non_threat) {
+            if (!interrupted) {
+                // A new threat: spike fear and stress once, break the lock, log the memory.
                 m_people.apply_threat_interrupt(pid, 0.55f, 0.12f, nearby.predator_pos, m_tick);
+            } else if (m_people.action_lock_ticks()[i] > 0u &&
+                       !is_threat_response(m_people.current_actions()[i])) {
+                // Same threat, but the agent locked into something else: re-plan, no new spike.
+                (void)m_people.set_action(pid, m_people.current_actions()[i], 0u);
             }
-        } else if (has_flag(m_people.flags()[i], PersonFlag::ThreatInterrupted)) {
+        } else if (interrupted) {
             m_people.clear_threat_interrupt(pid);
         }
 

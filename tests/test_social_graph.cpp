@@ -58,6 +58,10 @@ TEST_CASE("SocialGraph enforces kinship taboos, pairing compatibility, and repro
     // Bond alice and bob mutually.
     graph.adjust_mutual(alice, bob, 0.50f, 0.30f, 0.0f, 0.20f, 2u);
     CHECK(graph.can_pair(people, alice, bob));
+    // A corpse awaiting the end-of-tick prune is never a partner (audit P1-H).
+    REQUIRE(people.set_health(bob, 0.0f));
+    CHECK_FALSE(graph.can_pair(people, alice, bob));
+    REQUIRE(people.set_health(bob, 1.0f));
     CHECK(graph.form_partnership(alice, bob, 10u));
     CHECK_FALSE(graph.can_pair(people, alice, bob)); // Already partnered.
 
