@@ -244,6 +244,9 @@ private:
     std::vector<WildlifeId> m_scratch_dead_wildlife{};
     std::vector<BandId> m_scratch_band_ids{};
     std::vector<SettlementId> m_scratch_settlement_ids{};
+    /// Settlements founded in the current social pass; step_settlements skips them because
+    /// founding already refreshed them (audit P2-N).
+    std::vector<SettlementId> m_scratch_founded_settlements{};
     std::vector<std::pair<PersonId, PersonId>> m_scratch_birth_pairs{};
     std::vector<PersonId> m_scratch_movers{};
     std::vector<SimCommand> m_pending_commands{};

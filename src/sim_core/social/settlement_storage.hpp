@@ -79,6 +79,7 @@ struct SettlementData {
     std::uint32_t name_id{0u};
     TileCoord center_pos{0, 0};
     std::int32_t territory_radius{6};
+    std::int32_t base_radius{6};
     std::uint64_t founded_tick{0u};
     std::uint8_t color_index{0u};
     PersonId leader_id{};
@@ -96,6 +97,7 @@ struct SettlementData {
 /// Contiguous generational storage for Tier 2 Settlements indexed by SettlementId.
 class SettlementStorage final {
 public:
+    static constexpr std::int32_t MIN_TERRITORY_RADIUS{2};
     static constexpr std::int32_t BASE_TERRITORY_RADIUS{6};
     static constexpr std::int32_t MAX_TERRITORY_RADIUS{16};
     static constexpr std::size_t MIN_FOUNDING_BAND_SIZE{6u};

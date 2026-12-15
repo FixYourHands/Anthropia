@@ -151,6 +151,7 @@ void hash_settlements(Fnv1aHasher& h, const SettlementStorage& settlements) noex
         h.add_u32(data.name_id);
         h.add_coord(data.center_pos);
         h.add_i32(data.territory_radius);
+        h.add_i32(data.base_radius);
         h.add_u64(data.founded_tick);
         h.add_byte(data.color_index);
         h.add_handle(data.leader_id);

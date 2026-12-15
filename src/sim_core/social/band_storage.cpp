@@ -58,7 +58,9 @@ bool BandStorage::add_member(EngineKey /*key*/, BandId band_id, PersonId person_
         }
     }
     m_member_index.append(band_id, band->members, person_id);
-    if (!band->leader_id.is_valid()) {
+    // Only a founder takes the seat by default; an empty seat otherwise waits for
+    // refresh_metrics to elect (audit P2-B).
+    if (band->members.size() == 1u) {
         band->leader_id = person_id;
     }
     return true;
@@ -76,8 +78,9 @@ bool BandStorage::remove_member(EngineKey /*key*/, BandId band_id,
         return false;
     }
     m_member_index.erase_at(band_id, members, *pos);
+    // Leave the seat empty so the next refresh_metrics elects a successor (audit P2-B).
     if (band->leader_id == person_id) {
-        band->leader_id = members.empty() ? PersonId{} : members.front();
+        band->leader_id = PersonId{};
     }
     return true;
 }

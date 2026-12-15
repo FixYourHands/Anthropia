@@ -85,9 +85,10 @@ struct ChunkCoord {
     [[nodiscard]] friend constexpr bool operator==(ChunkCoord a, ChunkCoord b) noexcept = default;
 };
 
-/// Clamps a float value to the closed range [min_val, max_val].
+/// Clamps a float value to the closed range [min_val, max_val]. NaN maps to min_val, so a bad
+/// input can't pass through as NaN, which fails every comparison (audit P2-A).
 [[nodiscard]] constexpr float clamp_range(float value, float min_val, float max_val) noexcept {
-    if (value < min_val) {
+    if (!(value >= min_val)) {
         return min_val;
     }
     if (value > max_val) {

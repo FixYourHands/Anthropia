@@ -21,8 +21,8 @@ namespace {
 //
 // Since B14 every draw is keyed and uses sim_random.hpp, and sim_core builds without FP
 // contraction, so the goldens are the same for every compiler and standard library.
-constexpr std::uint64_t GOLDEN_SOAK_BASIC{9011034213851265507ull};
-constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{5182474136382558987ull};
+constexpr std::uint64_t GOLDEN_SOAK_BASIC{17645974417947812083ull};
+constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{8349926746083186248ull};
 
 constexpr std::uint64_t SOAK_SEED{99u};
 constexpr std::uint64_t SOAK_TICKS{2000u};
@@ -66,11 +66,11 @@ TEST_CASE("state_hash matches across engines and step granularity (BasicInstinct
     }
 
     CHECK(mismatches == 0u);
-    // End counts re-baselined in B14 (every random draw now comes from a keyed stream through
-    // sim_random.hpp, and per-id cadences replace dense-index ones, so every draw changed).
-    CHECK(single_steps.people().size() == 427u);
-    CHECK(single_steps.wildlife().size() == 94u);
-    CHECK(single_steps.bands().size() == 65u);
+    // End counts re-baselined in B15 (a removed leader's seat waits for an election, stale civic
+    // ids no longer block joining, founding refreshes a settlement once, base_radius is hashed).
+    CHECK(single_steps.people().size() == 435u);
+    CHECK(single_steps.wildlife().size() == 105u);
+    CHECK(single_steps.bands().size() == 64u);
     CHECK(single_steps.settlements().size() == 25u);
     check_golden(single_steps.state_hash(), GOLDEN_SOAK_BASIC);
 }
@@ -82,11 +82,11 @@ TEST_CASE("state_hash golden for the ZeroKnowledge soak") {
         engine.step(CHECKPOINT_TICKS * 4u);
         sim_test::check_invariants(engine);
     }
-    // End counts re-baselined in B14 (keyed sim_random draws).
-    CHECK(engine.people().size() == 488u);
-    CHECK(engine.wildlife().size() == 168u);
-    CHECK(engine.bands().size() == 77u);
-    CHECK(engine.settlements().size() == 12u);
+    // End counts re-baselined in B15 (storage correctness sweep).
+    CHECK(engine.people().size() == 492u);
+    CHECK(engine.wildlife().size() == 174u);
+    CHECK(engine.bands().size() == 76u);
+    CHECK(engine.settlements().size() == 13u);
     check_golden(engine.state_hash(), GOLDEN_SOAK_ZERO_KNOWLEDGE);
 }
 

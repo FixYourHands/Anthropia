@@ -1101,11 +1101,15 @@ void SimEngine::step_social_and_bands() {
         return;
     }
 
+    m_scratch_founded_settlements.clear();
+
     // 1. Unattached adults immigrate into nearby Settlements, or join/form Tier 1 Bands.
+    // A stale id doesn't count as affiliated, or its holder could never join anything
+    // (audit P2-D).
     const std::size_t pop{m_people.size()};
     for (std::size_t i{0u}; i < pop; ++i) {
-        if (m_people.health()[i] <= 0.0f || m_people.band_ids()[i].is_valid() ||
-            m_people.settlement_ids()[i].is_valid()) {
+        if (m_people.health()[i] <= 0.0f || m_bands.is_alive(m_people.band_ids()[i]) ||
+            m_settlements.is_alive(m_people.settlement_ids()[i])) {
             continue;
         }
         if (m_people.ages()[i] < SocialGraph::MIN_ADULT_AGE_YEARS) {
@@ -1340,7 +1344,6 @@ bool SimEngine::try_found_settlement_from_band(BandId band_id) {
         return false;
     }
 
-    m_world.claim_territory_disc(*site, SettlementStorage::BASE_TERRITORY_RADIUS, sid);
     if (m_settlements.place_structure(sid, StructureKind::Hearth, *site, true)) {
         (void)m_world.set_tile_structure(*site, StructureKind::Hearth);
     }
@@ -1357,6 +1360,13 @@ bool SimEngine::try_found_settlement_from_band(BandId band_id) {
 
     (void)m_settlements.elect_leader(sid, m_people, m_social_graph);
     m_settlements.refresh_metrics(sid, m_people, m_social_graph, m_world, 0.0f);
+    // Claim after the refresh, which grows the radius with the residents just moved in.
+    // step_settlements skips this settlement for the rest of the pass, so it is refreshed once
+    // (audit P2-N).
+    if (const SettlementData* s{m_settlements.try_get(sid)}; s != nullptr) {
+        m_world.claim_territory_disc(*site, s->territory_radius, sid);
+    }
+    m_scratch_founded_settlements.push_back(sid);
     // Still alive only if it held dead members that the transfers skipped.
     (void)m_bands.erase_band(band_id);
     return true;
@@ -1369,6 +1379,12 @@ void SimEngine::step_settlements() {
     }
 
     for (const SettlementId sid : m_scratch_settlement_ids) {
+        // Founding refreshed it already this pass (audit P2-N). Founding is rare, so the list
+        // is short.
+        if (std::find(m_scratch_founded_settlements.begin(), m_scratch_founded_settlements.end(),
+                      sid) != m_scratch_founded_settlements.end()) {
+            continue;
+        }
         const std::int32_t prev_radius{
             m_settlements.try_get(sid) != nullptr ? m_settlements.try_get(sid)->territory_radius
                                                   : 0};

@@ -66,7 +66,8 @@ PersonId PersonStorage::push_person(TileCoord pos, CognitiveType type, Biologica
     m_ids.push_back(id);
     m_positions.push_back(pos);
     m_sexes.push_back(sex);
-    m_ages.push_back(age_years);
+    // A NaN or negative age would never reach the old-age checks (audit P2-A).
+    m_ages.push_back(clamp_range(age_years, 0.0f, MAX_NATURAL_LIFESPAN_YEARS));
     m_entry_ticks.push_back(entry_tick);
     m_flags.push_back(initial_flags);
     m_given_name_ids.push_back(names.given_name_id);

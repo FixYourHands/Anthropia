@@ -94,6 +94,7 @@ if(SOCIETY_SIM_BUILD_TESTS)
         tests/test_sim_random.cpp
         tests/test_slot_map.cpp
         tests/test_social_graph.cpp
+        tests/test_storage_correctness.cpp
         tests/test_utility_ai.cpp
         tests/test_world_grid.cpp
     )
@@ -111,7 +112,7 @@ if(SOCIETY_SIM_BUILD_TESTS)
     # Regression gate (audit B0): fails on any invariant violation or state_hash drift.
     # Keep the golden in sync with GOLDEN_SOAK_BASIC in tests/test_determinism.cpp.
     # The same on every compiler and standard library since audit B14 (keyed sim_random draws).
-    set(SOCIETY_SIM_SOAK_GOLDEN_HASH 9011034213851265507)
+    set(SOCIETY_SIM_SOAK_GOLDEN_HASH 17645974417947812083)
     # Audit B11 / P1-O: the client must enqueue SimCommands, not call SimEngine's *_mut().
     add_test(NAME client_no_direct_mutation
         COMMAND ${CMAKE_COMMAND} -DCLIENT_SRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src/game_client

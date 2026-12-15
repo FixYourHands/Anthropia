@@ -60,7 +60,10 @@ SettlementId SettlementStorage::create_settlement(std::uint32_t name_id, TileCoo
         s->id = id;
         s->name_id = name_id;
         s->center_pos = center_pos;
-        s->territory_radius = std::clamp(territory_radius, 2, MAX_TERRITORY_RADIUS);
+        // Growth adds to base_radius, so the radius asked for here survives refreshes
+        // (audit P2-C).
+        s->base_radius = std::clamp(territory_radius, MIN_TERRITORY_RADIUS, MAX_TERRITORY_RADIUS);
+        s->territory_radius = s->base_radius;
         s->founded_tick = founded_tick;
         s->color_index = color_index;
         s->stability = 0.85f;
@@ -92,7 +95,9 @@ bool SettlementStorage::add_resident(EngineKey /*key*/, SettlementId settlement_
         }
     }
     m_resident_index.append(settlement_id, s->residents, person_id);
-    if (!s->leader_id.is_valid()) {
+    // Only a founder takes the seat by default; an empty seat otherwise waits for
+    // refresh_metrics to elect (audit P2-B).
+    if (s->residents.size() == 1u) {
         s->leader_id = person_id;
     }
     return true;
@@ -110,8 +115,9 @@ bool SettlementStorage::remove_resident(EngineKey /*key*/, SettlementId settleme
         return false;
     }
     m_resident_index.erase_at(settlement_id, residents, *pos);
+    // Leave the seat empty so the next refresh_metrics elects a successor (audit P2-B).
     if (s->leader_id == person_id) {
-        s->leader_id = residents.empty() ? PersonId{} : residents.front();
+        s->leader_id = PersonId{};
     }
     return true;
 }
@@ -477,8 +483,9 @@ void SettlementStorage::recompute_derived_caps(SettlementData& settlement) noexc
 
     const std::int32_t pop_bonus{static_cast<std::int32_t>(settlement.residents.size() / 8u)};
     const std::int32_t struct_bonus{static_cast<std::int32_t>(built_structures / 3u)};
-    settlement.territory_radius = std::clamp(BASE_TERRITORY_RADIUS + pop_bonus + struct_bonus,
-                                             BASE_TERRITORY_RADIUS, MAX_TERRITORY_RADIUS);
+    settlement.territory_radius =
+        std::clamp(settlement.base_radius + pop_bonus + struct_bonus, settlement.base_radius,
+                   MAX_TERRITORY_RADIUS);
 }
 
 } // namespace sim
