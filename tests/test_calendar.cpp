@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "sim_core/core/sim_calendar.hpp"
+#include "engine_test_support.hpp"
 #include "sim_core/sim_engine.hpp"
 
 #include <string>
@@ -60,6 +61,7 @@ TEST_CASE("PersonStorage and SimEngine record birth/entry ticks and NativeBorn f
                               sim::PersonFlag::NativeBorn));
 
     engine.step(96u); // Advance 1 full day -> Day 2 (tick 96)
+    sim_test::check_invariants(engine);
 
     const sim::PersonId child{engine.spawn_offspring(mom, dad, sim::TileCoord{20, 20})};
     const std::size_t child_idx{*engine.people().dense_index(child)};

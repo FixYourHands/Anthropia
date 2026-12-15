@@ -28,6 +28,7 @@ add_library(sim_core STATIC
     src/sim_core/agents/person_storage.cpp
     src/sim_core/knowledge/knowledge_registry.cpp
     src/sim_core/sim_engine.cpp
+    src/sim_core/sim_engine_diagnostics.cpp
     src/sim_core/social/band_storage.cpp
     src/sim_core/social/name_table.cpp
     src/sim_core/social/settlement_storage.cpp
@@ -74,6 +75,7 @@ if(SOCIETY_SIM_BUILD_TESTS)
         tests/test_calendar.cpp
         tests/test_chunk_grid.cpp
         tests/test_cognitive_tables.cpp
+        tests/test_determinism.cpp
         tests/test_knowledge.cpp
         tests/test_name_table.cpp
         tests/test_person_storage.cpp
@@ -94,6 +96,15 @@ if(SOCIETY_SIM_BUILD_TESTS)
         target_link_options(sim_core_tests PRIVATE -static)
     endif()
     add_test(NAME sim_core_tests COMMAND sim_core_tests)
+
+    # Regression gate (audit B0): fails on any invariant violation or state_hash drift.
+    # Keep the golden in sync with GOLDEN_SOAK_BASIC in tests/test_determinism.cpp.
+    # Pinned for libstdc++ (MinGW/GCC); other standard libraries differ until audit B14.
+    set(SOCIETY_SIM_SOAK_GOLDEN_HASH 8031520270056378932)
+    add_test(NAME sim_cli_soak
+        COMMAND sim_cli --seed 99 --pop 400 --prey 300 --predators 60 --ticks 2000
+                --check-invariants --expect-hash ${SOCIETY_SIM_SOAK_GOLDEN_HASH}
+    )
 endif()
 
 if(SOCIETY_SIM_BUILD_CLIENT)

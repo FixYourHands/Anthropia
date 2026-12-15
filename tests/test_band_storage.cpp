@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "sim_core/agents/person_storage.hpp"
+#include "engine_test_support.hpp"
 #include "sim_core/sim_engine.hpp"
 #include "sim_core/social/band_storage.hpp"
 #include "sim_core/social/name_table.hpp"
@@ -90,6 +91,7 @@ TEST_CASE("SimEngine forms Tier 1 Bands automatically from nearby unbanded adult
     }
 
     engine.step(8u);
+    sim_test::check_invariants(engine);
 
     REQUIRE(engine.bands().size() >= 1u);
     std::size_t banded_members{0u};

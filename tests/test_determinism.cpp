@@ -1,0 +1,209 @@
+#include <doctest/doctest.h>
+
+#include "engine_test_support.hpp"
+#include "sim_core/sim_engine.hpp"
+#include "sim_core/sim_scenario.hpp"
+
+#include <cstdint>
+
+namespace {
+
+// Regression gate (audit batch B0). Every later batch must either leave these values unchanged
+// or re-baseline them in the same PR with the reason in the PR body.
+//
+// The soak scenario matches `sim_cli --seed 99 --pop 400 --prey 300 --predators 60
+// --ticks 2000`, so GOLDEN_SOAK_BASIC is also the value given to sim_cli_soak in CMakeLists.txt.
+//
+// Goldens are pinned for libstdc++ only: std::uniform_*_distribution output differs between
+// standard libraries until the project-owned sim_random lands (audit P2-E, batch B14).
+constexpr std::uint64_t GOLDEN_SOAK_BASIC{8031520270056378932ull};
+constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{17218209383571126124ull};
+
+constexpr std::uint64_t SOAK_SEED{99u};
+constexpr std::uint64_t SOAK_TICKS{2000u};
+constexpr std::uint64_t CHECKPOINT_TICKS{50u};
+constexpr sim::SoakScenario SOAK_SCENARIO{400u, 300u, 60u};
+
+[[nodiscard]] sim::SimConfig soak_config(sim::KnowledgePreset preset) {
+    sim::SimConfig cfg{};
+    cfg.seed = SOAK_SEED;
+    cfg.knowledge_preset = preset;
+    return cfg;
+}
+
+void check_golden(std::uint64_t actual, std::uint64_t golden) {
+#if defined(__GLIBCXX__)
+    CHECK_MESSAGE(actual == golden, "state_hash=" << actual << " golden=" << golden);
+#else
+    MESSAGE("golden not pinned for this standard library; state_hash=" << actual
+                                                                       << " (see B14)");
+    (void)golden;
+#endif
+}
+
+} // namespace
+
+TEST_CASE("state_hash matches across engines and step granularity (BasicInstincts soak)") {
+    const sim::SimConfig cfg{soak_config(sim::KnowledgePreset::BasicInstincts)};
+    sim::SimEngine single_steps{cfg};
+    sim::SimEngine batched_steps{cfg};
+    sim::populate_soak_scenario(single_steps, SOAK_SCENARIO);
+    sim::populate_soak_scenario(batched_steps, SOAK_SCENARIO);
+    REQUIRE(single_steps.state_hash() == batched_steps.state_hash());
+    sim_test::check_invariants(single_steps);
+
+    std::uint64_t mismatches{0u};
+    while (single_steps.tick() < SOAK_TICKS) {
+        for (std::uint64_t t{0u}; t < CHECKPOINT_TICKS; ++t) {
+            single_steps.step(1u);
+        }
+        batched_steps.step(CHECKPOINT_TICKS);
+        REQUIRE(single_steps.tick() == batched_steps.tick());
+        if (single_steps.state_hash() != batched_steps.state_hash()) {
+            ++mismatches;
+            MESSAGE("state_hash diverged at tick " << single_steps.tick());
+        }
+        sim_test::check_invariants(single_steps);
+    }
+
+    CHECK(mismatches == 0u);
+    CHECK(single_steps.people().size() == 341u);
+    CHECK(single_steps.wildlife().size() == 82u);
+    CHECK(single_steps.bands().size() == 54u);
+    CHECK(single_steps.settlements().size() == 21u);
+    check_golden(single_steps.state_hash(), GOLDEN_SOAK_BASIC);
+}
+
+TEST_CASE("state_hash golden for the ZeroKnowledge soak") {
+    sim::SimEngine engine{soak_config(sim::KnowledgePreset::ZeroKnowledge)};
+    sim::populate_soak_scenario(engine, SOAK_SCENARIO);
+    while (engine.tick() < SOAK_TICKS) {
+        engine.step(CHECKPOINT_TICKS * 4u);
+        sim_test::check_invariants(engine);
+    }
+    // End counts as independently observed by the audit's Pass 2B harness.
+    CHECK(engine.people().size() == 430u);
+    CHECK(engine.wildlife().size() == 227u);
+    CHECK(engine.bands().size() == 64u);
+    CHECK(engine.settlements().size() == 11u);
+    check_golden(engine.state_hash(), GOLDEN_SOAK_ZERO_KNOWLEDGE);
+}
+
+TEST_CASE("state_hash is read-only and sensitive to single-field changes") {
+    sim::SimConfig cfg{};
+    cfg.seed = 7u;
+    cfg.world_width_tiles = 64;
+    cfg.world_height_tiles = 64;
+    sim::SimEngine hashed{cfg};
+    sim::SimEngine unhashed{cfg};
+    sim::populate_soak_scenario(hashed, sim::SoakScenario{12u, 6u, 1u});
+    sim::populate_soak_scenario(unhashed, sim::SoakScenario{12u, 6u, 1u});
+
+    // Hashing every tick must not perturb the trajectory (e.g. by advancing the PRNG).
+    for (std::uint64_t t{0u}; t < 40u; ++t) {
+        const std::uint64_t first{hashed.state_hash()};
+        CHECK(first == hashed.state_hash());
+        hashed.step(1u);
+    }
+    unhashed.step(40u);
+    CHECK(hashed.state_hash() == unhashed.state_hash());
+
+    REQUIRE_FALSE(hashed.people().empty());
+    const sim::PersonId pid{hashed.people().ids()[0]};
+    const float hunger{hashed.people().hunger()[0]};
+    REQUIRE(hashed.people_mut().set_hunger(pid, hunger < 0.5f ? hunger + 0.01f : hunger - 0.01f));
+    CHECK(hashed.state_hash() != unhashed.state_hash());
+    REQUIRE(hashed.people_mut().set_hunger(pid, hunger));
+    CHECK(hashed.state_hash() == unhashed.state_hash());
+
+    unhashed.step(1u);
+    CHECK(hashed.state_hash() != unhashed.state_hash());
+}
+
+TEST_CASE("validate_invariants detects grid, civic and bounds corruption") {
+    sim::SimConfig cfg{};
+    cfg.seed = 11u;
+    cfg.world_width_tiles = 64;
+    cfg.world_height_tiles = 64;
+
+    SUBCASE("a clean world passes") {
+        sim::SimEngine engine{cfg};
+        (void)engine.spawn_person(sim::PersonSpawnDesc{{10, 10}});
+        (void)engine.spawn_wildlife(sim::WildlifeSpawnDesc{{12, 12}});
+        CHECK(engine.validate_invariants().ok());
+    }
+
+    SUBCASE("position written behind ChunkGrid's back (audit P1-D)") {
+        sim::SimEngine engine{cfg};
+        const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{{5, 5}})};
+        REQUIRE(engine.people_mut().set_position(pid, sim::TileCoord{50, 50}));
+        const sim::InvariantReport report{engine.validate_invariants()};
+        CHECK_FALSE(report.ok());
+        CHECK(report.has(sim::InvariantKind::PersonGridMismatch));
+    }
+
+    SUBCASE("wildlife position written behind WildlifeChunkGrid's back") {
+        sim::SimEngine engine{cfg};
+        const sim::WildlifeId wid{engine.spawn_wildlife(sim::WildlifeSpawnDesc{{5, 5}})};
+        REQUIRE(engine.wildlife_mut().set_position(wid, sim::TileCoord{50, 50}));
+        CHECK(engine.validate_invariants().has(sim::InvariantKind::WildlifeGridMismatch));
+    }
+
+    SUBCASE("band_ids set without BandData::members") {
+        sim::SimEngine engine{cfg};
+        const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{{5, 5}})};
+        const sim::BandId band{engine.bands_mut().create_band(0u, {5, 5}, 0u, 0u)};
+        REQUIRE(engine.people_mut().set_band(pid, band));
+        CHECK(engine.validate_invariants().has(sim::InvariantKind::BandMembershipMismatch));
+    }
+
+    SUBCASE("members entry without band_ids") {
+        sim::SimEngine engine{cfg};
+        const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{{5, 5}})};
+        const sim::BandId band{engine.bands_mut().create_band(0u, {5, 5}, 0u, 0u)};
+        REQUIRE(engine.bands_mut().add_member(band, pid));
+        CHECK(engine.validate_invariants().has(sim::InvariantKind::BandMembershipMismatch));
+    }
+
+    SUBCASE("resident left behind after set_band (audit P1-9)") {
+        sim::SimEngine engine{cfg};
+        const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{{5, 5}})};
+        const sim::SettlementId sid{
+            engine.settlements_mut().create_settlement(0u, {5, 5}, 0u, 0u)};
+        REQUIRE(engine.settlements_mut().add_resident(sid, pid));
+        REQUIRE(engine.people_mut().set_settlement(pid, sid));
+        REQUIRE(engine.validate_invariants().ok());
+
+        const sim::BandId band{engine.bands_mut().create_band(0u, {5, 5}, 0u, 0u)};
+        REQUIRE(engine.bands_mut().add_member(band, pid));
+        REQUIRE(engine.people_mut().set_band(pid, band));
+        CHECK(engine.validate_invariants().has(sim::InvariantKind::SettlementResidencyMismatch));
+    }
+
+    SUBCASE("band member moved into a settlement without leaving BandData::members") {
+        // PersonStorage clears band_ids when settlement_id is set, so the columns themselves
+        // stay exclusive (CivicExclusivity guards future affiliation columns). The stale
+        // members entry in the band is what breaks, and the validator must catch it.
+        sim::SimEngine engine{cfg};
+        const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{{5, 5}})};
+        const sim::BandId band{engine.bands_mut().create_band(0u, {5, 5}, 0u, 0u)};
+        const sim::SettlementId sid{
+            engine.settlements_mut().create_settlement(0u, {5, 5}, 0u, 0u)};
+        REQUIRE(engine.bands_mut().add_member(band, pid));
+        REQUIRE(engine.people_mut().set_band(pid, band));
+        REQUIRE(engine.validate_invariants().ok());
+
+        REQUIRE(engine.settlements_mut().add_resident(sid, pid));
+        REQUIRE(engine.people_mut().set_settlement(pid, sid));
+        CHECK_FALSE(engine.people().band_ids()[0].is_valid());
+        const sim::InvariantReport report{engine.validate_invariants()};
+        CHECK(report.has(sim::InvariantKind::BandMembershipMismatch));
+        CHECK_FALSE(report.has(sim::InvariantKind::CivicExclusivity));
+    }
+
+    SUBCASE("stored position outside the world (audit P1-11)") {
+        sim::SimEngine engine{cfg};
+        (void)engine.spawn_person(sim::PersonSpawnDesc{{5, -3}});
+        CHECK(engine.validate_invariants().has(sim::InvariantKind::PersonPositionOutOfBounds));
+    }
+}

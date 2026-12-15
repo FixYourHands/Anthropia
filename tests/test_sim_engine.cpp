@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "engine_test_support.hpp"
 #include "sim_core/sim_engine.hpp"
 
 #include <cstddef>
@@ -7,6 +8,7 @@
 TEST_CASE("SimEngine completes 1000 empty ticks with zero crashes") {
     sim::SimEngine engine{sim::SimConfig{42u, 256, 256, false, 0.25f}};
     engine.step(1000u);
+    sim_test::check_invariants(engine);
 
     CHECK(engine.tick() == 1000u);
     CHECK(engine.people().empty());
@@ -32,7 +34,10 @@ TEST_CASE("SimEngine is deterministic across identical seeds and keeps ChunkGrid
     }
 
     engine_a.step(200u);
+    sim_test::check_invariants(engine_a);
     engine_b.step(200u);
+    sim_test::check_invariants(engine_b);
+    CHECK(engine_a.state_hash() == engine_b.state_hash());
 
     CHECK(engine_a.people().size() == 30u);
     CHECK(engine_a.chunk_grid().total_occupants() == 30u);
@@ -52,6 +57,7 @@ TEST_CASE("SimEngine is deterministic across identical seeds and keeps ChunkGrid
     CHECK(engine_a.despawn_person(first));
     CHECK(engine_a.people().size() == 29u);
     CHECK(engine_a.chunk_grid().total_occupants() == 29u);
+    sim_test::check_invariants(engine_a);
 }
 
 TEST_CASE("Phase 1 living loop: 30 humans forage, drink, move, and survive 400 ticks") {
@@ -81,6 +87,7 @@ TEST_CASE("Phase 1 living loop: 30 humans forage, drink, move, and survive 400 t
     }
 
     engine.step(400u);
+    sim_test::check_invariants(engine);
 
     REQUIRE(engine.people().size() == 30u);
     CHECK(engine.chunk_grid().total_occupants() == 30u);
@@ -116,6 +123,7 @@ TEST_CASE("Phase 1 mortality: starved and dehydrated agents die and despawn clea
     }
 
     barren.step(600u);
+    sim_test::check_invariants(barren);
 
     CHECK(barren.people().empty());
     CHECK(barren.chunk_grid().total_occupants() == 0u);
@@ -150,6 +158,7 @@ TEST_CASE("Phase 1 predator threat interrupts action lock and drives divergent r
     REQUIRE(engine.wildlife_grid().total_occupants() == 1u);
 
     engine.step(1u);
+    sim_test::check_invariants(engine);
 
     const std::size_t brave_idx{*engine.people().dense_index(brave)};
     const std::size_t fearful_idx{*engine.people().dense_index(fearful)};
@@ -165,6 +174,7 @@ TEST_CASE("Phase 1 predator threat interrupts action lock and drives divergent r
 
     // Run additional ticks so brave combat/predator interaction resolves cleanly without leaks.
     engine.step(20u);
+    sim_test::check_invariants(engine);
     if (!engine.wildlife().is_alive(wolf)) {
         CHECK(engine.wildlife_grid().total_occupants() == 0u);
     }
@@ -212,7 +222,10 @@ TEST_CASE("Phase 2 multi-tick loop: Bands form, couples pair & reproduce determi
     }
 
     engine_a.step(700u);
+    sim_test::check_invariants(engine_a);
     engine_b.step(700u);
+    sim_test::check_invariants(engine_b);
+    CHECK(engine_a.state_hash() == engine_b.state_hash());
 
     CHECK(engine_a.people().size() == engine_b.people().size());
     CHECK(engine_a.people().size() > 16u);
@@ -267,7 +280,10 @@ TEST_CASE("Phase 3A: Band founds Tier 2 Settlement, migrates residency, builds, 
 
     // Step 12 ticks: Band forms on tick 4 and founds a Tier 2 Settlement cleanly.
     engine_a.step(12u);
+    sim_test::check_invariants(engine_a);
     engine_b.step(12u);
+    sim_test::check_invariants(engine_b);
+    CHECK(engine_a.state_hash() == engine_b.state_hash());
 
     REQUIRE(engine_a.settlements().size() == 1u);
     REQUIRE(engine_b.settlements().size() == 1u);
@@ -290,6 +306,7 @@ TEST_CASE("Phase 3A: Band founds Tier 2 Settlement, migrates residency, builds, 
 
     // Step further so residents gather materials, construct buildings/crops, and farm.
     engine_a.step(240u);
+    sim_test::check_invariants(engine_a);
     const sim::SettlementData* s_after{engine_a.settlements().try_get(s_a.id)};
     REQUIRE(s_after != nullptr);
     const float total_materials{s_after->stockpile.timber + s_after->stockpile.stone +
@@ -303,4 +320,5 @@ TEST_CASE("Phase 3A: Band founds Tier 2 Settlement, migrates residency, builds, 
     }
     CHECK(engine_a.settlements().empty());
     CHECK(engine_a.world().is_territory_clear(s_a.center_pos, 6));
+    sim_test::check_invariants(engine_a);
 }

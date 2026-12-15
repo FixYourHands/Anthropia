@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "sim_core/knowledge/knowledge_registry.hpp"
+#include "engine_test_support.hpp"
 #include "sim_core/sim_engine.hpp"
 
 TEST_CASE("KnowledgeRegistry validates acyclic DAG and detects cycles") {
@@ -79,6 +80,7 @@ TEST_CASE("SimEngine drips XP from Forage/Experiment and transfers knowledge via
             sim::KnowledgeDomain::Foraging)};
 
     engine.step(12u);
+    sim_test::check_invariants(engine);
 
     const std::size_t pupil_idx{*engine.people().dense_index(pupil)};
     const sim::KnowledgeMap& pupil_k{engine.people().knowledge()[pupil_idx]};
