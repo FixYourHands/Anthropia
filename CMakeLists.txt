@@ -181,4 +181,30 @@ if(SOCIETY_SIM_BUILD_CLIENT)
     if(MINGW)
         target_link_options(game_client PRIVATE -static)
     endif()
+
+    # Renderer tests against a mock IRenderBackend: no Raylib, no window (audit B9, P4-N).
+    if(SOCIETY_SIM_BUILD_TESTS)
+        add_executable(client_render_tests
+            tests/client/test_client_main.cpp
+            tests/client/test_world_renderer.cpp
+            src/game_client/render/iso_camera.cpp
+            src/game_client/render/visual_tracker.cpp
+            src/game_client/render/world_renderer.cpp
+        )
+        target_include_directories(client_render_tests
+            PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/src
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/client
+        )
+        target_link_libraries(client_render_tests
+            PRIVATE
+                sim_core
+                sim_strict_warnings
+                doctest::doctest
+        )
+        if(MINGW)
+            target_link_options(client_render_tests PRIVATE -static)
+        endif()
+        add_test(NAME client_render_tests COMMAND client_render_tests)
+    endif()
 endif()

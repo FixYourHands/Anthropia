@@ -101,7 +101,7 @@ int ObserverApp::run() {
 
         const bool show_brush_preview{m_director.brush != DirectorBrush::Inspect};
 
-        m_world_renderer.prepare_frame(*m_backend, m_engine.world_mut(), m_camera,
+        m_world_renderer.prepare_frame(*m_backend, m_engine.world(), m_camera,
                                        m_director.map_mode);
 
         m_backend->begin_frame(ColorRgba{18u, 24u, 32u, 255u});

@@ -44,27 +44,90 @@ TEST_CASE("WorldGrid coordinate normalization and cylindrical wrap_x") {
     CHECK_FALSE(cyl.in_bounds(sim::TileCoord{10, -1}));
 }
 
-TEST_CASE("WorldGrid flora harvesting, regrowth, ChunkSummary, and dirty flags") {
+TEST_CASE("WorldGrid flora harvesting, regrowth, ChunkSummary, and render revisions") {
     sim::WorldGrid grid{64, 64, false};
     const sim::TileCoord tile{10, 10};
     const sim::ChunkCoord chunk{grid.tile_to_chunk(tile)};
 
+    const std::uint32_t terrain_before{grid.chunk_summary(chunk).terrain_revision};
     REQUIRE(grid.set_biome(tile, sim::BiomeType::Forest));
-    grid.clear_dirty_flag(chunk);
-    CHECK_FALSE(grid.chunk_summary(chunk).dirty_render);
+    CHECK(grid.chunk_summary(chunk).terrain_revision != terrain_before);
 
     const float initial_flora{grid.flora(tile)};
     REQUIRE(initial_flora > 0.2f);
 
-    const float yielded{grid.harvest_flora(tile, 0.20f)};
-    CHECK(yielded == doctest::Approx(0.20f));
-    CHECK(grid.flora(tile) == doctest::Approx(initial_flora - 0.20f));
-    CHECK(grid.chunk_summary(chunk).dirty_render);
+    // 0.40 -> 0.39 keeps flora stage 2: no flora revision.
+    const std::uint32_t flora_before{grid.chunk_summary(chunk).flora_revision};
+    const float yielded{grid.harvest_flora(tile, 0.01f)};
+    CHECK(yielded == doctest::Approx(0.01f));
+    CHECK(grid.flora(tile) == doctest::Approx(initial_flora - 0.01f));
+    CHECK(grid.chunk_summary(chunk).flora_revision == flora_before);
+
+    // 0.39 -> 0.19 drops to stage 1.
+    CHECK(grid.harvest_flora(tile, 0.20f) == doctest::Approx(0.20f));
+    CHECK(grid.chunk_summary(chunk).flora_revision != flora_before);
+    CHECK(grid.chunk_summary(chunk).terrain_revision == terrain_before + 1u);
 
     // Advance ecology and verify flora regrows toward flora_max without exceeding it.
     grid.advance_ecology(10.0f);
-    CHECK(grid.flora(tile) > (initial_flora - 0.20f));
+    CHECK(grid.flora(tile) > (initial_flora - 0.21f));
     CHECK(grid.flora(tile) <= grid.flora_max(tile));
+}
+
+TEST_CASE("WorldGrid regrowth bumps flora_revision only when a flora stage changes") {
+    sim::WorldGrid grid{64, 64, false};
+    const sim::TileCoord tile{5, 5};
+    const sim::ChunkCoord chunk{grid.tile_to_chunk(tile)};
+    const sim::ChunkCoord other{1, 1};
+    REQUIRE(grid.harvest_flora(tile, 1.0f) > 0.0f);
+    REQUIRE(sim::WorldGrid::flora_stage(grid.flora(tile)) == 0u);
+
+    // A short step leaves the tile below MIN_HARVESTABLE_FLORA: same stage, same revision.
+    const std::uint32_t before{grid.chunk_summary(chunk).flora_revision};
+    grid.advance_ecology(0.01f);
+    REQUIRE(grid.flora(tile) > 0.0f);
+    REQUIRE(sim::WorldGrid::flora_stage(grid.flora(tile)) == 0u);
+    CHECK(grid.chunk_summary(chunk).flora_revision == before);
+
+    // A long step crosses into stage 2.
+    const std::uint32_t other_before{grid.chunk_summary(other).flora_revision};
+    grid.advance_ecology(1000.0f);
+    REQUIRE(sim::WorldGrid::flora_stage(grid.flora(tile)) == 2u);
+    CHECK(grid.chunk_summary(chunk).flora_revision != before);
+    CHECK(grid.chunk_summary(other).flora_revision == other_before);
+}
+
+TEST_CASE("WorldGrid edge writes bump the neighbouring chunk's terrain_revision") {
+    sim::WorldGrid grid{64, 64, false};
+    const auto terrain{[&grid](std::int32_t cx, std::int32_t cy) {
+        return grid.chunk_summary(sim::ChunkCoord{cx, cy}).terrain_revision;
+    }};
+
+    const std::uint32_t c00{terrain(0, 0)};
+    const std::uint32_t c10{terrain(1, 0)};
+    const std::uint32_t c01{terrain(0, 1)};
+    REQUIRE(grid.set_biome(sim::TileCoord{31, 10}, sim::BiomeType::River));
+    CHECK(terrain(0, 0) != c00);
+    CHECK(terrain(1, 0) != c10);
+    CHECK(terrain(0, 1) == c01);
+
+    // The corner tile (31, 31) touches chunks (1, 0) and (0, 1) but not (1, 1).
+    const std::uint32_t c11{terrain(1, 1)};
+    const std::uint32_t c01_corner{terrain(0, 1)};
+    REQUIRE(grid.set_biome(sim::TileCoord{31, 31}, sim::BiomeType::River));
+    CHECK(terrain(0, 1) != c01_corner);
+    CHECK(terrain(1, 1) == c11);
+
+    // Minerals are drawn on their own tile only.
+    const std::uint32_t c10_mineral{terrain(1, 0)};
+    REQUIRE(grid.set_mineral(sim::TileCoord{31, 5}, sim::ResourceKind::Flint));
+    CHECK(terrain(1, 0) == c10_mineral);
+
+    // On a cylinder, x=0 borders x=63.
+    sim::WorldGrid cyl{64, 64, true};
+    const std::uint32_t wrap_before{cyl.chunk_summary(sim::ChunkCoord{1, 0}).terrain_revision};
+    REQUIRE(cyl.set_biome(sim::TileCoord{0, 10}, sim::BiomeType::River));
+    CHECK(cyl.chunk_summary(sim::ChunkCoord{1, 0}).terrain_revision != wrap_before);
 }
 
 TEST_CASE("WorldGrid water and flora spatial queries locate nearest matching tiles") {

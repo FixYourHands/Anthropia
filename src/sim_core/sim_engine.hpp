@@ -125,7 +125,7 @@ public:
 
     /// Deterministic FNV-1a hash of all simulation state (people, wildlife, social graph, bands,
     /// settlements, world tiles and the PRNG position). Excludes render bookkeeping such as
-    /// ChunkSummary::dirty_render. Does not mutate state. Diagnostic only: O(people + tiles).
+    /// the ChunkSummary revisions. Does not mutate state. Diagnostic only: O(people + tiles).
     [[nodiscard]] std::uint64_t state_hash() const noexcept;
 
     /// Checks cross-structure invariants: grid buckets vs. stored positions (people and

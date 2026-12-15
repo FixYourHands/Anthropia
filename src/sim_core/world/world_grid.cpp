@@ -225,6 +225,10 @@ void WorldGrid::generate_procedural(std::uint64_t seed) {
     }
 
     recompute_all_chunk_summaries();
+    for (ChunkSummary& summary : m_chunk_summaries) {
+        ++summary.terrain_revision;
+        ++summary.flora_revision;
+    }
 }
 
 void WorldGrid::advance_ecology(float delta_hours) noexcept {
@@ -232,18 +236,25 @@ void WorldGrid::advance_ecology(float delta_hours) noexcept {
         return;
     }
 
-    const std::size_t count{m_flora.size()};
-    for (std::size_t i{0}; i < count; ++i) {
-        const float cap{m_flora_max[i]};
-        const float cur{m_flora[i]};
-        if (cap <= 0.0f || cur >= cap) {
-            continue;
+    for (std::int32_t y{0}; y < m_height; ++y) {
+        const std::size_t row{static_cast<std::size_t>(y) * static_cast<std::size_t>(m_width)};
+        for (std::int32_t x{0}; x < m_width; ++x) {
+            const std::size_t i{row + static_cast<std::size_t>(x)};
+            const float cap{m_flora_max[i]};
+            const float cur{m_flora[i]};
+            if (cap <= 0.0f || cur >= cap) {
+                continue;
+            }
+            // Logistic-style regrowth: recovers slower when nearly stripped bare.
+            const float base{std::max(0.05f, cur / cap)};
+            const float growth{FLORA_REGROWTH_PER_HOUR * delta_hours * m_fertility[i] * base *
+                               (1.0f - (cur / cap))};
+            const float next{std::min(cap, cur + growth)};
+            m_flora[i] = next;
+            if (flora_stage(next) != flora_stage(cur)) {
+                ++summary_of(TileCoord{x, y}).flora_revision;
+            }
         }
-        // Logistic-style regrowth: recovers slower when nearly stripped bare.
-        const float base{std::max(0.05f, cur / cap)};
-        const float growth{FLORA_REGROWTH_PER_HOUR * delta_hours * m_fertility[i] * base *
-                           (1.0f - (cur / cap))};
-        m_flora[i] = std::min(cap, cur + growth);
     }
 
     recompute_all_chunk_summaries();
@@ -514,9 +525,8 @@ bool WorldGrid::set_biome(TileCoord pos, BiomeType new_biome) noexcept {
                                                                                         : fert;
     m_flora[idx] = std::min(m_flora[idx], m_flora_max[idx]);
 
-    const ChunkCoord chunk{tile_to_chunk(*norm)};
-    recompute_chunk_summary(chunk);
-    m_chunk_summaries[flat_chunk_index(chunk)].dirty_render = true;
+    recompute_chunk_summary(tile_to_chunk(*norm));
+    bump_terrain_revision_with_neighbors(*norm);
     return true;
 }
 
@@ -526,7 +536,7 @@ bool WorldGrid::set_mineral(TileCoord pos, ResourceKind new_mineral) noexcept {
         return false;
     }
     m_minerals[flat_tile_index(*norm)] = new_mineral;
-    m_chunk_summaries[flat_chunk_index(tile_to_chunk(*norm))].dirty_render = true;
+    ++summary_of(*norm).terrain_revision;
     return true;
 }
 
@@ -544,14 +554,16 @@ float WorldGrid::harvest_flora(TileCoord pos, float requested_amount) noexcept {
         return 0.0f;
     }
 
-    const bool was_edible{m_flora[idx] >= MIN_HARVESTABLE_FLORA};
+    const float before{m_flora[idx]};
     m_flora[idx] -= harvested;
     ChunkSummary& summary{summary_of(*norm)};
     summary.total_flora -= harvested;
-    if (was_edible && m_flora[idx] < MIN_HARVESTABLE_FLORA) {
+    if (before >= MIN_HARVESTABLE_FLORA && m_flora[idx] < MIN_HARVESTABLE_FLORA) {
         --summary.edible_tiles;
     }
-    summary.dirty_render = true;
+    if (flora_stage(m_flora[idx]) != flora_stage(before)) {
+        ++summary.flora_revision;
+    }
     return harvested;
 }
 
@@ -572,7 +584,7 @@ bool WorldGrid::set_settlement_owner(TileCoord pos, SettlementId owner) noexcept
     } else if (!was_settled && owner.is_valid()) {
         ++summary.settled_tiles;
     }
-    summary.dirty_render = true;
+    ++summary.terrain_revision;
     return true;
 }
 
@@ -594,7 +606,7 @@ bool WorldGrid::set_tile_structure(TileCoord pos, StructureKind structure) noexc
     } else if (!had_structure && has_structure) {
         ++summary.structure_tiles;
     }
-    summary.dirty_render = true;
+    ++summary.terrain_revision;
     return true;
 }
 
@@ -618,6 +630,7 @@ void WorldGrid::claim_territory_disc(TileCoord center, std::int32_t radius,
             const std::size_t idx{flat_tile_index(*norm)};
             if (!m_settlement_owners[idx].is_valid()) {
                 m_settlement_owners[idx] = owner;
+                ++summary_of(*norm).terrain_revision;
             }
         }
     }
@@ -629,19 +642,20 @@ void WorldGrid::clear_settlement_territory(SettlementId owner) noexcept {
         return;
     }
     bool any_changed{false};
-    const std::size_t total{m_settlement_owners.size()};
-    for (std::size_t i{0u}; i < total; ++i) {
-        if (m_settlement_owners[i] == owner) {
-            m_settlement_owners[i] = SettlementId{};
-            m_tile_structures[i] = StructureKind::None;
-            any_changed = true;
+    for (std::int32_t y{0}; y < m_height; ++y) {
+        const std::size_t row{static_cast<std::size_t>(y) * static_cast<std::size_t>(m_width)};
+        for (std::int32_t x{0}; x < m_width; ++x) {
+            const std::size_t i{row + static_cast<std::size_t>(x)};
+            if (m_settlement_owners[i] == owner) {
+                m_settlement_owners[i] = SettlementId{};
+                m_tile_structures[i] = StructureKind::None;
+                ++summary_of(TileCoord{x, y}).terrain_revision;
+                any_changed = true;
+            }
         }
     }
     if (any_changed) {
         recompute_all_chunk_summaries();
-        for (ChunkSummary& s : m_chunk_summaries) {
-            s.dirty_render = true;
-        }
     }
 }
 
@@ -664,13 +678,6 @@ const ChunkSummary& WorldGrid::chunk_summary(ChunkCoord chunk) const noexcept {
         return EMPTY_SUMMARY;
     }
     return m_chunk_summaries[flat_chunk_index(chunk)];
-}
-
-void WorldGrid::clear_dirty_flag(ChunkCoord chunk) noexcept {
-    if (!is_valid_chunk(chunk)) {
-        return;
-    }
-    m_chunk_summaries[flat_chunk_index(chunk)].dirty_render = false;
 }
 
 template <typename Pred>
@@ -826,6 +833,24 @@ std::optional<TileCoord> WorldGrid::find_nearest_clay_source(TileCoord origin,
 
 ChunkSummary& WorldGrid::summary_of(TileCoord norm) noexcept {
     return m_chunk_summaries[flat_chunk_index(tile_to_chunk(norm))];
+}
+
+void WorldGrid::bump_terrain_revision_with_neighbors(TileCoord norm) noexcept {
+    constexpr std::array<TileCoord, 4> EDGES{
+        TileCoord{1, 0}, TileCoord{-1, 0}, TileCoord{0, 1}, TileCoord{0, -1},
+    };
+    const ChunkCoord own{tile_to_chunk(norm)};
+    ++m_chunk_summaries[flat_chunk_index(own)].terrain_revision;
+    // Readers only test for a change, so a chunk reached twice may be bumped twice.
+    for (const TileCoord step : EDGES) {
+        const auto n{normalize_coord(TileCoord{norm.x + step.x, norm.y + step.y})};
+        if (!n.has_value()) {
+            continue;
+        }
+        if (const ChunkCoord c{tile_to_chunk(*n)}; c != own) {
+            ++m_chunk_summaries[flat_chunk_index(c)].terrain_revision;
+        }
+    }
 }
 
 std::size_t WorldGrid::flat_tile_index(TileCoord norm) const noexcept {

@@ -39,13 +39,20 @@ enum class ResourceKind : std::uint8_t {
 };
 
 /// O(1) aggregate metadata per 32x32 tile chunk for Utility AI, Macro LOD, and rendering.
+/// The two revisions only ever increase. A reader (such as a renderer) keeps the last values it
+/// saw for each chunk and redraws when they differ, so the sim never needs to know who reads.
 struct ChunkSummary {
     float total_flora{0.0f};
     std::uint16_t water_tiles{0u};
     std::uint16_t edible_tiles{0u};
     std::uint16_t settled_tiles{0u};
     std::uint16_t structure_tiles{0u};
-    bool dirty_render{true};
+    /// Bumped when a biome, mineral, territory owner or structure in or next to the chunk
+    /// changes. A biome change at a chunk edge also bumps the neighbouring chunk, whose tiles
+    /// draw their skirts and shoreline from it.
+    std::uint32_t terrain_revision{0u};
+    /// Bumped when a tile's WorldGrid::flora_stage changes, not on every flora change.
+    std::uint32_t flora_revision{0u};
 };
 
 /// First step of a detour found by WorldGrid::step_toward_with_detour.
@@ -67,8 +74,22 @@ public:
     static constexpr std::int32_t DEFAULT_HEIGHT{256};
     static constexpr float FLORA_REGROWTH_PER_HOUR{0.015f};
     static constexpr float MIN_HARVESTABLE_FLORA{0.05f};
+    static constexpr float FLORA_STAGE_2_MIN{0.30f};
+    static constexpr float FLORA_STAGE_3_MIN{0.65f};
     /// Half-width of the square window step_toward_with_detour searches.
     static constexpr std::int32_t DETOUR_RADIUS{16};
+
+    /// Coarse flora level: 0 (below MIN_HARVESTABLE_FLORA, not edible) to 3 (lush). Crossing a
+    /// stage bumps ChunkSummary::flora_revision.
+    [[nodiscard]] static constexpr std::uint8_t flora_stage(float flora) noexcept {
+        if (flora >= FLORA_STAGE_3_MIN) {
+            return 3u;
+        }
+        if (flora >= FLORA_STAGE_2_MIN) {
+            return 2u;
+        }
+        return flora >= MIN_HARVESTABLE_FLORA ? 1u : 0u;
+    }
 
     explicit WorldGrid(std::int32_t width = DEFAULT_WIDTH,
                        std::int32_t height = DEFAULT_HEIGHT,
@@ -148,7 +169,6 @@ public:
 
     // --- Spatial & Chunk Queries ---
     [[nodiscard]] const ChunkSummary& chunk_summary(ChunkCoord chunk) const noexcept;
-    void clear_dirty_flag(ChunkCoord chunk) noexcept;
     [[nodiscard]] bool has_water_in_chunk_radius(TileCoord center,
                                                  std::int32_t chunk_radius) const noexcept;
     [[nodiscard]] bool has_flora_in_chunk_radius(TileCoord center,
@@ -212,6 +232,9 @@ private:
     [[nodiscard]] bool any_chunk_in_tile_window(TileCoord origin, std::int32_t radius,
                                                 Pred&& pred) const noexcept;
     [[nodiscard]] ChunkSummary& summary_of(TileCoord norm) noexcept;
+    /// Bumps terrain_revision of the chunk holding `norm`, and of each other chunk holding one of
+    /// its four edge neighbours.
+    void bump_terrain_revision_with_neighbors(TileCoord norm) noexcept;
 
     [[nodiscard]] std::size_t flat_tile_index(TileCoord norm) const noexcept;
     [[nodiscard]] std::size_t flat_chunk_index(ChunkCoord chunk) const noexcept;

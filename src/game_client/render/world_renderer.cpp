@@ -356,6 +356,7 @@ void WorldRenderer::destroy_resources(IRenderBackend& backend) {
         c.dirty = true;
     }
     m_chunk_textures.clear();
+    m_chunk_sync.clear();
     m_tile_cache.clear();
     m_chunk_macro_colors.clear();
     m_cached_width = 0;
@@ -401,6 +402,7 @@ void WorldRenderer::ensure_cache_size(IRenderBackend& backend, const WorldGrid& 
     m_cached_width = world.width();
     m_cached_height = world.height();
     m_tile_cache.assign(world.tile_count(), CachedTileVisual{});
+    m_chunk_sync.assign(chunk_total, ChunkSyncState{});
     m_chunk_macro_colors.assign(chunk_total, ColorRgba{});
     m_chunk_pop.assign(chunk_total, 0u);
     m_chunk_grip.assign(chunk_total, 0u);
@@ -408,17 +410,60 @@ void WorldRenderer::ensure_cache_size(IRenderBackend& backend, const WorldGrid& 
     m_chunk_stress_sum.assign(chunk_total, 0.0f);
 }
 
-void WorldRenderer::sync_dirty_chunks(WorldGrid& world) {
-    const std::int32_t w{world.width()};
-    const std::int32_t h{world.height()};
+void WorldRenderer::sync_changed_chunks(const WorldGrid& world) {
     const std::int32_t chunks_x{world.chunks_x()};
     const std::int32_t chunks_y{world.chunks_y()};
+    const auto summaries{world.chunk_summaries()};
+
+    for (std::int32_t cy{0}; cy < chunks_y; ++cy) {
+        for (std::int32_t cx{0}; cx < chunks_x; ++cx) {
+            const std::size_t c_idx{
+                static_cast<std::size_t>(cy) * static_cast<std::size_t>(chunks_x) +
+                static_cast<std::size_t>(cx)};
+            const ChunkSummary& summary{summaries[c_idx]};
+            ChunkSyncState& seen{m_chunk_sync[c_idx]};
+            if (!seen.synced || summary.terrain_revision != seen.terrain_revision) {
+                sync_chunk_tiles(world, cx, cy);
+                m_chunk_textures[c_idx].dirty = true;
+            } else if (summary.flora_revision != seen.flora_revision) {
+                // Only Flora mode bakes flora; the other modes read flora_stage at draw time.
+                sync_chunk_flora(world, cx, cy);
+                if (m_baked_mode == MapMode::Flora) {
+                    m_chunk_textures[c_idx].dirty = true;
+                }
+            }
+            seen = ChunkSyncState{summary.terrain_revision, summary.flora_revision, true};
+        }
+    }
+}
+
+void WorldRenderer::sync_chunk_flora(const WorldGrid& world, std::int32_t cx, std::int32_t cy) {
+    const std::int32_t w{world.width()};
+    const std::int32_t start_x{cx * WorldGrid::CHUNK_SIZE};
+    const std::int32_t start_y{cy * WorldGrid::CHUNK_SIZE};
+    const std::int32_t end_x{std::min(start_x + WorldGrid::CHUNK_SIZE, w)};
+    const std::int32_t end_y{std::min(start_y + WorldGrid::CHUNK_SIZE, world.height())};
+    const auto floras{world.floras()};
+    for (std::int32_t y{start_y}; y < end_y; ++y) {
+        for (std::int32_t x{start_x}; x < end_x; ++x) {
+            const std::size_t t_idx{static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                                    static_cast<std::size_t>(x)};
+            m_tile_cache[t_idx].flora_stage = WorldGrid::flora_stage(floras[t_idx]);
+        }
+    }
+}
+
+void WorldRenderer::sync_chunk_tiles(const WorldGrid& world, std::int32_t cx, std::int32_t cy) {
+    const std::int32_t w{world.width()};
+    const std::int32_t h{world.height()};
     const std::int32_t chunk_sz{WorldGrid::CHUNK_SIZE};
+    const std::size_t c_idx{static_cast<std::size_t>(cy) *
+                                static_cast<std::size_t>(world.chunks_x()) +
+                            static_cast<std::size_t>(cx)};
     const auto biomes{world.biomes()};
     const auto minerals{world.minerals()};
     const auto elevations{world.elevations()};
     const auto floras{world.floras()};
-    const auto summaries{world.chunk_summaries()};
 
     const auto elev_at{[&](std::int32_t tx, std::int32_t ty) -> float {
         const auto norm{world.normalize_coord(TileCoord{tx, ty})};
@@ -442,106 +487,83 @@ void WorldRenderer::sync_dirty_chunks(WorldGrid& world) {
         return is_water_biome(biomes[idx]);
     }};
 
-    for (std::int32_t cy{0}; cy < chunks_y; ++cy) {
-        for (std::int32_t cx{0}; cx < chunks_x; ++cx) {
-            const std::size_t c_idx{
-                static_cast<std::size_t>(cy) * static_cast<std::size_t>(chunks_x) +
-                static_cast<std::size_t>(cx)};
-            if (!summaries[c_idx].dirty_render) {
-                continue;
+    const std::int32_t start_x{cx * chunk_sz};
+    const std::int32_t start_y{cy * chunk_sz};
+    const std::int32_t end_x{std::min(start_x + chunk_sz, w)};
+    const std::int32_t end_y{std::min(start_y + chunk_sz, h)};
+
+    std::uint64_t r_sum{0u};
+    std::uint64_t g_sum{0u};
+    std::uint64_t b_sum{0u};
+    std::uint64_t tile_total{0u};
+
+    for (std::int32_t y{start_y}; y < end_y; ++y) {
+        for (std::int32_t x{start_x}; x < end_x; ++x) {
+            const std::size_t t_idx{
+                static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                static_cast<std::size_t>(x)};
+            const BiomeType biome{biomes[t_idx]};
+            const float elev{elevations[t_idx]};
+            const float vis_elev{compute_visual_elev_px(biome, elev)};
+            const bool water{is_water_biome(biome)};
+            const std::uint8_t variant{tile_hash_byte(x, y)};
+
+            const int checker{((x + y) & 1) == 0 ? 4 : -4};
+            const int jitter{static_cast<int>(variant & 7u) - 3};
+            const int elev_delta{static_cast<int>((elev - 0.5f) * 24.0f)};
+            const ColorRgba fill{
+                shade_color(base_biome_color(biome), checker + jitter + elev_delta)};
+
+            const float sw_elev{elev_at(x, y + 1)};
+            const float se_elev{elev_at(x + 1, y)};
+            const float skirt_sw{std::max(0.0f, vis_elev - sw_elev)};
+            const float skirt_se{std::max(0.0f, vis_elev - se_elev)};
+            const ColorRgba skirt_base{skirt_base_color(biome)};
+
+            std::uint8_t water_mask{0u};
+            if (water_at(x, y + 1)) {
+                water_mask |= EDGE_SW;
+            }
+            if (water_at(x + 1, y)) {
+                water_mask |= EDGE_SE;
+            }
+            if (water_at(x, y - 1)) {
+                water_mask |= EDGE_NW;
+            }
+            if (water_at(x - 1, y)) {
+                water_mask |= EDGE_NE;
             }
 
-            const std::int32_t start_x{cx * chunk_sz};
-            const std::int32_t start_y{cy * chunk_sz};
-            const std::int32_t end_x{std::min(start_x + chunk_sz, w)};
-            const std::int32_t end_y{std::min(start_y + chunk_sz, h)};
+            m_tile_cache[t_idx] = CachedTileVisual{
+                fill,
+                shade_color(skirt_base, -22),
+                shade_color(skirt_base, -8),
+                vis_elev,
+                skirt_sw,
+                skirt_se,
+                water_mask,
+                WorldGrid::flora_stage(floras[t_idx]),
+                static_cast<std::uint8_t>(minerals[t_idx]),
+                variant,
+                water,
+                biome == BiomeType::Forest,
+                biome == BiomeType::Mountain
+            };
 
-            std::uint64_t r_sum{0u};
-            std::uint64_t g_sum{0u};
-            std::uint64_t b_sum{0u};
-            std::uint64_t tile_total{0u};
-
-            for (std::int32_t y{start_y}; y < end_y; ++y) {
-                for (std::int32_t x{start_x}; x < end_x; ++x) {
-                    const std::size_t t_idx{
-                        static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
-                        static_cast<std::size_t>(x)};
-                    const BiomeType biome{biomes[t_idx]};
-                    const float elev{elevations[t_idx]};
-                    const float vis_elev{compute_visual_elev_px(biome, elev)};
-                    const bool water{is_water_biome(biome)};
-                    const std::uint8_t variant{tile_hash_byte(x, y)};
-
-                    const int checker{((x + y) & 1) == 0 ? 4 : -4};
-                    const int jitter{static_cast<int>(variant & 7u) - 3};
-                    const int elev_delta{static_cast<int>((elev - 0.5f) * 24.0f)};
-                    const ColorRgba fill{
-                        shade_color(base_biome_color(biome), checker + jitter + elev_delta)};
-
-                    const float sw_elev{elev_at(x, y + 1)};
-                    const float se_elev{elev_at(x + 1, y)};
-                    const float skirt_sw{std::max(0.0f, vis_elev - sw_elev)};
-                    const float skirt_se{std::max(0.0f, vis_elev - se_elev)};
-                    const ColorRgba skirt_base{skirt_base_color(biome)};
-
-                    std::uint8_t water_mask{0u};
-                    if (water_at(x, y + 1)) {
-                        water_mask |= EDGE_SW;
-                    }
-                    if (water_at(x + 1, y)) {
-                        water_mask |= EDGE_SE;
-                    }
-                    if (water_at(x, y - 1)) {
-                        water_mask |= EDGE_NW;
-                    }
-                    if (water_at(x - 1, y)) {
-                        water_mask |= EDGE_NE;
-                    }
-
-                    std::uint8_t flora_stage{0u};
-                    const float f{floras[t_idx]};
-                    if (f >= 0.65f) {
-                        flora_stage = 3u;
-                    } else if (f >= 0.30f) {
-                        flora_stage = 2u;
-                    } else if (f >= WorldGrid::MIN_HARVESTABLE_FLORA) {
-                        flora_stage = 1u;
-                    }
-
-                    m_tile_cache[t_idx] = CachedTileVisual{
-                        fill,
-                        shade_color(skirt_base, -22),
-                        shade_color(skirt_base, -8),
-                        vis_elev,
-                        skirt_sw,
-                        skirt_se,
-                        water_mask,
-                        flora_stage,
-                        static_cast<std::uint8_t>(minerals[t_idx]),
-                        variant,
-                        water,
-                        biome == BiomeType::Forest,
-                        biome == BiomeType::Mountain
-                    };
-
-                    r_sum += fill.r;
-                    g_sum += fill.g;
-                    b_sum += fill.b;
-                    ++tile_total;
-                }
-            }
-
-            if (tile_total > 0u) {
-                m_chunk_macro_colors[c_idx] = ColorRgba{
-                    static_cast<std::uint8_t>(r_sum / tile_total),
-                    static_cast<std::uint8_t>(g_sum / tile_total),
-                    static_cast<std::uint8_t>(b_sum / tile_total),
-                    255u
-                };
-            }
-            m_chunk_textures[c_idx].dirty = true;
-            world.clear_dirty_flag(ChunkCoord{cx, cy});
+            r_sum += fill.r;
+            g_sum += fill.g;
+            b_sum += fill.b;
+            ++tile_total;
         }
+    }
+
+    if (tile_total > 0u) {
+        m_chunk_macro_colors[c_idx] = ColorRgba{
+            static_cast<std::uint8_t>(r_sum / tile_total),
+            static_cast<std::uint8_t>(g_sum / tile_total),
+            static_cast<std::uint8_t>(b_sum / tile_total),
+            255u
+        };
     }
 }
 
@@ -643,11 +665,12 @@ void WorldRenderer::bake_chunk_texture(IRenderBackend& backend, const WorldGrid&
     cache.dirty = false;
 }
 
-void WorldRenderer::prepare_frame(IRenderBackend& backend, WorldGrid& world,
+void WorldRenderer::prepare_frame(IRenderBackend& backend, const WorldGrid& world,
                                   const IsoCamera& camera, MapMode map_mode) {
     ensure_cache_size(backend, world);
-    sync_dirty_chunks(world);
 
+    // Settle the bake mode first: sync_changed_chunks decides from it whether a flora change
+    // needs a rebake.
     const MapMode target_bake_mode{
         map_mode == MapMode::PopulationStress ? MapMode::Terrain : map_mode};
     if (target_bake_mode != m_baked_mode) {
@@ -656,6 +679,7 @@ void WorldRenderer::prepare_frame(IRenderBackend& backend, WorldGrid& world,
             c.dirty = true;
         }
     }
+    sync_changed_chunks(world);
 
     if (camera.zoom_tier() == SemanticZoomTier::Macro) {
         return;

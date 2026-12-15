@@ -52,8 +52,10 @@ class WorldRenderer final {
 public:
     static constexpr std::size_t MAX_CHUNK_BAKES_PER_FRAME{16u};
 
-    /// Syncs dirty chunk caches and bakes visible offscreen chunk textures before begin_frame().
-    void prepare_frame(IRenderBackend& backend, WorldGrid& world, const IsoCamera& camera,
+    /// Re-reads chunks whose ChunkSummary revisions changed since this renderer last saw them,
+    /// then bakes visible offscreen chunk textures before begin_frame(). Never writes to the
+    /// world, so any number of renderers can read the same one.
+    void prepare_frame(IRenderBackend& backend, const WorldGrid& world, const IsoCamera& camera,
                        MapMode map_mode);
 
     /// Draws the visible terrain chunks, territory footprints, structures, people, and banners.
@@ -105,6 +107,13 @@ private:
         bool dirty{true};
     };
 
+    /// The ChunkSummary revisions this renderer last copied into m_tile_cache for one chunk.
+    struct ChunkSyncState {
+        std::uint32_t terrain_revision{0u};
+        std::uint32_t flora_revision{0u};
+        bool synced{false};
+    };
+
     enum class RenderItemKind : std::uint8_t {
         Tree = 0,
         Rock,
@@ -129,7 +138,9 @@ private:
     };
 
     void ensure_cache_size(IRenderBackend& backend, const WorldGrid& world);
-    void sync_dirty_chunks(WorldGrid& world);
+    void sync_changed_chunks(const WorldGrid& world);
+    void sync_chunk_tiles(const WorldGrid& world, std::int32_t cx, std::int32_t cy);
+    void sync_chunk_flora(const WorldGrid& world, std::int32_t cx, std::int32_t cy);
     void bake_chunk_texture(IRenderBackend& backend, const WorldGrid& world, std::int32_t cx,
                             std::int32_t cy, MapMode bake_mode);
     void compute_chunk_population_stats(const WorldGrid& world, const PersonStorage& people,
@@ -191,6 +202,7 @@ private:
     std::vector<CachedTileVisual> m_tile_cache{};
     std::vector<ColorRgba> m_chunk_macro_colors{};
     std::vector<ChunkTextureCache> m_chunk_textures{};
+    std::vector<ChunkSyncState> m_chunk_sync{};
     std::vector<std::uint16_t> m_chunk_pop{};
     std::vector<std::uint16_t> m_chunk_grip{};
     std::vector<std::uint16_t> m_chunk_predators{};
