@@ -1,6 +1,6 @@
 # Feature Design Docs (`features/`)
 
-Living feature-by-feature brainstorming and implementation checklists for **Society Simulation Game**.  
+Living feature-by-feature brainstorming and implementation checklists for **Anthropia** *(formerly working title Society Simulation Game)*.  
 Keeping each domain in its own file prevents cluttering [game_design_and_architecture_plan.md](../game_design_and_architecture_plan.md) or [CODING_STANDARDS.md](../CODING_STANDARDS.md).
 
 ## Feature Files
@@ -9,7 +9,7 @@ Keeping each domain in its own file prevents cluttering [game_design_and_archite
 | :--- | :--- |
 | [personality.md](personality.md) | Two-layer Jungian stack + 16 SoA behavioral traits, Inferior Grip, inheritance |
 | [behavior_and_needs.md](behavior_and_needs.md) | Needs/emotions, Utility AI loop, interrupts, short-term memory |
-| [utility_ai_matrix.md](utility_ai_matrix.md) | Dedicated `17 × 16` action-trait weight matrix, response curves & lens hooks |
+| [utility_ai_matrix.md](utility_ai_matrix.md) | Dedicated `19 × 16` action-trait weight matrix, response curves & lens hooks |
 | [knowledge_and_education.md](knowledge_and_education.md) | Mastery XP tiers, Basic Instincts vs. Zero Knowledge, oral $\rightarrow$ internet channels |
 | [communication_and_media.md](communication_and_media.md) | Era-gated 8-tier comms (gestures $\rightarrow$ internet), known-location addressing, infra rerouting & supply speedup |
 | [knowledge_taxonomy.md](knowledge_taxonomy.md) | Exhaustive hierarchical Knowledge Tree (Root Tier 0 + Branches I–IX) & DAG prerequisites |
@@ -21,7 +21,8 @@ Keeping each domain in its own file prevents cluttering [game_design_and_archite
 | [health_and_medicine.md](health_and_medicine.md) | Two-layer SoA 6-region limb health, wound lifecycles, 4-vector diseases & macro SIR LOD |
 | [stats_and_chronicle.md](stats_and_chronicle.md) | Event-driven lifetime stats (battles, kills, crimes, wealth), Notable biographies & macro rollups |
 | [notoriety_and_reputation.md](notoriety_and_reputation.md) | 4-domain notoriety (`Infamy`, `Authority`, `Scholarly`, `Martial`), bounties, security, poaching & group rollups |
-| [world_and_ecology.md](world_and_ecology.md) | Biomes, weather/seasons, wildlife, resources, map projection |
+| [crisis_and_collapse.md](crisis_and_collapse.md) | Non-corrupt societal regression, upkeep overload, Dark Ages, succession/plague cascades & fragmentation |
+| [world_and_ecology.md](world_and_ecology.md) | Biomes, weather/seasons, `SpeciesDef` wildlife, prehistoric $\rightarrow$ modern turnover & domestication, resources, map projection |
 | [director_and_ui.md](director_and_ui.md) | Isometric camera, semantic zoom, inspector, Director tools, Chronicle |
 
 ## Template for New Feature Files

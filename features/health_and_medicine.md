@@ -56,6 +56,7 @@ Instead of simulating individual pathogens, diseases map cleanly onto **4 transm
 - **Combat & Warfare ([combat_and_warfare.md](combat_and_warfare.md)):** Hits target specific body regions (`Head`, `Torso`, limbs); armor reduces region damage; camp sanitation and `Military Logistics` determine disease casualties on campaign.
 - **Knowledge & Eras ([knowledge_taxonomy.md](knowledge_taxonomy.md), [era_progression.md](era_progression.md)):** Medical care evolves from `herbalist_healer` $\rightarrow$ `physician` $\rightarrow$ `Immunology & Vaccination` / `Epidemiology & Public Health`, reducing infection mortality and unlocking settlement sanitation.
 - **Social & Hybrid LOD ([social_and_hierarchy.md](social_and_hierarchy.md)):** Dehydrate/Hydrate preserves limb scars/amputations on **Notable Individuals** and matches statistical injury/sickness distributions for regular citizens.
+- **Crisis & Collapse ([crisis_and_collapse.md](crisis_and_collapse.md)):** Sanitation decay, malnutrition, and coupled SIR plague cascades drain specialist labor and accelerate societal collapse.
 
 ## Implementation Checklist
 - [ ] Hot SoA health columns in `PersonStorage` (`LimbHealth`, `pain`, `bleed_rate`, `injury_flags`, `disease_flags`)

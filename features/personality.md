@@ -42,10 +42,10 @@ Defines how each human thinks, prioritizes goals, reacts under acute stress, and
 - **Combat (`combat_and_warfare.md`):** `boldness`, `aggression`, `vengefulness`, and `empathy` diverge crisis reactions (`Defend` vs. `Rally` vs. `Protect` vs. `Flee`).
 
 ## Implementation Checklist
-- [ ] `cognitive_tables.hpp` (`CognitiveFunction`, `CognitiveType`, `TraitId`, `TYPE_STACKS`, `FUNCTION_TRAIT_WEIGHTS`, `INFERIOR_GRIP_DELTAS`)
-- [ ] SoA `PersonStorage` cold `cognitive_type` + 16 hot `float` trait vectors (`-1.0f..1.0f`)
-- [ ] Spawn seeding, inheritance & Inferior Grip hysteresis latch (`> 0.85f` / `< 0.65f`)
-- [ ] Inspector UI 16-trait bars, Jungian stack badge, and Inferior Grip indicator
+- [x] `cognitive_tables.hpp` (`CognitiveFunction`, `CognitiveType`, `TraitId`, `TYPE_STACKS`, `FUNCTION_TRAIT_WEIGHTS`, `INFERIOR_GRIP_DELTAS`)
+- [x] SoA `PersonStorage` cold `cognitive_type` + 16 hot `float` trait vectors (`-1.0f..1.0f`)
+- [x] Spawn seeding, inheritance & Inferior Grip hysteresis latch (`> 0.85f` / `< 0.65f`)
+- [x] Inspector UI 16-trait bars, Jungian stack badge, and Inferior Grip indicator
 
 ## Brainstorm Notes
 - *(Add new cognitive-lens nuances, trauma drift rules, or mental states here.)*

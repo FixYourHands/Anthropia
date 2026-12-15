@@ -11,7 +11,7 @@ Concise reference for finalized design and technical architecture decisions in *
 - **Semantic Zoom:** Smooth transition across **Micro** (people, huts, action icons), **Meso** (group banners, supply paths, settlements), and **Macro** (borders, armies, diplomacy/knowledge/biome heatmaps).
 
 ## 2. Technical Architecture
-- **Language & Build:** C++20 + CMake; EnTT or contiguous SoA storage + `nlohmann/json` configs + Catch2/doctest tests + headless `sim_cli` soak runner.
+- **Language & Build:** C++20 + CMake; contiguous SoA storage + generational `SlotMap` handles + `doctest` unit tests + headless `sim_cli` soak runner (with `nlohmann/json` data configs planned).
 - **Core / Client Split:** Pure C++20 **`sim_core`** (no graphics/UI includes) paired with **`game_client`** (Dear ImGui + thin `IRenderBackend` wrapper, keeping Raylib-to-SDL3 portability intact).
 
 ## 3. Player Modes

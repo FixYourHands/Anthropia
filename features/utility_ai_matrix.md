@@ -45,7 +45,7 @@ $$\text{Score}(A) = \text{BaseUrgency}(A) \times \text{TraitMult}(A) \times \tex
 | `Rally` | `local_threat * 0.8f` *(threat interrupt)* | `6` | `ThreatAction`, `GroupNorm` | Allies in chunk; warns neighbors & boosts ally morale |
 | `ProtectDependant` | `local_threat * dependant_danger` | `10` | `ThreatAction`, `GroupNorm` | Kin/child in threat radius; escorts toward safety |
 | `Experiment` | `0.15f * calm_needs_factor` | `20` | `Novel` | Suppressed if `hunger > 0.5f` or `fear > 0.2f` |
-| `Build` | `max(shelter_need * 0.7f, 0.20f * calm)` | `24` | `DelayedPayoff`, `GroupNorm` | Materials available + `Construction Lv 1` |
+| `Build` | `max(shelter_need * 0.7f, 0.20f * calm)` | `24` | `DelayedPayoff`, `GroupNorm` | Materials available + `PrimitiveConstruction Lv 1` |
 | `Craft` | `max(tool_deficit * 0.5f, 0.18f * calm)` | `20` | `DelayedPayoff` | Materials available + `Toolmaking` tier |
 | `Socialize` | `social_need * social_need` | `12` | `GroupNorm` | Friendly agent in same/adjacent chunk |
 | `ShareFood` | `ally_hunger * has_surplus` | `8` | `GroupNorm` | Hungry ally/kin nearby + personal/band food surplus |

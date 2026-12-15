@@ -12,7 +12,7 @@ Tracks **Power Levels** and **Technological & Occupational Eras** (`0..12`, from
   1. **Knowledge Score:** Number and prerequisite depth of mastered domains in [knowledge_taxonomy.md](knowledge_taxonomy.md) (e.g., `Firecraft`, `Metallurgy`, `Writing`, `Thermodynamics`, `Microelectronics`).
   2. **Resource & Infrastructure Score:** Local stockpile/extraction access to era-gating materials (`flint`, `copper`, `tin`, `iron`, `coal`, `oil`, `silicon`) plus active workshops/facilities (`kiln`, `bloomery`, `printing_press`, `factory`, `power_grid`).
   3. **Population & Specialization Capacity:** Available surplus labor able to support specialized non-subsistence roles.
-- **Era Promotion:** Crossing an Era's `(Knowledge + Resource)` thresholds assigns that group/settlement/country its active `EraId` (`std::uint8_t`, `0..12`) and increases its macro military/economic `PowerLevel` rating.
+- **Era Promotion & Regression:** Crossing an Era's `(Knowledge + Resource)` thresholds assigns that group/settlement/country its active `EraId` (`std::uint8_t`, `0..12`) and increases its macro military/economic `PowerLevel` rating. Conversely, sustained upkeep deficits, depleted bottlenecks, or specialist/infrastructure loss trigger functional **Era Regression** ([crisis_and_collapse.md](crisis_and_collapse.md)) while leaving ruins and surviving books for later recovery.
 - **Per-Settlement Desynchronization:** Neighboring valleys and polities can occupy different Eras simultaneously—driving asymmetric trade, migration, deterrence, and conquest.
 
 ### 2. Era Weapon Unlocks & Experience/Culture-Aware Obsolescence
@@ -58,6 +58,7 @@ Tracks **Power Levels** and **Technological & Occupational Eras** (`0..12`, from
 - **Combat & Warfare ([combat_and_warfare.md](combat_and_warfare.md)):** Determines available weapon/armor classes per Era and evaluates `TechUtility(T)` so armies adopt superior Era weapons or retain experienced/culturally favored legacy arms.
 - **Culture ([culture.md](culture.md) — Phase 2–5+):** Traditionalism (`Si`), taboos, and `SubcultureOverlay` martial doctrines bias which prior-era tools/weapons persist vs. retire.
 - **Social & Hierarchy ([social_and_hierarchy.md](social_and_hierarchy.md)):** Tracks per-Band, per-Settlement, and per-Polity `EraId`, `PowerLevel`, and occupation specialization ratios across Micro and Macro LOD.
+- **Crisis & Collapse ([crisis_and_collapse.md](crisis_and_collapse.md)):** Governs facility upkeep triage, single-point resource bottlenecks (`SupplyFactor`), and bidirectional Era regression during Dark Ages.
 
 ## Implementation Checklist
 - [ ] `EraId` (`std::uint8_t`, `0..12`) + `data/eras.json` definitions (knowledge gates, resource gates, unlocked weapons/occupations)

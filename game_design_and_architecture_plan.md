@@ -1,5 +1,7 @@
 # Society Simulation — Master Design & Architecture Plan
 
+> **Historical Planning Note:** This document captures the initial pre-Phase-0 architecture proposal. Phases 0–3B are now implemented using contiguous SoA storage + `SlotMap` handles, Raylib + Dear ImGui behind `IRenderBackend`, `doctest` (`tests/`), and `src/sim_core/social/`. For finalized decisions and current specs, see [DECISIONS.md](DECISIONS.md), [docs/gdd.md](docs/gdd.md), and [features/README.md](features/README.md).
+
 ## 1. Vision & Core Pillars
 
 - **Genre:** Emergent Isometric 2D Society & Civilization Simulation (Game Boy / Nintendo DS-level readable pixel/sprite visuals; God/Observer sandbox first, expandable to Guided Tribe & Possess modes).
