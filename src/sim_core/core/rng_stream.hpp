@@ -11,6 +11,8 @@ enum class RngPurpose : std::uint8_t {
     DirectorSpawn,
     LodHydrate,
     LodDehydrate,
+    /// SimEngine's bounded neighbor scans: where in each crowded chunk a scan starts.
+    NeighborSample,
 };
 
 /// Golden-ratio increment from SplitMix64 (Steele, Lea & Flood 2014).

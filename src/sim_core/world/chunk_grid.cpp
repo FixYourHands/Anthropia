@@ -97,32 +97,19 @@ template <typename IdType>
 void SpatialChunkGrid<IdType>::query_chunk_radius(TileCoord center, std::int32_t chunk_radius,
                                                   std::vector<IdType>& out_ids) const {
     out_ids.clear();
-    if (chunk_radius < 0) {
-        return;
-    }
+    for_each_chunk_in_radius(center, chunk_radius, [&](std::size_t flat_idx) {
+        const auto& bucket{m_buckets[flat_idx]};
+        out_ids.insert(out_ids.end(), bucket.begin(), bucket.end());
+    });
+}
 
-    const ChunkCoord center_chunk{world_to_chunk(center)};
-    const std::int32_t min_y{std::max(0, center_chunk.y - chunk_radius)};
-    const std::int32_t max_y{std::min(m_chunks_y - 1, center_chunk.y + chunk_radius)};
-
-    const std::int32_t min_dx{m_wrap_x && ((2 * chunk_radius) + 1 >= m_chunks_x)
-                                  ? 0
-                                  : -chunk_radius};
-    const std::int32_t max_dx{m_wrap_x && ((2 * chunk_radius) + 1 >= m_chunks_x)
-                                  ? (m_chunks_x - 1)
-                                  : chunk_radius};
-
-    for (std::int32_t cy{min_y}; cy <= max_y; ++cy) {
-        for (std::int32_t dx{min_dx}; dx <= max_dx; ++dx) {
-            const std::int32_t raw_cx{center_chunk.x + dx};
-            if (!m_wrap_x && (raw_cx < 0 || raw_cx >= m_chunks_x)) {
-                continue;
-            }
-            const std::int32_t cx{m_wrap_x ? positive_mod(raw_cx, m_chunks_x) : raw_cx};
-            const auto& bucket{m_buckets[flat_chunk_index(ChunkCoord{cx, cy})]};
-            out_ids.insert(out_ids.end(), bucket.begin(), bucket.end());
-        }
-    }
+template <typename IdType>
+std::size_t SpatialChunkGrid<IdType>::count_chunk_radius(TileCoord center,
+                                                         std::int32_t chunk_radius) const noexcept {
+    std::size_t total{0u};
+    for_each_chunk_in_radius(center, chunk_radius,
+                             [&](std::size_t flat_idx) { total += m_buckets[flat_idx].size(); });
+    return total;
 }
 
 template <typename IdType>

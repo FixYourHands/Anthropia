@@ -19,8 +19,8 @@ namespace {
 //
 // Goldens are pinned for libstdc++ only: std::uniform_*_distribution output differs between
 // standard libraries until the project-owned sim_random lands (audit P2-E, batch B14).
-constexpr std::uint64_t GOLDEN_SOAK_BASIC{1487397110040887035ull};
-constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{9115772125966385293ull};
+constexpr std::uint64_t GOLDEN_SOAK_BASIC{3433536961450359102ull};
+constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{10366300472321035195ull};
 
 constexpr std::uint64_t SOAK_SEED{99u};
 constexpr std::uint64_t SOAK_TICKS{2000u};
@@ -70,12 +70,12 @@ TEST_CASE("state_hash matches across engines and step granularity (BasicInstinct
     }
 
     CHECK(mismatches == 0u);
-    // End counts re-baselined in B6 (central XP gate: no Pottery, Agriculture or
-    // PrimitiveConstruction XP without their DAG prerequisites, so slower settlement growth).
-    CHECK(single_steps.people().size() == 378u);
-    CHECK(single_steps.wildlife().size() == 120u);
-    CHECK(single_steps.bands().size() == 57u);
-    CHECK(single_steps.settlements().size() == 24u);
+    // End counts re-baselined in B7b (bounded neighbor scans: own chunk first, at most
+    // NEIGHBOR_SCAN_CAP people sampled per scan, so partner, target and band choices differ).
+    CHECK(single_steps.people().size() == 432u);
+    CHECK(single_steps.wildlife().size() == 92u);
+    CHECK(single_steps.bands().size() == 65u);
+    CHECK(single_steps.settlements().size() == 23u);
     check_golden(single_steps.state_hash(), GOLDEN_SOAK_BASIC);
 }
 
@@ -86,11 +86,11 @@ TEST_CASE("state_hash golden for the ZeroKnowledge soak") {
         engine.step(CHECKPOINT_TICKS * 4u);
         sim_test::check_invariants(engine);
     }
-    // End counts re-baselined in B6 (central XP gate).
-    CHECK(engine.people().size() == 468u);
-    CHECK(engine.wildlife().size() == 213u);
-    CHECK(engine.bands().size() == 63u);
-    CHECK(engine.settlements().size() == 15u);
+    // End counts re-baselined in B7b (bounded neighbor scans).
+    CHECK(engine.people().size() == 471u);
+    CHECK(engine.wildlife().size() == 208u);
+    CHECK(engine.bands().size() == 74u);
+    CHECK(engine.settlements().size() == 11u);
     check_golden(engine.state_hash(), GOLDEN_SOAK_ZERO_KNOWLEDGE);
 }
 

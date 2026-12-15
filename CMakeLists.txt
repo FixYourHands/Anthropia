@@ -102,7 +102,7 @@ if(SOCIETY_SIM_BUILD_TESTS)
     # Regression gate (audit B0): fails on any invariant violation or state_hash drift.
     # Keep the golden in sync with GOLDEN_SOAK_BASIC in tests/test_determinism.cpp.
     # Pinned for libstdc++ (MinGW/GCC); other standard libraries differ until audit B14.
-    set(SOCIETY_SIM_SOAK_GOLDEN_HASH 1487397110040887035)
+    set(SOCIETY_SIM_SOAK_GOLDEN_HASH 3433536961450359102)
     add_test(NAME sim_cli_soak
         COMMAND sim_cli --seed 99 --pop 400 --prey 300 --predators 60 --ticks 2000
                 --check-invariants --expect-hash ${SOCIETY_SIM_SOAK_GOLDEN_HASH}

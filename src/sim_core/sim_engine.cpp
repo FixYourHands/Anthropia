@@ -1,10 +1,12 @@
 #include "sim_core/sim_engine.hpp"
 
 #include "sim_core/agents/utility_ai_tables.hpp"
+#include "sim_core/core/rng_stream.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <utility>
 
 namespace sim {
 
@@ -37,10 +39,27 @@ constexpr float GRIEF_ON_KIN_DEATH{0.25f};
            action == ActionId::ProtectDependant || action == ActionId::SeekShelter;
 }
 
+/// A handle's index and generation packed into one stream-key id.
+template <typename Tag>
+[[nodiscard]] constexpr std::uint64_t handle_bits(SlotHandle<Tag> id) noexcept {
+    return (static_cast<std::uint64_t>(id.generation) << 32u) | id.index;
+}
+
 } // namespace
+
+template <typename Visitor>
+void SimEngine::visit_nearby_people(TileCoord pos, std::uint64_t sampler, Visitor&& visitor) {
+    const std::uint64_t start{stream_key(m_seed, m_tick, sampler, RngPurpose::NeighborSample)};
+    const std::size_t visited{m_chunk_grid.visit_chunk_radius(
+        pos, 1, start, NEIGHBOR_SCAN_CAP, std::forward<Visitor>(visitor))};
+    ++m_scan_stats.scans;
+    m_scan_stats.visits += visited;
+    m_scan_stats.max_visits_per_scan = std::max(m_scan_stats.max_visits_per_scan, visited);
+}
 
 SimEngine::SimEngine(const SimConfig& config)
     : m_rng{config.seed},
+      m_seed{config.seed},
       m_chunk_grid{config.world_width_tiles, config.world_height_tiles, config.wrap_x},
       m_wildlife_grid{config.world_width_tiles, config.world_height_tiles, config.wrap_x},
       m_world{config.world_width_tiles, config.world_height_tiles, config.wrap_x},
@@ -48,7 +67,6 @@ SimEngine::SimEngine(const SimConfig& config)
       m_knowledge_preset{config.knowledge_preset},
       m_default_naming_rule_id{config.default_naming_rule_id} {
     m_world.generate_procedural(config.seed);
-    m_scratch_neighbors.reserve(64);
     m_scratch_wildlife.reserve(32);
     m_scratch_dead_people.reserve(32);
     m_scratch_dead_wildlife.reserve(32);
@@ -339,15 +357,16 @@ void SimEngine::step_wildlife() {
         const TileCoord pos{m_wildlife.positions()[i]};
         const WildlifeKind kind{m_wildlife.kinds()[i]};
 
-        m_chunk_grid.query_chunk_radius(pos, 1, m_scratch_neighbors);
         PersonId nearest_person{};
         TileCoord nearest_pos{};
         std::int32_t nearest_dist{PREDATOR_CHASE_RADIUS + 1};
 
-        for (const PersonId pid : m_scratch_neighbors) {
+        // Nearest person in a bounded sample; an adjacent one is as near as it matters (attack
+        // and flee both act on dist <= 1), so the scan stops there.
+        visit_nearby_people(pos, handle_bits(wid), [&](PersonId pid) {
             const auto p_idx{m_people.dense_index(pid)};
             if (!p_idx.has_value() || m_people.health()[*p_idx] <= 0.0f) {
-                continue;
+                return false;
             }
             const TileCoord p_pos{m_people.positions()[*p_idx]};
             const std::int32_t dist{m_world.chebyshev_distance(pos, p_pos)};
@@ -356,7 +375,8 @@ void SimEngine::step_wildlife() {
                 nearest_person = pid;
                 nearest_pos = p_pos;
             }
-        }
+            return nearest_dist <= 1;
+        });
 
         if (kind == WildlifeKind::Predator) {
             if (nearest_person.is_valid() && nearest_dist <= 1) {
@@ -419,10 +439,11 @@ void SimEngine::step_people() {
         }
 
         if (m_people.action_lock_ticks()[i] == 0u) {
-            m_chunk_grid.query_chunk_radius(pos, 1, m_scratch_neighbors);
             const SettlementId sid{m_people.settlement_ids()[i]};
             const SettlementData* settlement{m_settlements.try_get(sid)};
-            const bool has_company{m_scratch_neighbors.size() > 1u};
+            // O(9) from bucket sizes. Everyone in the grid is alive here: deaths so far this tick
+            // were pruned before step_people(), and people cannot kill people in it.
+            const bool has_company{m_chunk_grid.count_chunk_radius(pos, 1) > 1u};
             const bool has_hut{settlement != nullptr &&
                                m_settlements.has_built_structure(sid, StructureKind::Hut)};
             const bool food_nearby{m_world.has_flora_in_chunk_radius(pos, 1) ||
@@ -641,27 +662,26 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
         }
         break;
     case ActionId::Rally:
-        m_chunk_grid.query_chunk_radius(pos, 1, m_scratch_neighbors);
-        for (const PersonId ally : m_scratch_neighbors) {
+        visit_nearby_people(pos, handle_bits(pid), [&](PersonId ally) {
             const auto a_idx{m_people.dense_index(ally)};
             if (a_idx.has_value() &&
                 m_world.chebyshev_distance(pos, m_people.positions()[*a_idx]) <= 6) {
                 m_people.relieve_fear_and_stress(ally, 0.04f, 0.02f);
             }
-        }
+            return false;
+        });
         break;
     case ActionId::Socialize: {
-        m_chunk_grid.query_chunk_radius(pos, 1, m_scratch_neighbors);
         PersonId nearest_ally{};
         std::optional<TileCoord> nearest_pos{};
         std::int32_t best_dist{LOCAL_SEARCH_RADIUS + 1};
-        for (const PersonId other : m_scratch_neighbors) {
+        visit_nearby_people(pos, handle_bits(pid), [&](PersonId other) {
             if (other == pid) {
-                continue;
+                return false;
             }
             const auto o_idx{m_people.dense_index(other)};
             if (!o_idx.has_value()) {
-                continue;
+                return false;
             }
             const TileCoord o_pos{m_people.positions()[*o_idx]};
             const std::int32_t d{m_world.chebyshev_distance(pos, o_pos)};
@@ -670,7 +690,8 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
                 nearest_ally = other;
                 nearest_pos = o_pos;
             }
-        }
+            return best_dist <= 1;
+        });
         if (nearest_pos.has_value() && best_dist <= 2) {
             m_people.relieve_social(pid, 0.30f * m_delta_hours);
             m_social_graph.adjust_mutual(pid, nearest_ally, 0.06f * m_delta_hours,
@@ -705,32 +726,32 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
         const BandId band_id{m_people.band_ids()[dense_idx]};
         const SettlementId sid{m_people.settlement_ids()[dense_idx]};
         if (m_bands.is_alive(band_id) || m_settlements.is_alive(sid)) {
-            m_chunk_grid.query_chunk_radius(pos, 1, m_scratch_neighbors);
-            for (const PersonId other : m_scratch_neighbors) {
+            visit_nearby_people(pos, handle_bits(pid), [&](PersonId other) {
                 if (other == pid) {
-                    continue;
+                    return false;
                 }
                 const auto o_idx{m_people.dense_index(other)};
                 if (!o_idx.has_value() || m_people.hunger()[*o_idx] < 0.30f) {
-                    continue;
+                    return false;
                 }
                 if (m_world.chebyshev_distance(pos, m_people.positions()[*o_idx]) > TEACH_RADIUS) {
-                    continue;
+                    return false;
                 }
                 const float food{
                     m_settlements.is_alive(sid)
                         ? m_settlements.withdraw_resource(sid, SettlementResource::Food, 0.30f)
                         : m_bands.withdraw_food(band_id, 0.30f)};
-                if (food > 0.0f) {
-                    (void)m_people.relieve_hunger(other, food);
-                    m_social_graph.adjust_link(other, pid, 0.12f, 0.10f, 0.0f, 0.06f, m_tick);
-                    m_social_graph.adjust_link(pid, other, 0.06f, 0.04f, 0.0f, 0.02f, m_tick);
-                    if (m_bands.is_alive(band_id)) {
-                        (void)m_bands.adjust_cohesion(band_id, 0.02f);
-                    }
-                    break;
+                if (food <= 0.0f) {
+                    return false;
                 }
-            }
+                (void)m_people.relieve_hunger(other, food);
+                m_social_graph.adjust_link(other, pid, 0.12f, 0.10f, 0.0f, 0.06f, m_tick);
+                m_social_graph.adjust_link(pid, other, 0.06f, 0.04f, 0.0f, 0.02f, m_tick);
+                if (m_bands.is_alive(band_id)) {
+                    (void)m_bands.adjust_cohesion(band_id, 0.02f);
+                }
+                return true;
+            });
         }
         break;
     }
@@ -826,7 +847,7 @@ std::optional<KnowledgeDomain> SimEngine::grant_xp_with_memory(
     return granted;
 }
 
-bool SimEngine::has_teachable_peer(std::size_t teacher_idx) const noexcept {
+bool SimEngine::has_teachable_peer(std::size_t teacher_idx) {
     const PersonId teacher_id{m_people.ids()[teacher_idx]};
     const TileCoord pos{m_people.positions()[teacher_idx]};
     const KnowledgeMap& teacher_kmap{m_people.knowledge()[teacher_idx]};
@@ -842,25 +863,29 @@ bool SimEngine::has_teachable_peer(std::size_t teacher_idx) const noexcept {
         return false;
     }
 
-    for (const PersonId other : m_scratch_neighbors) {
+    // Same sampler as perform_teach(), so in one tick both look at the same sample.
+    bool found{false};
+    visit_nearby_people(pos, handle_bits(teacher_id), [&](PersonId other) {
         if (other == teacher_id) {
-            continue;
+            return false;
         }
         const auto o_idx{m_people.dense_index(other)};
         if (!o_idx.has_value() ||
             m_world.chebyshev_distance(pos, m_people.positions()[*o_idx]) > TEACH_RADIUS) {
-            continue;
+            return false;
         }
         const KnowledgeMap& student_kmap{m_people.knowledge()[*o_idx]};
         for (const KnowledgeEntry& entry : teacher_kmap.entries()) {
             if (entry.xp >= MIN_TEACHABLE_XP &&
                 entry.xp > student_kmap.xp(entry.domain) + 5.0f &&
                 m_knowledge_registry.can_learn(student_kmap, entry.domain, &teacher_kmap)) {
+                found = true;
                 return true;
             }
         }
-    }
-    return false;
+        return false;
+    });
+    return found;
 }
 
 void SimEngine::perform_experiment(std::size_t dense_idx) {
@@ -900,19 +925,18 @@ void SimEngine::perform_teach(std::size_t teacher_idx) {
     const TileCoord pos{m_people.positions()[teacher_idx]};
     const KnowledgeMap& teacher_kmap{m_people.knowledge()[teacher_idx]};
 
-    m_chunk_grid.query_chunk_radius(pos, 1, m_scratch_neighbors);
     PersonId best_student{};
     KnowledgeDomain best_domain{KnowledgeDomain::Foraging};
     float best_gap{0.0f};
 
-    for (const PersonId other : m_scratch_neighbors) {
+    visit_nearby_people(pos, handle_bits(teacher_id), [&](PersonId other) {
         if (other == teacher_id) {
-            continue;
+            return false;
         }
         const auto s_idx{m_people.dense_index(other)};
         if (!s_idx.has_value() ||
             m_world.chebyshev_distance(pos, m_people.positions()[*s_idx]) > TEACH_RADIUS) {
-            continue;
+            return false;
         }
         const KnowledgeMap& student_kmap{m_people.knowledge()[*s_idx]};
         for (const KnowledgeEntry& entry : teacher_kmap.entries()) {
@@ -927,7 +951,8 @@ void SimEngine::perform_teach(std::size_t teacher_idx) {
                 best_domain = entry.domain;
             }
         }
-    }
+        return false;
+    });
 
     if (!best_student.is_valid()) {
         return;
@@ -991,31 +1016,30 @@ void SimEngine::step_social_and_bands() {
             continue;
         }
 
-        m_chunk_grid.query_chunk_radius(pos, 1, m_scratch_neighbors);
-
         BandId target_band{};
         PersonId unbanded_peer{};
-        for (const PersonId other : m_scratch_neighbors) {
+        visit_nearby_people(pos, handle_bits(pid), [&](PersonId other) {
             if (other == pid) {
-                continue;
+                return false;
             }
             const auto o_idx{m_people.dense_index(other)};
             if (!o_idx.has_value() || m_people.health()[*o_idx] <= 0.0f ||
                 m_world.chebyshev_distance(pos, m_people.positions()[*o_idx]) > BAND_JOIN_RADIUS) {
-                continue;
+                return false;
             }
             const BandId other_band{m_people.band_ids()[*o_idx]};
             if (m_bands.is_alive(other_band)) {
                 const BandData* b{m_bands.try_get(other_band)};
                 if (b != nullptr && b->members.size() < BandStorage::IDEAL_MAX_SIZE) {
                     target_band = other_band;
-                    break;
+                    return true;
                 }
             } else if (!unbanded_peer.is_valid() &&
                        m_people.ages()[*o_idx] >= SocialGraph::MIN_ADULT_AGE_YEARS) {
                 unbanded_peer = other;
             }
-        }
+            return false;
+        });
 
         if (target_band.is_valid()) {
             (void)transfer_residency(pid, target_band);

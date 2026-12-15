@@ -12,6 +12,7 @@
 #include "sim_core/world/wildlife_storage.hpp"
 #include "sim_core/world/world_grid.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <random>
@@ -32,6 +33,14 @@ struct SimConfig {
     std::uint8_t default_naming_rule_id{NameTable::RULE_TWO_PART_PATRILINEAL};
 };
 
+/// Counters for SimEngine's bounded neighbor scans (audit P1-G). Diagnostic only: they are not
+/// simulation state and are excluded from state_hash.
+struct NeighborScanStats {
+    std::uint64_t scans{0u};
+    std::uint64_t visits{0u};
+    std::size_t max_visits_per_scan{0u};
+};
+
 /// The civic container a person lives in: none, one Band, or one Settlement (never both).
 using Residency = std::variant<std::monostate, BandId, SettlementId>;
 
@@ -41,6 +50,11 @@ using Residency = std::variant<std::monostate, BandId, SettlementId>;
 /// values from sim_core/core/rng_stream.hpp (`stream_key`) instead.
 class SimEngine final {
 public:
+    /// Most people one neighbor scan (Rally, Socialize, ShareFood, Teach, band joining, a
+    /// predator or prey looking for people) inspects. Crowded chunks are sampled, not scanned
+    /// whole, so a decision costs O(K) however many people share the 3x3 chunk block.
+    static constexpr std::size_t NEIGHBOR_SCAN_CAP{32u};
+
     explicit SimEngine(const SimConfig& config = {});
 
     /// Spawns a person into PersonStorage and registers them in ChunkGrid and SocialGraph.
@@ -119,6 +133,11 @@ public:
     /// Band/Settlement exclusivity, and in-bounds stored positions. Diagnostic only.
     [[nodiscard]] InvariantReport validate_invariants() const;
 
+    /// Cumulative bounded-neighbor-scan counters since construction.
+    [[nodiscard]] const NeighborScanStats& neighbor_scan_stats() const noexcept {
+        return m_scan_stats;
+    }
+
 private:
     friend struct StorageTestAccess;
 
@@ -156,7 +175,13 @@ private:
     /// If no reachable tile is nearer the target, drops the action lock and records a
     /// PathBlocked memory at the target. Returns true if the person moved.
     bool step_person_toward(std::size_t dense_idx, TileCoord target);
-    [[nodiscard]] bool has_teachable_peer(std::size_t teacher_idx) const noexcept;
+    [[nodiscard]] bool has_teachable_peer(std::size_t teacher_idx);
+    /// Visits at most NEIGHBOR_SCAN_CAP people in the 3x3 chunk block around pos, own chunk
+    /// first. Each bucket's start is keyed on (seed, tick, sampler) rather than drawn from
+    /// m_rng, so the same sampler gets the same sample for every scan it makes in one tick.
+    /// visitor(PersonId) returns true to stop. Records the scan in m_scan_stats.
+    template <typename Visitor>
+    void visit_nearby_people(TileCoord pos, std::uint64_t sampler, Visitor&& visitor);
     void perform_experiment(std::size_t dense_idx);
     void perform_teach(std::size_t teacher_idx);
     void perform_farm(std::size_t dense_idx);
@@ -172,6 +197,7 @@ private:
     [[nodiscard]] std::optional<TileCoord> random_walkable_step(TileCoord from);
 
     std::mt19937_64 m_rng;
+    std::uint64_t m_seed{42u};
     PersonStorage m_people{};
     WildlifeStorage m_wildlife{};
     ChunkGrid m_chunk_grid;
@@ -182,7 +208,6 @@ private:
     BandStorage m_bands{};
     SettlementStorage m_settlements{};
     KnowledgeRegistry m_knowledge_registry{};
-    std::vector<PersonId> m_scratch_neighbors{};
     std::vector<WildlifeId> m_scratch_wildlife{};
     std::vector<PersonId> m_scratch_dead_people{};
     std::vector<WildlifeId> m_scratch_dead_wildlife{};
@@ -191,6 +216,7 @@ private:
     std::vector<std::pair<PersonId, PersonId>> m_scratch_birth_pairs{};
     std::vector<PersonId> m_scratch_movers{};
     std::uint64_t m_tick{0};
+    NeighborScanStats m_scan_stats{};
     float m_delta_hours{0.25f};
     KnowledgePreset m_knowledge_preset{KnowledgePreset::BasicInstincts};
     std::uint8_t m_default_naming_rule_id{NameTable::RULE_TWO_PART_PATRILINEAL};

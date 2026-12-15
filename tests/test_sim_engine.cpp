@@ -601,3 +601,33 @@ TEST_CASE("B5 / P1-K: an unreachable target drops the lock and records PathBlock
     CHECK(blocked);
     sim_test::check_invariants(engine);
 }
+
+TEST_CASE("B7b / P1-G: 1,000 people in one chunk cost at most K visits per neighbor scan") {
+    sim::SimEngine engine{sim::SimConfig{7201u, 256, 256, false, 0.25f}};
+    // Every tile of chunk (3, 3): one person each, mixed types so Socialize, Rally, ShareFood
+    // and Teach all get chosen; unattached adults also run the band-join scan.
+    std::size_t spawned{0u};
+    for (std::int32_t y{96}; y < 128 && spawned < 1000u; ++y) {
+        for (std::int32_t x{96}; x < 128 && spawned < 1000u; ++x) {
+            const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{
+                {x, y}, static_cast<sim::CognitiveType>(spawned % sim::COGNITIVE_TYPE_COUNT),
+                (spawned % 2u == 0u) ? sim::BiologicalSex::Female : sim::BiologicalSex::Male,
+                25.0f, sim::PersonStorage::DEFAULT_TRAIT_JITTER})};
+            REQUIRE(pid.is_valid());
+            ++spawned;
+        }
+    }
+    REQUIRE(engine.chunk_grid().chunk_occupants(sim::ChunkCoord{3, 3}).size() == 1000u);
+    engine.populate_wildlife(0u, 20u);
+
+    engine.step(40u);
+    sim_test::check_invariants(engine);
+
+    const sim::NeighborScanStats& stats{engine.neighbor_scan_stats()};
+    CHECK(stats.scans > 0u);
+    CHECK(stats.max_visits_per_scan <= sim::SimEngine::NEIGHBOR_SCAN_CAP);
+    CHECK(stats.visits <= stats.scans * sim::SimEngine::NEIGHBOR_SCAN_CAP);
+    // Before B7b every scan copied and walked all ~1,000 ids in the block.
+    MESSAGE("scans=" << stats.scans << " visits=" << stats.visits
+                     << " max_per_scan=" << stats.max_visits_per_scan);
+}
