@@ -74,6 +74,7 @@ if(SOCIETY_SIM_BUILD_TESTS)
         tests/test_band_storage.cpp
         tests/test_calendar.cpp
         tests/test_chunk_grid.cpp
+        tests/test_civic_scale.cpp
         tests/test_cognitive_tables.cpp
         tests/test_determinism.cpp
         tests/test_knowledge.cpp

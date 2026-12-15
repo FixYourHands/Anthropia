@@ -83,12 +83,15 @@ bool SettlementStorage::add_resident(EngineKey /*key*/, SettlementId settlement_
     if (s == nullptr) {
         return false;
     }
-    for (const PersonId existing : s->residents) {
-        if (existing == person_id) {
+    // A person lives in at most one Settlement, so a live record anywhere refuses the add (covers
+    // the duplicate case without scanning residents).
+    if (const SettlementId held{m_resident_index.recorded_owner(person_id)}; held.is_valid()) {
+        if (const SettlementData* other{m_settlements.try_get(held)};
+            other != nullptr && m_resident_index.find(held, other->residents, person_id)) {
             return false;
         }
     }
-    s->residents.push_back(person_id);
+    m_resident_index.append(settlement_id, s->residents, person_id);
     if (!s->leader_id.is_valid()) {
         s->leader_id = person_id;
     }
@@ -102,18 +105,24 @@ bool SettlementStorage::remove_resident(EngineKey /*key*/, SettlementId settleme
         return false;
     }
     auto& residents{s->residents};
-    const std::size_t prev{residents.size()};
-    residents.erase(
-        std::remove_if(residents.begin(), residents.end(),
-                       [person_id](PersonId r) noexcept { return r == person_id; }),
-        residents.end());
-    if (residents.size() == prev) {
+    const auto pos{m_resident_index.find_or_scan(settlement_id, residents, person_id)};
+    if (!pos.has_value()) {
         return false;
     }
+    m_resident_index.erase_at(settlement_id, residents, *pos);
     if (s->leader_id == person_id) {
         s->leader_id = residents.empty() ? PersonId{} : residents.front();
     }
     return true;
+}
+
+std::optional<std::size_t> SettlementStorage::resident_position(
+    SettlementId settlement_id, PersonId person_id) const noexcept {
+    const SettlementData* s{m_settlements.try_get(settlement_id)};
+    if (s == nullptr) {
+        return std::nullopt;
+    }
+    return m_resident_index.find(settlement_id, s->residents, person_id);
 }
 
 bool SettlementStorage::deposit_resource(SettlementId settlement_id, SettlementResource kind,
@@ -315,15 +324,21 @@ PersonId SettlementStorage::elect_leader(SettlementId settlement_id, const Perso
     const auto col_bold{people.trait_column(TraitId::Boldness)};
     const auto col_pat{people.trait_column(TraitId::Patience)};
 
+    const auto& residents{s->residents};
+    accumulate_respect(settlement_id, residents, social);
+    const float voters{static_cast<float>(residents.size() - 1u)};
+
     PersonId best_leader{};
     float best_score{-1e9f};
 
-    for (const PersonId pid : s->residents) {
+    for (std::size_t r{0u}; r < residents.size(); ++r) {
+        const PersonId pid{residents[r]};
         const auto idx{people.dense_index(pid)};
         if (!idx.has_value()) {
             continue;
         }
-        const float respect{social.average_respect_from(pid, s->residents)};
+        // Same value as SocialGraph::average_respect_from(pid, residents).
+        const float respect{residents.size() > 1u ? m_scratch_respect[r] / voters : 0.0f};
         const float age_bonus{people.ages()[*idx] >= SocialGraph::MIN_ADULT_AGE_YEARS ? 0.35f
                                                                                        : -0.50f};
         const float incumbency{pid == s->leader_id ? 0.15f : 0.0f};
@@ -340,6 +355,22 @@ PersonId SettlementStorage::elect_leader(SettlementId settlement_id, const Perso
     return best_leader;
 }
 
+void SettlementStorage::accumulate_respect(SettlementId settlement_id,
+                                           std::span<const PersonId> residents,
+                                           const SocialGraph& social) {
+    // For each candidate the voters' links are added in resident order, as
+    // average_respect_from does, so every sum is bit-identical to the per-candidate version.
+    m_scratch_respect.assign(residents.size(), 0.0f);
+    for (const PersonId voter : residents) {
+        for (const SocialLink& link : social.links_for(voter)) {
+            if (const auto pos{m_resident_index.find(settlement_id, residents, link.target)};
+                pos.has_value()) {
+                m_scratch_respect[*pos] += link.respect;
+            }
+        }
+    }
+}
+
 void SettlementStorage::refresh_metrics(SettlementId settlement_id, const PersonStorage& people,
                                         const SocialGraph& social, const WorldGrid& world,
                                         float delta_hours) {
@@ -349,10 +380,8 @@ void SettlementStorage::refresh_metrics(SettlementId settlement_id, const Person
     }
 
     auto& residents{s->residents};
-    residents.erase(
-        std::remove_if(residents.begin(), residents.end(),
-                       [&people](PersonId pid) noexcept { return !people.is_alive(pid); }),
-        residents.end());
+    m_resident_index.erase_if(settlement_id, residents,
+                              [&people](PersonId pid) noexcept { return !people.is_alive(pid); });
 
     if (residents.empty()) {
         s->leader_id = PersonId{};

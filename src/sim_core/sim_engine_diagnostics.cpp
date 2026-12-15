@@ -236,21 +236,24 @@ void check_positions(const Storage& storage, const WorldGrid& world, InvariantKi
     }
 }
 
-/// Forward pass: every listed member is alive, points back at its container, and is listed
-/// once. Reverse pass: every person whose civic id is set is listed in that live container.
-/// `Containers` is BandStorage or SettlementStorage; `members_of` / `ids_of` pick the fields.
-template <typename Containers, typename MembersOf, typename IdsOf>
+/// Forward pass: every listed member is alive, points back at its container, is listed once,
+/// and sits where the storage's membership index records it. Reverse pass: every person whose
+/// civic id is set is listed in that live container. `Containers` is BandStorage or
+/// SettlementStorage; `members_of` / `ids_of` / `position_of` pick the fields.
+template <typename Containers, typename MembersOf, typename IdsOf, typename PositionOf>
 void check_civic_membership(const Containers& containers, const PersonStorage& people,
-                            MembersOf members_of, IdsOf ids_of, InvariantKind kind,
-                            InvariantReport& report) {
+                            MembersOf members_of, IdsOf ids_of, PositionOf position_of,
+                            InvariantKind kind, InvariantReport& report) {
     const auto person_civic_ids{ids_of(people)};
     std::vector<std::uint8_t> listed(people.size(), std::uint8_t{0u});
     for (std::size_t c{0}; c < containers.size(); ++c) {
         const auto container_id{containers.handle_at(c)};
-        for (const PersonId member : members_of(containers, c)) {
+        const auto members{members_of(containers, c)};
+        for (std::size_t m{0}; m < members.size(); ++m) {
+            const PersonId member{members[m]};
             const auto idx{people.dense_index(member)};
             if (!idx.has_value() || person_civic_ids[*idx] != container_id ||
-                listed[*idx] != 0u) {
+                listed[*idx] != 0u || position_of(containers, container_id, member) != m) {
                 report.add(kind, member.index, member.generation);
                 continue;
             }
@@ -303,6 +306,9 @@ InvariantReport SimEngine::validate_invariants() const {
         m_bands, m_people,
         [](const BandStorage& bands, std::size_t c) { return std::span{bands.bands()[c].members}; },
         [](const PersonStorage& people) { return people.band_ids(); },
+        [](const BandStorage& bands, BandId band, PersonId member) {
+            return bands.member_position(band, member);
+        },
         InvariantKind::BandMembershipMismatch, report);
     check_civic_membership(
         m_settlements, m_people,
@@ -310,6 +316,9 @@ InvariantReport SimEngine::validate_invariants() const {
             return std::span{settlements.settlements()[c].residents};
         },
         [](const PersonStorage& people) { return people.settlement_ids(); },
+        [](const SettlementStorage& settlements, SettlementId settlement, PersonId resident) {
+            return settlements.resident_position(settlement, resident);
+        },
         InvariantKind::SettlementResidencyMismatch, report);
 
     for (std::size_t i{0}; i < m_people.size(); ++i) {

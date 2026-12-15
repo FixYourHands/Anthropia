@@ -4,6 +4,7 @@
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/core/slot_map.hpp"
 #include "sim_core/knowledge/knowledge_registry.hpp"
+#include "sim_core/social/membership_index.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -81,6 +82,7 @@ struct SettlementData {
     std::uint64_t founded_tick{0u};
     std::uint8_t color_index{0u};
     PersonId leader_id{};
+    /// Change only through SettlementStorage, which keeps its resident index in step.
     std::vector<PersonId> residents{};
     StockpileInventory stockpile{};
     std::vector<StructureRecord> structures{};
@@ -113,12 +115,22 @@ public:
     /// Removes a Settlement from storage.
     bool erase_settlement(SettlementId id) noexcept;
 
-    /// Adds a resident if not already present. SimEngine only: PersonStorage::settlement_ids
-    /// must follow.
+    /// Adds a resident in O(1). Refused if the person already lives in this or another
+    /// Settlement. SimEngine only: PersonStorage::settlement_ids must follow.
     bool add_resident(EngineKey key, SettlementId settlement_id, PersonId person_id);
 
-    /// Removes a resident from the Settlement and updates leadership if needed. SimEngine only.
+    /// Removes a resident, keeping the order of the rest, and updates leadership if needed.
+    /// SimEngine only.
     bool remove_resident(EngineKey key, SettlementId settlement_id, PersonId person_id) noexcept;
+
+    /// Returns person_id's position in the Settlement's residents in O(1), if it lives there.
+    [[nodiscard]] std::optional<std::size_t> resident_position(
+        SettlementId settlement_id, PersonId person_id) const noexcept;
+
+    /// Residents visited by linear-scan fallbacks since construction (diagnostic, audit P1-10).
+    [[nodiscard]] std::uint64_t residency_scan_steps() const noexcept {
+        return m_resident_index.scan_steps();
+    }
 
     /// Deposits a resource into the Settlement's stockpile (clamped to cap).
     bool deposit_resource(SettlementId settlement_id, SettlementResource kind,
@@ -168,6 +180,7 @@ public:
                                                bool built_only = false) const noexcept;
 
     /// Re-evaluates emergent settlement leader using respect, ambition, boldness, and patience.
+    /// Respect is summed in one pass over the residents' outgoing links (audit P2-F).
     PersonId elect_leader(SettlementId settlement_id, const PersonStorage& people,
                           const SocialGraph& social);
 
@@ -197,12 +210,21 @@ public:
     [[nodiscard]] std::size_t size() const noexcept { return m_settlements.size(); }
     [[nodiscard]] bool empty() const noexcept { return m_settlements.empty(); }
 
-    void clear() noexcept { m_settlements.clear(); }
+    void clear() noexcept {
+        m_settlements.clear();
+        m_resident_index.clear();
+    }
 
 private:
     static void recompute_derived_caps(SettlementData& settlement) noexcept;
 
+    /// Fills m_scratch_respect[i] with the respect residents[i] receives from the others.
+    void accumulate_respect(SettlementId settlement_id, std::span<const PersonId> residents,
+                            const SocialGraph& social);
+
     SlotMap<SettlementData, SettlementId> m_settlements{};
+    MembershipIndex<SettlementId> m_resident_index{};
+    std::vector<float> m_scratch_respect{};
 };
 
 } // namespace sim

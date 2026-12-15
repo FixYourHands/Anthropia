@@ -49,12 +49,15 @@ bool BandStorage::add_member(EngineKey /*key*/, BandId band_id, PersonId person_
     if (band == nullptr) {
         return false;
     }
-    for (const PersonId existing : band->members) {
-        if (existing == person_id) {
+    // A person is in at most one Band, so a live record anywhere refuses the add (covers the
+    // duplicate case without scanning members).
+    if (const BandId held{m_member_index.recorded_owner(person_id)}; held.is_valid()) {
+        if (const BandData* other{m_bands.try_get(held)};
+            other != nullptr && m_member_index.find(held, other->members, person_id)) {
             return false;
         }
     }
-    band->members.push_back(person_id);
+    m_member_index.append(band_id, band->members, person_id);
     if (!band->leader_id.is_valid()) {
         band->leader_id = person_id;
     }
@@ -68,18 +71,24 @@ bool BandStorage::remove_member(EngineKey /*key*/, BandId band_id,
         return false;
     }
     auto& members{band->members};
-    const std::size_t prev{members.size()};
-    members.erase(
-        std::remove_if(members.begin(), members.end(),
-                       [person_id](PersonId m) noexcept { return m == person_id; }),
-        members.end());
-    if (members.size() == prev) {
+    const auto pos{m_member_index.find_or_scan(band_id, members, person_id)};
+    if (!pos.has_value()) {
         return false;
     }
+    m_member_index.erase_at(band_id, members, *pos);
     if (band->leader_id == person_id) {
         band->leader_id = members.empty() ? PersonId{} : members.front();
     }
     return true;
+}
+
+std::optional<std::size_t> BandStorage::member_position(BandId band_id,
+                                                        PersonId person_id) const noexcept {
+    const BandData* band{m_bands.try_get(band_id)};
+    if (band == nullptr) {
+        return std::nullopt;
+    }
+    return m_member_index.find(band_id, band->members, person_id);
 }
 
 bool BandStorage::deposit_food(BandId band_id, float amount) noexcept {
@@ -127,15 +136,21 @@ PersonId BandStorage::elect_leader(BandId band_id, const PersonStorage& people,
     const auto col_bold{people.trait_column(TraitId::Boldness)};
     const auto col_soc{people.trait_column(TraitId::Sociability)};
 
+    const auto& members{band->members};
+    accumulate_respect(band_id, members, social);
+    const float voters{static_cast<float>(members.size() - 1u)};
+
     PersonId best_leader{};
     float best_score{-1e9f};
 
-    for (const PersonId pid : band->members) {
+    for (std::size_t m{0u}; m < members.size(); ++m) {
+        const PersonId pid{members[m]};
         const auto idx{people.dense_index(pid)};
         if (!idx.has_value()) {
             continue;
         }
-        const float respect{social.average_respect_from(pid, band->members)};
+        // Same value as SocialGraph::average_respect_from(pid, members).
+        const float respect{members.size() > 1u ? m_scratch_respect[m] / voters : 0.0f};
         const float age_bonus{people.ages()[*idx] >= SocialGraph::MIN_ADULT_AGE_YEARS ? 0.35f
                                                                                        : -0.50f};
         const float incumbency{pid == band->leader_id ? 0.12f : 0.0f};
@@ -152,6 +167,21 @@ PersonId BandStorage::elect_leader(BandId band_id, const PersonStorage& people,
     return best_leader;
 }
 
+void BandStorage::accumulate_respect(BandId band_id, std::span<const PersonId> members,
+                                     const SocialGraph& social) {
+    // For each candidate the voters' links are added in member order, as average_respect_from
+    // does, so every sum is bit-identical to the per-candidate version.
+    m_scratch_respect.assign(members.size(), 0.0f);
+    for (const PersonId voter : members) {
+        for (const SocialLink& link : social.links_for(voter)) {
+            if (const auto pos{m_member_index.find(band_id, members, link.target)};
+                pos.has_value()) {
+                m_scratch_respect[*pos] += link.respect;
+            }
+        }
+    }
+}
+
 void BandStorage::refresh_metrics(BandId band_id, const PersonStorage& people,
                                   const SocialGraph& social, const WorldGrid& world,
                                   float delta_hours) {
@@ -161,10 +191,8 @@ void BandStorage::refresh_metrics(BandId band_id, const PersonStorage& people,
     }
 
     auto& members{band->members};
-    members.erase(
-        std::remove_if(members.begin(), members.end(),
-                       [&people](PersonId pid) noexcept { return !people.is_alive(pid); }),
-        members.end());
+    m_member_index.erase_if(band_id, members,
+                            [&people](PersonId pid) noexcept { return !people.is_alive(pid); });
 
     if (members.empty()) {
         band->leader_id = PersonId{};

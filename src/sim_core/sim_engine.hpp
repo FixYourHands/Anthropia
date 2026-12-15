@@ -129,8 +129,9 @@ public:
     [[nodiscard]] std::uint64_t state_hash() const noexcept;
 
     /// Checks cross-structure invariants: grid buckets vs. stored positions (people and
-    /// wildlife), band_ids vs. members and settlement_ids vs. residents in both directions,
-    /// Band/Settlement exclusivity, and in-bounds stored positions. Diagnostic only.
+    /// wildlife), band_ids vs. members and settlement_ids vs. residents in both directions
+    /// (including the storages' O(1) membership indexes), Band/Settlement exclusivity, and
+    /// in-bounds stored positions. Diagnostic only.
     [[nodiscard]] InvariantReport validate_invariants() const;
 
     /// Cumulative bounded-neighbor-scan counters since construction.

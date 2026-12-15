@@ -4,9 +4,11 @@
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/core/slot_map.hpp"
 #include "sim_core/knowledge/knowledge_registry.hpp"
+#include "sim_core/social/membership_index.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -23,6 +25,7 @@ struct BandData {
     std::uint32_t name_id{0u};
     TileCoord camp_pos{0, 0};
     PersonId leader_id{};
+    /// Change only through BandStorage, which keeps its membership index in step.
     std::vector<PersonId> members{};
     float pooled_food{0.0f};
     float cohesion{0.85f};
@@ -48,11 +51,22 @@ public:
     /// Removes a Band from storage.
     bool erase_band(BandId id) noexcept;
 
-    /// Adds a member if not already present. SimEngine only: PersonStorage::band_ids must follow.
+    /// Adds a member in O(1). Refused if the person is already in this or another Band.
+    /// SimEngine only: PersonStorage::band_ids must follow.
     bool add_member(EngineKey key, BandId band_id, PersonId person_id);
 
-    /// Removes a member from the Band. SimEngine only: PersonStorage::band_ids must follow.
+    /// Removes a member, keeping the order of the rest. SimEngine only: PersonStorage::band_ids
+    /// must follow.
     bool remove_member(EngineKey key, BandId band_id, PersonId person_id) noexcept;
+
+    /// Returns person_id's position in the Band's members in O(1), if it is a member.
+    [[nodiscard]] std::optional<std::size_t> member_position(BandId band_id,
+                                                             PersonId person_id) const noexcept;
+
+    /// Members visited by linear-scan fallbacks since construction (diagnostic, audit P1-10).
+    [[nodiscard]] std::uint64_t membership_scan_steps() const noexcept {
+        return m_member_index.scan_steps();
+    }
 
     /// Deposits food into the Band's shared stockpile (clamped to MAX_POOLED_FOOD).
     bool deposit_food(BandId band_id, float amount) noexcept;
@@ -64,6 +78,7 @@ public:
     bool adjust_cohesion(BandId band_id, float delta) noexcept;
 
     /// Re-evaluates emergent leader using member respect, ambition, boldness, and sociability.
+    /// Respect is summed in one pass over the members' outgoing links (audit P2-F).
     PersonId elect_leader(BandId band_id, const PersonStorage& people, const SocialGraph& social);
 
     /// Prunes dead members and updates camp centroid (seam-aware on wrap_x worlds), average
@@ -96,10 +111,19 @@ public:
     [[nodiscard]] std::size_t size() const noexcept { return m_bands.size(); }
     [[nodiscard]] bool empty() const noexcept { return m_bands.empty(); }
 
-    void clear() noexcept { m_bands.clear(); }
+    void clear() noexcept {
+        m_bands.clear();
+        m_member_index.clear();
+    }
 
 private:
+    /// Fills m_scratch_respect[i] with the respect members[i] receives from the other members.
+    void accumulate_respect(BandId band_id, std::span<const PersonId> members,
+                            const SocialGraph& social);
+
     SlotMap<BandData, BandId> m_bands{};
+    MembershipIndex<BandId> m_member_index{};
+    std::vector<float> m_scratch_respect{};
 };
 
 } // namespace sim
