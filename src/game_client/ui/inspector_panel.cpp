@@ -7,6 +7,7 @@
 #include "sim_core/agents/utility_ai_tables.hpp"
 #include "sim_core/core/sim_calendar.hpp"
 #include "sim_core/knowledge/knowledge_registry.hpp"
+#include "sim_core/sim_command.hpp"
 #include "sim_core/sim_engine.hpp"
 #include "sim_core/social/band_storage.hpp"
 #include "sim_core/social/name_table.hpp"
@@ -607,15 +608,13 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
             ImGui::EndGroup();
 
             ImGui::Spacing();
+            // Queued, not applied: the sim changes only at a tick boundary (audit P1-O).
             if (ImGui::SmallButton("Spike Stress +0.35")) {
-                const float next_stress{people.stress()[idx] + 0.35f};
-                engine.people_mut().set_stress(*selected_person, next_stress);
-                engine.people_mut().update_inferior_grip(idx);
+                engine.enqueue(AdjustStress{*selected_person, DIRECTOR_STRESS_SPIKE});
             }
             same_line_if_fits(74.0f);
             if (ImGui::SmallButton("Threaten")) {
-                engine.people_mut().apply_threat_interrupt(*selected_person, 0.75f, 0.25f, pos,
-                                                           engine.tick());
+                engine.enqueue(Threaten{*selected_person, pos});
             }
             same_line_if_fits(96.0f);
             if (ImGui::SmallButton("Snap Camera")) {

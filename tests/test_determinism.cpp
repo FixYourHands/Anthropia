@@ -2,11 +2,13 @@
 
 #include "engine_test_support.hpp"
 #include "storage_test_access.hpp"
+#include "sim_core/sim_command.hpp"
 #include "sim_core/sim_engine.hpp"
 #include "sim_core/sim_scenario.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <random>
 #include <vector>
 
 namespace {
@@ -253,4 +255,113 @@ TEST_CASE("B4 / P1-I: no fear spike over 0.40 on an already-interrupted agent (s
         }
     }
     CHECK(violations == 0u);
+}
+
+namespace {
+
+[[nodiscard]] sim::SimConfig command_config() {
+    sim::SimConfig cfg{};
+    cfg.seed = 21u;
+    cfg.world_width_tiles = 96;
+    cfg.world_height_tiles = 96;
+    return cfg;
+}
+
+/// One of every Director command, aimed at people and tiles that exist at tick 10.
+void enqueue_director_commands(sim::SimEngine& engine) {
+    REQUIRE(engine.people().size() >= 2u);
+    const sim::PersonId first{engine.people().ids()[0]};
+    const sim::PersonId second{engine.people().ids()[1]};
+    const sim::TileCoord pos{engine.people().positions()[0]};
+    engine.enqueue(sim::SpawnPerson{sim::PersonSpawnDesc{pos}});
+    engine.enqueue(sim::SpawnBatch{40u, pos, 0u, sim::SpawnLayout::Cluster});
+    engine.enqueue(sim::SpawnBatch{60u, pos, 40u, sim::SpawnLayout::Scatter});
+    engine.enqueue(sim::SpawnWildlife{sim::WildlifeSpawnDesc{pos, sim::WildlifeKind::Predator}});
+    engine.enqueue(sim::PaintBiome{sim::TileCoord{pos.x + 1, pos.y}, sim::BiomeType::River});
+    engine.enqueue(sim::AdjustStress{first, sim::DIRECTOR_STRESS_SPIKE});
+    engine.enqueue(sim::Threaten{second, pos});
+}
+
+} // namespace
+
+TEST_CASE("B11 / P1-O: a command's effect depends on its tick, not on when it was enqueued") {
+    const sim::SimConfig cfg{command_config()};
+    sim::SimEngine early{cfg};
+    sim::SimEngine late{cfg};
+    sim::populate_soak_scenario(early, sim::SoakScenario{30u, 20u, 4u});
+    sim::populate_soak_scenario(late, sim::SoakScenario{30u, 20u, 4u});
+
+    // Both enqueue at tick 10 and end at tick 50, stepping in different chunks: the client
+    // steps however many ticks each frame's wall-clock dt allows.
+    early.step(10u);
+    enqueue_director_commands(early);
+    early.step(40u);
+
+    late.step(3u);
+    late.step(7u);
+    enqueue_director_commands(late);
+    late.step(1u);
+    late.step(39u);
+
+    CHECK(early.state_hash() == late.state_hash());
+    sim_test::check_invariants(early);
+    REQUIRE(early.command_log().size() == 7u);
+    for (const sim::CommandRecord& record : early.command_log()) {
+        CHECK(record.tick == 10u);
+    }
+    CHECK(early.command_log()[0].spawned_people == 1u);
+    CHECK(early.command_log()[1].spawned_people > 0u);
+    CHECK(early.command_log()[1].spawned_people <= 40u);
+    CHECK(early.command_log()[2].spawned_people == 60u);
+}
+
+TEST_CASE("B11: enqueued commands apply at the next tick boundary, flushed or stepped") {
+    const sim::SimConfig cfg{command_config()};
+    sim::SimEngine stepped{cfg};
+    sim::SimEngine flushed{cfg};
+    sim::populate_soak_scenario(stepped, sim::SoakScenario{30u, 20u, 4u});
+    sim::populate_soak_scenario(flushed, sim::SoakScenario{30u, 20u, 4u});
+    stepped.step(10u);
+    flushed.step(10u);
+
+    const std::uint64_t before{stepped.state_hash()};
+    enqueue_director_commands(stepped);
+    CHECK(stepped.state_hash() == before);
+    CHECK(stepped.command_log().empty());
+
+    // A paused client flushes between ticks; that is the same boundary step() applies at.
+    enqueue_director_commands(flushed);
+    flushed.apply_pending_commands();
+    CHECK(flushed.state_hash() != before);
+    stepped.step(5u);
+    flushed.step(5u);
+    CHECK(stepped.state_hash() == flushed.state_hash());
+}
+
+TEST_CASE("B11: stale and out-of-world commands are recorded and change nothing") {
+    sim::SimEngine engine{command_config()};
+    const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{{5, 5}})};
+    REQUIRE(engine.despawn_person(pid));
+    const std::uint64_t before{engine.state_hash()};
+    engine.enqueue(sim::AdjustStress{pid, 0.5f});
+    engine.enqueue(sim::Threaten{pid, sim::TileCoord{5, 5}});
+    engine.enqueue(sim::PaintBiome{sim::TileCoord{-4, 5}, sim::BiomeType::River});
+    engine.enqueue(sim::SpawnPerson{sim::PersonSpawnDesc{{5, 500}}});
+    engine.apply_pending_commands();
+    CHECK(engine.state_hash() == before);
+    REQUIRE(engine.command_log().size() == 4u);
+    CHECK_FALSE(engine.command_log()[3].first_spawned_person.is_valid());
+}
+
+TEST_CASE("B11: a 100k SpawnBatch never draws from the engine PRNG") {
+    sim::SimEngine engine{sim::SimConfig{}};
+    const std::mt19937_64 rng_before{sim::StorageTestAccess::rng(engine)};
+    engine.enqueue(sim::SpawnBatch{100'000u, sim::TileCoord{0, 0}, 0u, sim::SpawnLayout::Scatter});
+    engine.enqueue(sim::SpawnPerson{sim::PersonSpawnDesc{{10, 10}}});
+    engine.apply_pending_commands();
+    CHECK(engine.people().size() == 100'001u);
+    CHECK(engine.command_log()[0].spawned_people == 100'000u);
+    const bool rng_untouched{sim::StorageTestAccess::rng(engine) == rng_before};
+    CHECK(rng_untouched);
+    sim_test::check_invariants(engine);
 }

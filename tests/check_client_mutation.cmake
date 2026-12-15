@@ -1,0 +1,15 @@
+# Audit B11 / P1-O: game_client changes the sim only through SimEngine::enqueue, never through
+# the engine's mutable accessors. Run with -DCLIENT_SRC_DIR=<repo>/src/game_client.
+file(GLOB_RECURSE client_sources "${CLIENT_SRC_DIR}/*.cpp" "${CLIENT_SRC_DIR}/*.hpp")
+set(violations "")
+foreach(source IN LISTS client_sources)
+    file(STRINGS "${source}" hits REGEX "(people|world|name_table|social_graph)_mut\\(")
+    foreach(hit IN LISTS hits)
+        string(APPEND violations "\n  ${source}: ${hit}")
+    endforeach()
+endforeach()
+if(violations)
+    message(FATAL_ERROR "game_client mutates SimEngine directly; enqueue a SimCommand:${violations}")
+endif()
+list(LENGTH client_sources source_count)
+message(STATUS "checked ${source_count} game_client sources: no direct engine mutation")

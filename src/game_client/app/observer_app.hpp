@@ -7,6 +7,7 @@
 #include "game_client/ui/inspector_panel.hpp"
 #include "game_client/ui/minimap_panel.hpp"
 #include "sim_core/core/sim_types.hpp"
+#include "sim_core/sim_command.hpp"
 #include "sim_core/sim_engine.hpp"
 
 #include <cstdint>
@@ -29,7 +30,12 @@ public:
 
 private:
     void reset_world(std::uint64_t seed);
-    void spawn_population_batch(std::size_t count, TileCoord anchor, bool cluster_around_anchor);
+    /// Every change the client makes to the sim is a SimCommand (audit P1-O): never a direct
+    /// write. enqueue_command reserves the Director spawn identities a command uses.
+    void enqueue_command(const SimCommand& command);
+    /// Applies queued commands at the current tick boundary (the same boundary the next step()
+    /// would use), then selects the person a spawn command created.
+    void apply_director_commands();
     void handle_shortcuts(const InputState& input);
     void handle_world_interaction(const InputState& input, std::optional<TileCoord> hovered_tile);
     void step_simulation(float dt_seconds);
@@ -50,9 +56,8 @@ private:
     std::optional<SettlementId> m_selected_settlement{};
     std::optional<TileCoord> m_selected_tile{};
     float m_tick_accumulator{0.0f};
+    /// Index of the next Director-spawned person, for director_spawn_identity.
     std::uint64_t m_spawn_counter{0u};
-    std::uint64_t m_world_seed{0u};
-    std::uint64_t m_spawn_batch_counter{0u};
 };
 
 } // namespace sim::client

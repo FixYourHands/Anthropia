@@ -104,6 +104,11 @@ if(SOCIETY_SIM_BUILD_TESTS)
     # Keep the golden in sync with GOLDEN_SOAK_BASIC in tests/test_determinism.cpp.
     # Pinned for libstdc++ (MinGW/GCC); other standard libraries differ until audit B14.
     set(SOCIETY_SIM_SOAK_GOLDEN_HASH 3433536961450359102)
+    # Audit B11 / P1-O: the client must enqueue SimCommands, not call SimEngine's *_mut().
+    add_test(NAME client_no_direct_mutation
+        COMMAND ${CMAKE_COMMAND} -DCLIENT_SRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src/game_client
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_client_mutation.cmake
+    )
     add_test(NAME sim_cli_soak
         COMMAND sim_cli --seed 99 --pop 400 --prey 300 --predators 60 --ticks 2000
                 --check-invariants --expect-hash ${SOCIETY_SIM_SOAK_GOLDEN_HASH}

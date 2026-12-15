@@ -77,13 +77,17 @@ SimEngine::SimEngine(const SimConfig& config)
 }
 
 PersonId SimEngine::spawn_person(const PersonSpawnDesc& desc) {
+    return spawn_person_from(desc, m_rng);
+}
+
+PersonId SimEngine::spawn_person_from(const PersonSpawnDesc& desc, std::mt19937_64& rng) {
     const auto norm_pos{m_world.normalize_coord(desc.position)};
     if (!norm_pos.has_value()) {
         return PersonId{};
     }
     PersonSpawnDesc normalized{desc};
     normalized.position = *norm_pos;
-    const PersonId id{m_people.spawn(normalized, m_rng, &m_name_table, &m_knowledge_registry,
+    const PersonId id{m_people.spawn(normalized, rng, &m_name_table, &m_knowledge_registry,
                                      m_knowledge_preset, m_tick)};
     m_social_graph.ensure_person(id);
     m_chunk_grid.insert(id, normalized.position);
@@ -329,6 +333,9 @@ void SimEngine::populate_wildlife(std::size_t prey_count, std::size_t predator_c
 
 void SimEngine::step(std::uint64_t ticks) {
     for (std::uint64_t t{0}; t < ticks; ++t) {
+        if (!m_pending_commands.empty()) {
+            apply_pending_commands();
+        }
         m_world.advance_ecology(m_delta_hours);
         m_wildlife.advance_state(m_delta_hours);
         m_people.advance_needs_and_emotions(m_delta_hours);
@@ -344,6 +351,99 @@ void SimEngine::step(std::uint64_t ticks) {
         prune_dead_entities();
 
         ++m_tick;
+    }
+}
+
+void SimEngine::enqueue(const SimCommand& command) {
+    m_pending_commands.push_back(command);
+}
+
+void SimEngine::apply_pending_commands() {
+    for (const SimCommand& command : m_pending_commands) {
+        CommandRecord record{m_tick, static_cast<std::uint64_t>(m_command_log.size()), command};
+        apply_command(record);
+        m_command_log.push_back(record);
+    }
+    m_pending_commands.clear();
+}
+
+void SimEngine::apply_command(CommandRecord& record) {
+    // Each command gets its own keyed stream, so a Director action never shifts m_rng.
+    const std::uint64_t key{stream_key(m_seed, record.tick, record.sequence,
+                                       RngPurpose::DirectorSpawn)};
+    const SimCommand& command{record.command};
+    if (const auto* spawn{std::get_if<SpawnPerson>(&command)}; spawn != nullptr) {
+        std::mt19937_64 rng{key};
+        record.first_spawned_person = spawn_person_from(spawn->desc, rng);
+        record.spawned_people = record.first_spawned_person.is_valid() ? 1u : 0u;
+    } else if (const auto* batch{std::get_if<SpawnBatch>(&command)}; batch != nullptr) {
+        apply_spawn_batch(*batch, key, record);
+    } else if (const auto* wild{std::get_if<SpawnWildlife>(&command)}; wild != nullptr) {
+        (void)spawn_wildlife(wild->desc);
+    } else if (const auto* paint{std::get_if<PaintBiome>(&command)}; paint != nullptr) {
+        if (const auto tile{m_world.normalize_coord(paint->tile)}; tile.has_value()) {
+            (void)m_world.set_biome(*tile, paint->biome);
+        }
+    } else if (const auto* stress{std::get_if<AdjustStress>(&command)}; stress != nullptr) {
+        if (const auto idx{m_people.dense_index(stress->person)}; idx.has_value()) {
+            (void)m_people.set_stress(stress->person, m_people.stress()[*idx] + stress->delta);
+            m_people.update_inferior_grip(*idx);
+        }
+    } else if (const auto* threat{std::get_if<Threaten>(&command)}; threat != nullptr) {
+        (void)m_people.apply_threat_interrupt(threat->person, DIRECTOR_THREAT_FEAR,
+                                              DIRECTOR_THREAT_STRESS, threat->source, m_tick);
+    }
+}
+
+void SimEngine::apply_spawn_batch(const SpawnBatch& batch, std::uint64_t key,
+                                  CommandRecord& record) {
+    // Positions and traits use separate streams derived from the command's key.
+    RngStream position_rng{key};
+    std::mt19937_64 trait_rng{splitmix64(key)};
+    m_people.reserve(m_people.size() + batch.count);
+
+    auto spawn_at{[&](TileCoord tile) {
+        const std::uint64_t spawn_index{batch.first_spawn_index + record.spawned_people};
+        const SpawnIdentity identity{director_spawn_identity(spawn_index)};
+        // Ages 18-35 in a cluster, 18-41 when scattered (the client's historical ranges).
+        const std::uint64_t age_span{batch.layout == SpawnLayout::Cluster ? 18u : 24u};
+        const float age{18.0f + static_cast<float>((spawn_index + 1u) % age_span)};
+        const PersonId pid{spawn_person_from(
+            PersonSpawnDesc{tile, identity.cognitive_type, identity.sex, age,
+                            PersonStorage::DEFAULT_TRAIT_JITTER},
+            trait_rng)};
+        if (!pid.is_valid()) {
+            return;
+        }
+        if (!record.first_spawned_person.is_valid()) {
+            record.first_spawned_person = pid;
+        }
+        ++record.spawned_people;
+    }};
+
+    if (batch.layout == SpawnLayout::Cluster) {
+        for (std::int32_t dy{-8}; dy <= 8 && record.spawned_people < batch.count; dy += 2) {
+            for (std::int32_t dx{-8}; dx <= 8 && record.spawned_people < batch.count; dx += 2) {
+                const auto tile{
+                    m_world.normalize_coord(TileCoord{batch.anchor.x + dx, batch.anchor.y + dy})};
+                if (tile.has_value() && m_world.is_walkable(*tile)) {
+                    spawn_at(*tile);
+                }
+            }
+        }
+        return;
+    }
+
+    const auto width{static_cast<std::uint32_t>(m_world.width())};
+    const auto height{static_cast<std::uint32_t>(m_world.height())};
+    const std::uint64_t max_attempts{(static_cast<std::uint64_t>(batch.count) * 20u) + 64u};
+    for (std::uint64_t attempt{0u};
+         attempt < max_attempts && record.spawned_people < batch.count; ++attempt) {
+        const TileCoord tile{static_cast<std::int32_t>(position_rng.next_below(width)),
+                             static_cast<std::int32_t>(position_rng.next_below(height))};
+        if (m_world.is_walkable(tile)) {
+            spawn_at(tile);
+        }
     }
 }
 

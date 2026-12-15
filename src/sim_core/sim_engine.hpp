@@ -3,6 +3,7 @@
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/core/invariant_report.hpp"
 #include "sim_core/core/sim_types.hpp"
+#include "sim_core/sim_command.hpp"
 #include "sim_core/knowledge/knowledge_registry.hpp"
 #include "sim_core/social/band_storage.hpp"
 #include "sim_core/social/name_table.hpp"
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <variant>
 #include <vector>
@@ -92,8 +94,25 @@ public:
     /// Deterministically populates walkable tiles with initial prey and predators.
     void populate_wildlife(std::size_t prey_count, std::size_t predator_count);
 
-    /// Advances the simulation by the specified number of fixed-timestep ticks.
+    /// Advances the simulation by the specified number of fixed-timestep ticks. Pending
+    /// commands are applied at the start of each tick, before any system runs.
     void step(std::uint64_t ticks = 1);
+
+    /// Queues a Director command (audit P1-O). It changes nothing until the next tick boundary:
+    /// the start of the next step(), or apply_pending_commands(). Its effect depends only on the
+    /// tick it is applied at and its place in the queue, never on wall-clock frame timing.
+    void enqueue(const SimCommand& command);
+
+    /// Applies every queued command now, in order, and appends each to command_log() with the
+    /// current tick. Equivalent to what the next step() does first, so a paused client can
+    /// flush without changing the outcome. Spawn commands draw only from keyed streams
+    /// (stream_key(seed, tick, sequence, DirectorSpawn)), never from the engine's PRNG.
+    void apply_pending_commands();
+
+    /// Every applied command, oldest first, with its tick: enough to replay the session.
+    [[nodiscard]] std::span<const CommandRecord> command_log() const noexcept {
+        return m_command_log;
+    }
 
     [[nodiscard]] std::uint64_t tick() const noexcept { return m_tick; }
     [[nodiscard]] float delta_hours() const noexcept { return m_delta_hours; }
@@ -196,6 +215,10 @@ private:
         PersonId pid, KnowledgeDomain domain, float delta_xp, TileCoord pos,
         std::optional<XpFallback> fallback = std::nullopt, const KnowledgeMap* mentor = nullptr);
     [[nodiscard]] std::optional<TileCoord> random_walkable_step(TileCoord from);
+    /// spawn_person with the trait and name draws taken from rng instead of m_rng.
+    [[nodiscard]] PersonId spawn_person_from(const PersonSpawnDesc& desc, std::mt19937_64& rng);
+    void apply_command(CommandRecord& record);
+    void apply_spawn_batch(const SpawnBatch& batch, std::uint64_t key, CommandRecord& record);
 
     std::mt19937_64 m_rng;
     std::uint64_t m_seed{42u};
@@ -216,6 +239,8 @@ private:
     std::vector<SettlementId> m_scratch_settlement_ids{};
     std::vector<std::pair<PersonId, PersonId>> m_scratch_birth_pairs{};
     std::vector<PersonId> m_scratch_movers{};
+    std::vector<SimCommand> m_pending_commands{};
+    std::vector<CommandRecord> m_command_log{};
     std::uint64_t m_tick{0};
     NeighborScanStats m_scan_stats{};
     float m_delta_hours{0.25f};
