@@ -1,13 +1,13 @@
 #include <doctest/doctest.h>
 
+#include "sim_core/core/rng_stream.hpp"
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/sim_engine.hpp"
 #include "sim_core/social/social_graph.hpp"
 
-#include <random>
 
 TEST_CASE("SocialGraph clamps weights and caps sparse edges while protecting kin") {
-    std::mt19937_64 rng{101u};
+    sim::RngStream rng{101u};
     sim::PersonStorage people{};
     sim::SocialGraph graph{};
 
@@ -38,7 +38,7 @@ TEST_CASE("SocialGraph clamps weights and caps sparse edges while protecting kin
 }
 
 TEST_CASE("SocialGraph enforces kinship taboos, pairing compatibility, and reproduction gates") {
-    std::mt19937_64 rng{202u};
+    sim::RngStream rng{202u};
     sim::PersonStorage people{};
     sim::SocialGraph graph{};
 
@@ -98,9 +98,8 @@ TEST_CASE("Aging advances lifespan, triggers natural mortality, and applies part
     REQUIRE(engine.social_graph_mut().form_partnership(elder, spouse, 0u));
 
     // Step 1 year of hours or enough aging to cross MAX_NATURAL_LIFESPAN_YEARS (95.0).
-    // Local generator: tests must not draw from the engine's private stream (audit P0-1, B1).
-    std::mt19937_64 aging_rng{303u};
-    engine.people_mut().advance_aging(200.0f, aging_rng);
+    // Mortality rolls are keyed on (seed, tick, person); the age cap kills regardless.
+    engine.people_mut().advance_aging(200.0f, 303u, 0u);
     CHECK(engine.people().health()[*engine.people().dense_index(elder)] == 0.0f);
 
     // Explicitly despawning elder inflicts grief on surviving spouse and clears partner link.
@@ -128,7 +127,7 @@ namespace {
 } // namespace
 
 TEST_CASE("SocialGraph removes one-way inbound links when a person is removed (audit P1-A)") {
-    std::mt19937_64 rng{202u};
+    sim::RngStream rng{202u};
     sim::PersonStorage people{};
     sim::SocialGraph graph{};
 
@@ -162,7 +161,7 @@ TEST_CASE("SocialGraph removes one-way inbound links when a person is removed (a
 }
 
 TEST_CASE("SocialGraph ignores stale handles instead of wiping the slot's owner (audit P1-B)") {
-    std::mt19937_64 rng{303u};
+    sim::RngStream rng{303u};
     sim::PersonStorage people{};
     sim::SocialGraph graph{};
 

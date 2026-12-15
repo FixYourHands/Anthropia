@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "sim_core/core/rng_stream.hpp"
+#include "sim_core/core/sim_random.hpp"
 #include "sim_core/sim_engine.hpp"
 
 #include <cstdint>
@@ -51,18 +52,18 @@ TEST_CASE("stream_key is stable for the same inputs and changes with each input"
           sim::stream_key(SEED, 5u, 3u, sim::RngPurpose::DirectorSpawn));
 }
 
-TEST_CASE("RngStream is reproducible and next_below stays in range") {
+TEST_CASE("RngStream is reproducible and uniform_below stays in range") {
     const std::uint64_t key{key_of(sim::RngPurpose::DirectorSpawn)};
     sim::RngStream a{key};
     sim::RngStream b{key};
     for (std::uint32_t i{0u}; i < 1000u; ++i) {
-        const std::uint32_t va{a.next_below(256u)};
-        CHECK(va == b.next_below(256u));
+        const std::uint32_t va{sim::uniform_below(a, 256u)};
+        CHECK(va == sim::uniform_below(b, 256u));
         CHECK(va < 256u);
     }
 
     sim::RngStream zero_bound{key};
-    CHECK(zero_bound.next_below(0u) == 0u);
+    CHECK(sim::uniform_below(zero_bound, 0u) == 0u);
 }
 
 TEST_CASE("Keyed draws leave the engine's random sequence untouched") {

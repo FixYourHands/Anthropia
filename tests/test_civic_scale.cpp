@@ -3,6 +3,7 @@
 #include "engine_test_support.hpp"
 #include "storage_test_access.hpp"
 #include "sim_core/agents/person_storage.hpp"
+#include "sim_core/core/rng_stream.hpp"
 #include "sim_core/social/band_storage.hpp"
 #include "sim_core/social/membership_index.hpp"
 #include "sim_core/social/settlement_storage.hpp"
@@ -88,6 +89,7 @@ struct ElectionFixture {
 
     explicit ElectionFixture(std::uint64_t seed) {
         std::mt19937_64 rng{seed};
+        sim::RngStream spawn_rng{seed};
         const auto key{Access::key()};
         // Every fifth fixture has identical people and no links, so the tie-break decides.
         const bool all_tied{seed % 5u == 0u};
@@ -103,7 +105,7 @@ struct ElectionFixture {
                          : static_cast<sim::CognitiveType>(pick(rng, 16u));
             desc.age_years = all_tied ? 30.0f : 10.0f + static_cast<float>(pick(rng, 50u));
             desc.trait_jitter = all_tied ? 0.0f : 0.15f;
-            const sim::PersonId pid{people.spawn(desc, rng)};
+            const sim::PersonId pid{people.spawn(desc, spawn_rng)};
             social.ensure_person(pid);
             pool.push_back(pid);
         }
@@ -218,7 +220,7 @@ TEST_CASE("MembershipIndex keeps positions through erase_at, erase_if and slot r
 }
 
 TEST_CASE("Civic storages refuse duplicate and second-container membership in O(1)") {
-    std::mt19937_64 rng{12u};
+    sim::RngStream rng{12u};
     const auto key{Access::key()};
     sim::PersonStorage people{};
     sim::BandStorage bands{};

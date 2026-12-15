@@ -12,7 +12,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <random>
 #include <span>
 #include <vector>
 
@@ -160,7 +159,7 @@ public:
 
     /// Spawns a person from cognitive type + stack weights + deterministic PRNG jitter.
     [[nodiscard]] PersonId spawn(
-        const PersonSpawnDesc& desc, std::mt19937_64& rng, NameTable* name_table = nullptr,
+        const PersonSpawnDesc& desc, RngStream& rng, NameTable* name_table = nullptr,
         const KnowledgeRegistry* knowledge_reg = nullptr,
         KnowledgePreset knowledge_preset = KnowledgePreset::BasicInstincts,
         std::uint64_t entry_tick = 0u);
@@ -168,7 +167,7 @@ public:
     /// Spawns an offspring inheriting blended Jungian axes, traits, and cultural names from two
     /// live parents. Falls back to a valid default spawn if either parent handle is stale.
     [[nodiscard]] PersonId spawn_offspring(
-        PersonId parent_a, PersonId parent_b, TileCoord pos, std::mt19937_64& rng,
+        PersonId parent_a, PersonId parent_b, TileCoord pos, RngStream& rng,
         NameTable* name_table = nullptr, float status_a = 0.0f, float status_b = 0.0f,
         const KnowledgeRegistry* knowledge_reg = nullptr,
         KnowledgePreset knowledge_preset = KnowledgePreset::BasicInstincts,
@@ -205,8 +204,9 @@ public:
     /// and updates Inferior Grip hysteresis for every live person.
     void advance_needs_and_emotions(float delta_hours) noexcept;
 
-    /// Advances chronological age and applies senescence / natural lifespan mortality.
-    void advance_aging(float delta_hours, std::mt19937_64& rng) noexcept;
+    /// Advances chronological age and applies senescence / natural lifespan mortality. Each
+    /// mortality roll draws from stream_key(seed, tick, person, RngPurpose::Mortality).
+    void advance_aging(float delta_hours, std::uint64_t seed, std::uint64_t tick) noexcept;
 
     /// Evaluates candidate actions for one agent using local chunk context flags.
     /// Socialize scores 0 without company. If the newest memory is PathBlocked, the previous

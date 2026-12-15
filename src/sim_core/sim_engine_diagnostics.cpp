@@ -7,7 +7,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <random>
 #include <span>
 #include <vector>
 
@@ -279,9 +278,9 @@ std::uint64_t SimEngine::state_hash() const noexcept {
     h.add_byte(m_next_settlement_color);
     h.add_size(m_name_table.token_count());
 
-    // Captures the PRNG position without advancing the engine's own stream.
-    std::mt19937_64 rng_probe{m_rng};
-    h.add_u64(rng_probe());
+    // The only random-draw state: every other draw is keyed on (seed, tick, handle) (B14).
+    h.add_u64(m_seed);
+    h.add_u64(m_spawn_serial);
 
     h.add_size(m_people.size());
     for (std::size_t i{0}; i < m_people.size(); ++i) {

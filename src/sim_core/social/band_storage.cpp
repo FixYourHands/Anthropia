@@ -311,9 +311,14 @@ BandId BandStorage::split_band(EngineKey key, BandId parent_id, std::uint32_t ch
         ranked.push_back(RankedMember{pid, schism});
     }
 
+    // Ties break on the handle: std::sort leaves equal elements in an order that differs
+    // between standard libraries (audit B14, cross-platform determinism).
     std::sort(ranked.begin(), ranked.end(),
               [](const RankedMember& a, const RankedMember& b) noexcept {
-                  return a.schism_score > b.schism_score;
+                  if (a.schism_score != b.schism_score) {
+                      return a.schism_score > b.schism_score;
+                  }
+                  return handle_bits(a.id) < handle_bits(b.id);
               });
 
     const std::size_t max_departing{parent_ro->members.size() - MIN_BAND_SIZE};

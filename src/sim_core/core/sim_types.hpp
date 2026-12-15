@@ -35,6 +35,13 @@ using SettlementId = SlotHandle<SettlementTag>;
 using PolityId = SlotHandle<PolityTag>;
 using WildlifeId = SlotHandle<WildlifeTag>;
 
+/// A handle's index and generation packed into one u64, e.g. as the id of a keyed random stream
+/// (core/rng_stream.hpp). Depends only on the handle, never on dense array order (audit P2-J).
+template <typename Tag>
+[[nodiscard]] constexpr std::uint64_t handle_bits(SlotHandle<Tag> id) noexcept {
+    return (static_cast<std::uint64_t>(id.generation) << 32u) | id.index;
+}
+
 /// Biological sex used for demographic pairing, reproduction, and cultural naming pools.
 enum class BiologicalSex : std::uint8_t {
     Female = 0,

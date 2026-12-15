@@ -232,7 +232,8 @@ private:
 ## 8. Simulation Determinism Rules
 
 - **No mutable globals or singletons in `sim_core`.** All simulation state lives inside an explicit `WorldState` / `SimulationEngine` instance so multiple headless worlds can run in tests.
-- **Explicit RNG:** Never call `std::rand()` or create hidden `static thread_local std::mt19937` generators inside simulation logic. Pass a seeded PRNG reference (e.g., `std::mt19937_64& rng`) explicitly.
+- **Keyed, portable RNG (audit B14):** Never call `std::rand()` or create hidden generators inside simulation logic, and never use `std::uniform_*_distribution` / `std::bernoulli_distribution` in `sim_core` (their output differs between standard libraries). Each draw site builds an `RngStream` from `stream_key(seed, tick, handle_bits(id), RngPurpose::...)` (`core/rng_stream.hpp`) and draws through `core/sim_random.hpp` (`uniform_below`, `uniform_unit`, `uniform_range`, `bernoulli`). Key on a handle, never on a dense index. Add a new `RngPurpose` at the end of the enum for each new draw site.
+- **Portable float math:** `sim_core` builds with `-ffp-contract=off` / `/fp:precise`. Do not call libm transcendentals (`exp`, `exp2`, `pow`, `log`, `sin`, ...) in simulation logic; their results differ between platforms. Use a project-owned approximation such as `trait_exp2`.
 - **Fixed Timestep:** Simulation logic always advances by fixed `DELTA_HOURS` ticks, independent of render FPS.
 
 ---

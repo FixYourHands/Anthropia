@@ -194,10 +194,38 @@ static_assert(sizeof(TRAIT_ACTION_WEIGHTS) == 1216,
     return clamp_range(bias, MIN_TRAIT_BIAS, MAX_TRAIT_BIAS);
 }
 
-/// Computes TraitMult(A) = exp2(clamp(bias, -2.0f, 2.0f)), strictly in [0.25f, 4.0f].
-[[nodiscard]] inline float compute_trait_multiplier(
+/// Exact powers of two 2^-2 .. 2^2, indexed by floor(x) - MIN_TRAIT_BIAS.
+inline constexpr std::array<double, 5> EXP2_WHOLE_TABLE{0.25, 0.5, 1.0, 2.0, 4.0};
+
+/// 2^x for x clamped to [MIN_TRAIT_BIAS, MAX_TRAIT_BIAS], without libm (audit P2-L): libm exp2
+/// is not correctly rounded and differs between platforms. With n = floor(x) and f = x - n in
+/// [0, 1), 2^x = 2^n * sqrt(2) * e^t where t = (f - 0.5) ln 2 lies in [-0.35, 0.35]; e^t is the
+/// degree-8 Taylor series (truncation error < 1e-8). Only IEEE double +, * and /, so the result
+/// is identical on every platform once FMA contraction is off (CMakeLists.txt).
+[[nodiscard]] constexpr float trait_exp2(float x) noexcept {
+    constexpr double LN2{0.6931471805599453};
+    constexpr double SQRT2{1.4142135623730951};
+    constexpr std::int32_t TAYLOR_DEGREE{8};
+
+    const float clamped{clamp_range(x, MIN_TRAIT_BIAS, MAX_TRAIT_BIAS)};
+    auto whole{static_cast<std::int32_t>(clamped)}; // truncates toward zero
+    if (static_cast<float>(whole) > clamped) {
+        --whole;
+    }
+    const double t{(static_cast<double>(clamped) - static_cast<double>(whole) - 0.5) * LN2};
+    // Horner form of sum_{k=0..8} t^k / k!: 1 + t(1 + t/2(1 + t/3(...))).
+    double series{1.0};
+    for (std::int32_t k{TAYLOR_DEGREE}; k >= 1; --k) {
+        series = 1.0 + ((t * series) / static_cast<double>(k));
+    }
+    const auto slot{static_cast<std::size_t>(whole - static_cast<std::int32_t>(MIN_TRAIT_BIAS))};
+    return static_cast<float>(EXP2_WHOLE_TABLE[slot] * SQRT2 * series);
+}
+
+/// Computes TraitMult(A) = 2^clamp(bias, -2.0f, 2.0f), in [0.25f, 4.0f], via trait_exp2.
+[[nodiscard]] constexpr float compute_trait_multiplier(
     ActionId action, std::span<const float, TRAIT_COUNT> effective_traits) noexcept {
-    return std::exp2(compute_trait_bias(action, effective_traits));
+    return trait_exp2(compute_trait_bias(action, effective_traits));
 }
 
 /// Computes O(1) AppraisalLens(A) in [0.6f, 1.5f] from the agent's Jungian stack,

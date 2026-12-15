@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "sim_core/core/rng_stream.hpp"
 #include "sim_core/agents/person_storage.hpp"
 #include "engine_test_support.hpp"
 #include "storage_test_access.hpp"
@@ -9,11 +10,10 @@
 #include "sim_core/social/social_graph.hpp"
 #include "sim_core/world/world_grid.hpp"
 
-#include <random>
 #include <vector>
 
 TEST_CASE("BandStorage handles membership, pooled food, leadership election, and splitting") {
-    std::mt19937_64 rng{404u};
+    sim::RngStream rng{404u};
     sim::PersonStorage people{};
     sim::SocialGraph social{};
     sim::NameTable names{};
@@ -110,7 +110,7 @@ TEST_CASE("SimEngine forms Tier 1 Bands automatically from nearby unbanded adult
 }
 
 TEST_CASE("BandStorage camp centroid respects the wrap_x seam (audit P1-C)") {
-    std::mt19937_64 rng{606u};
+    sim::RngStream rng{606u};
     sim::PersonStorage people{};
     sim::SocialGraph social{};
     sim::BandStorage bands{};
@@ -131,7 +131,7 @@ TEST_CASE("BandStorage camp centroid respects the wrap_x seam (audit P1-C)") {
 }
 
 TEST_CASE("BandStorage camp centroid is the floored mean on non-wrapping worlds") {
-    std::mt19937_64 rng{607u};
+    sim::RngStream rng{607u};
     sim::PersonStorage people{};
     sim::SocialGraph social{};
     sim::BandStorage bands{};

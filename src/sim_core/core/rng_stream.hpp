@@ -13,6 +13,26 @@ enum class RngPurpose : std::uint8_t {
     LodDehydrate,
     /// SimEngine's bounded neighbor scans: where in each crowded chunk a scan starts.
     NeighborSample,
+    /// SimEngine::spawn_person, keyed on the engine's spawn serial (audit B14 / P2-K).
+    PersonSpawn,
+    /// A birth's traits, type, sex and names, keyed on the first parent's handle.
+    Offspring,
+    /// Old-age mortality roll, keyed on the person's handle.
+    Mortality,
+    /// SimEngine::populate_wildlife positions, keyed on the engine's spawn serial.
+    WildlifePopulate,
+    /// Direction of an animal's idle wander step, keyed on its handle.
+    WildlifeWander,
+    /// Direction of a SeekShelter wander step, keyed on the person's handle.
+    PersonWander,
+    /// A partnered couple's birth roll, keyed on the first partner's handle.
+    BirthChance,
+    /// Name of a band founded by two unbanded people, keyed on the founder's handle.
+    BandFoundName,
+    /// Name of a band split off a parent band, keyed on the parent band's handle.
+    BandSplitName,
+    /// Name of a settlement founded from a band, keyed on the band's handle.
+    SettlementName,
 };
 
 /// Golden-ratio increment from SplitMix64 (Steele, Lea & Flood 2014).
@@ -41,6 +61,7 @@ inline constexpr std::uint64_t SPLITMIX64_GAMMA{0x9E3779B97F4A7C15ull};
 
 /// Small sequential generator over a stream key: the standard SplitMix64 sequence seeded with
 /// `key`. Value type, no heap, constexpr. Use it when one keyed draw site needs several values.
+/// Bounded integers, floats and Bernoulli trials over it live in core/sim_random.hpp.
 class RngStream final {
 public:
     constexpr explicit RngStream(std::uint64_t key) noexcept : m_state{key} {}
@@ -49,13 +70,6 @@ public:
         const std::uint64_t value{splitmix64(m_state)};
         m_state += SPLITMIX64_GAMMA;
         return value;
-    }
-
-    /// Uniform integer in [0, bound) by 32-bit multiply-shift (bias < bound / 2^32). Returns 0
-    /// when bound is 0. Portable: no std::uniform_int_distribution.
-    [[nodiscard]] constexpr std::uint32_t next_below(std::uint32_t bound) noexcept {
-        const std::uint64_t high{next_u64() >> 32u};
-        return static_cast<std::uint32_t>((high * static_cast<std::uint64_t>(bound)) >> 32u);
     }
 
 private:

@@ -2,6 +2,7 @@
 
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/core/invariant_report.hpp"
+#include "sim_core/core/rng_stream.hpp"
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/sim_command.hpp"
 #include "sim_core/knowledge/knowledge_registry.hpp"
@@ -16,7 +17,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <random>
 #include <span>
 #include <string>
 #include <variant>
@@ -46,10 +46,11 @@ struct NeighborScanStats {
 /// The civic container a person lives in: none, one Band, or one Settlement (never both).
 using Residency = std::variant<std::monostate, BandId, SettlementId>;
 
-/// Top-level headless simulation engine owning all world state and deterministic PRNG.
-/// The engine's generator is private: nothing outside SimEngine may draw from it, because any
-/// outside draw shifts every later draw for every agent. Code outside the engine derives its own
-/// values from sim_core/core/rng_stream.hpp (`stream_key`) instead.
+/// Top-level headless simulation engine owning all world state.
+/// There is no shared sequential generator: every random draw comes from its own keyed stream
+/// (sim_core/core/rng_stream.hpp `stream_key`, distributions in core/sim_random.hpp), so no
+/// draw, inside the engine or out, can shift any other, and the result is the same on every
+/// compiler and standard library (audit B14).
 class SimEngine final {
 public:
     /// Most people one neighbor scan (Rally, Socialize, ShareFood, Teach, band joining, a
@@ -60,8 +61,9 @@ public:
     explicit SimEngine(const SimConfig& config = {});
 
     /// Spawns a person into PersonStorage and registers them in ChunkGrid and SocialGraph.
-    /// Returns an invalid id, without drawing from the PRNG, if the position is outside the
-    /// world (x is wrapped first on wrap_x worlds). Stored positions are always normalized.
+    /// Traits and names draw from stream_key(seed, tick, spawn serial, PersonSpawn); each call
+    /// advances the serial. Returns an invalid id if the position is outside the world (x is
+    /// wrapped first on wrap_x worlds). Stored positions are always normalized.
     [[nodiscard]] PersonId spawn_person(const PersonSpawnDesc& desc);
 
     /// Spawns an offspring from two live parents, inheriting traits, names, Band, and kinship.
@@ -197,8 +199,8 @@ private:
     bool step_person_toward(std::size_t dense_idx, TileCoord target);
     [[nodiscard]] bool has_teachable_peer(std::size_t teacher_idx);
     /// Visits at most NEIGHBOR_SCAN_CAP people in the 3x3 chunk block around pos, own chunk
-    /// first. Each bucket's start is keyed on (seed, tick, sampler) rather than drawn from
-    /// m_rng, so the same sampler gets the same sample for every scan it makes in one tick.
+    /// first. Each bucket's start is keyed on (seed, tick, sampler), so the same sampler gets
+    /// the same sample for every scan it makes in one tick.
     /// visitor(PersonId) returns true to stop. Records the scan in m_scan_stats.
     template <typename Visitor>
     void visit_nearby_people(TileCoord pos, std::uint64_t sampler, Visitor&& visitor);
@@ -214,14 +216,19 @@ private:
     std::optional<KnowledgeDomain> grant_xp_with_memory(
         PersonId pid, KnowledgeDomain domain, float delta_xp, TileCoord pos,
         std::optional<XpFallback> fallback = std::nullopt, const KnowledgeMap* mentor = nullptr);
-    [[nodiscard]] std::optional<TileCoord> random_walkable_step(TileCoord from);
-    /// spawn_person with the trait and name draws taken from rng instead of m_rng.
-    [[nodiscard]] PersonId spawn_person_from(const PersonSpawnDesc& desc, std::mt19937_64& rng);
+    /// One step in a direction drawn from the keyed stream `key`; nullopt if boxed in.
+    [[nodiscard]] std::optional<TileCoord> random_walkable_step(TileCoord from, std::uint64_t key);
+    /// spawn_person with the trait and name draws taken from rng.
+    [[nodiscard]] PersonId spawn_person_from(const PersonSpawnDesc& desc, RngStream& rng);
     void apply_command(CommandRecord& record);
     void apply_spawn_batch(const SpawnBatch& batch, std::uint64_t key, CommandRecord& record);
 
-    std::mt19937_64 m_rng;
+    // No sequential engine PRNG (audit P2-K, batch B14): every draw site makes its own
+    // RngStream from stream_key(m_seed, m_tick, id, purpose), keyed on a handle, never on a
+    // dense index (P2-J). Calls with no handle (spawn_person, populate_wildlife) key on
+    // m_spawn_serial, which counts them and is part of state_hash().
     std::uint64_t m_seed{42u};
+    std::uint64_t m_spawn_serial{0u};
     PersonStorage m_people{};
     WildlifeStorage m_wildlife{};
     ChunkGrid m_chunk_grid;

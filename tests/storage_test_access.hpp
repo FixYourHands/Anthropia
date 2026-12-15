@@ -3,7 +3,7 @@
 #include "sim_core/core/engine_key.hpp"
 #include "sim_core/sim_engine.hpp"
 
-#include <random>
+#include <cstdint>
 
 namespace sim {
 
@@ -25,8 +25,10 @@ struct StorageTestAccess {
     [[nodiscard]] static SettlementStorage& settlements(SimEngine& engine) noexcept {
         return engine.m_settlements;
     }
-    /// A copy of the engine's PRNG, to check that something did not draw from it.
-    [[nodiscard]] static std::mt19937_64 rng(const SimEngine& engine) { return engine.m_rng; }
+    /// The engine's spawn serial, to check that a command did not use spawn_person's stream.
+    [[nodiscard]] static std::uint64_t spawn_serial(const SimEngine& engine) noexcept {
+        return engine.m_spawn_serial;
+    }
 };
 
 } // namespace sim

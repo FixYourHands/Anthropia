@@ -19,10 +19,10 @@ namespace {
 // The soak scenario matches `sim_cli --seed 99 --pop 400 --prey 300 --predators 60
 // --ticks 2000`, so GOLDEN_SOAK_BASIC is also the value given to sim_cli_soak in CMakeLists.txt.
 //
-// Goldens are pinned for libstdc++ only: std::uniform_*_distribution output differs between
-// standard libraries until the project-owned sim_random lands (audit P2-E, batch B14).
-constexpr std::uint64_t GOLDEN_SOAK_BASIC{3433536961450359102ull};
-constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{10366300472321035195ull};
+// Since B14 every draw is keyed and uses sim_random.hpp, and sim_core builds without FP
+// contraction, so the goldens are the same for every compiler and standard library.
+constexpr std::uint64_t GOLDEN_SOAK_BASIC{9011034213851265507ull};
+constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{5182474136382558987ull};
 
 constexpr std::uint64_t SOAK_SEED{99u};
 constexpr std::uint64_t SOAK_TICKS{2000u};
@@ -37,13 +37,7 @@ constexpr sim::SoakScenario SOAK_SCENARIO{400u, 300u, 60u};
 }
 
 void check_golden(std::uint64_t actual, std::uint64_t golden) {
-#if defined(__GLIBCXX__)
     CHECK_MESSAGE(actual == golden, "state_hash=" << actual << " golden=" << golden);
-#else
-    MESSAGE("golden not pinned for this standard library; state_hash=" << actual
-                                                                       << " (see B14)");
-    (void)golden;
-#endif
 }
 
 } // namespace
@@ -72,12 +66,12 @@ TEST_CASE("state_hash matches across engines and step granularity (BasicInstinct
     }
 
     CHECK(mismatches == 0u);
-    // End counts re-baselined in B7b (bounded neighbor scans: own chunk first, at most
-    // NEIGHBOR_SCAN_CAP people sampled per scan, so partner, target and band choices differ).
-    CHECK(single_steps.people().size() == 432u);
-    CHECK(single_steps.wildlife().size() == 92u);
+    // End counts re-baselined in B14 (every random draw now comes from a keyed stream through
+    // sim_random.hpp, and per-id cadences replace dense-index ones, so every draw changed).
+    CHECK(single_steps.people().size() == 427u);
+    CHECK(single_steps.wildlife().size() == 94u);
     CHECK(single_steps.bands().size() == 65u);
-    CHECK(single_steps.settlements().size() == 23u);
+    CHECK(single_steps.settlements().size() == 25u);
     check_golden(single_steps.state_hash(), GOLDEN_SOAK_BASIC);
 }
 
@@ -88,11 +82,11 @@ TEST_CASE("state_hash golden for the ZeroKnowledge soak") {
         engine.step(CHECKPOINT_TICKS * 4u);
         sim_test::check_invariants(engine);
     }
-    // End counts re-baselined in B7b (bounded neighbor scans).
-    CHECK(engine.people().size() == 471u);
-    CHECK(engine.wildlife().size() == 208u);
-    CHECK(engine.bands().size() == 74u);
-    CHECK(engine.settlements().size() == 11u);
+    // End counts re-baselined in B14 (keyed sim_random draws).
+    CHECK(engine.people().size() == 488u);
+    CHECK(engine.wildlife().size() == 168u);
+    CHECK(engine.bands().size() == 77u);
+    CHECK(engine.settlements().size() == 12u);
     check_golden(engine.state_hash(), GOLDEN_SOAK_ZERO_KNOWLEDGE);
 }
 
@@ -353,15 +347,146 @@ TEST_CASE("B11: stale and out-of-world commands are recorded and change nothing"
     CHECK_FALSE(engine.command_log()[3].first_spawned_person.is_valid());
 }
 
-TEST_CASE("B11: a 100k SpawnBatch never draws from the engine PRNG") {
+TEST_CASE("B11: a 100k SpawnBatch never draws from spawn_person's stream") {
     sim::SimEngine engine{sim::SimConfig{}};
-    const std::mt19937_64 rng_before{sim::StorageTestAccess::rng(engine)};
+    const std::uint64_t serial_before{sim::StorageTestAccess::spawn_serial(engine)};
     engine.enqueue(sim::SpawnBatch{100'000u, sim::TileCoord{0, 0}, 0u, sim::SpawnLayout::Scatter});
     engine.enqueue(sim::SpawnPerson{sim::PersonSpawnDesc{{10, 10}}});
     engine.apply_pending_commands();
     CHECK(engine.people().size() == 100'001u);
     CHECK(engine.command_log()[0].spawned_people == 100'000u);
-    const bool rng_untouched{sim::StorageTestAccess::rng(engine) == rng_before};
-    CHECK(rng_untouched);
+    CHECK(sim::StorageTestAccess::spawn_serial(engine) == serial_before);
     sim_test::check_invariants(engine);
+}
+
+namespace {
+
+// Audit B14 / P2-J: per-id outcomes must not depend on dense array order. Both engines spawn
+// the same 2N entities; then A despawns the first N in ascending order and B in descending
+// order. Swap-and-pop leaves the same N survivors, with the same handles, in a different dense
+// order. The survivors are far apart, so nothing they do can affect each other.
+constexpr std::uint32_t ISOLATED_COUNT{9u};
+constexpr std::int32_t ISOLATED_SPACING{80};
+
+[[nodiscard]] sim::TileCoord isolated_tile(std::uint32_t i, std::int32_t offset) {
+    return sim::TileCoord{offset + (static_cast<std::int32_t>(i % 3u) * ISOLATED_SPACING),
+                          offset + (static_cast<std::int32_t>(i / 3u) * ISOLATED_SPACING)};
+}
+
+template <typename Id, typename Spawn, typename Despawn>
+[[nodiscard]] std::vector<Id> spawn_then_thin(Spawn&& spawn, Despawn&& despawn, bool ascending) {
+    std::vector<Id> doomed{};
+    for (std::uint32_t i{0u}; i < ISOLATED_COUNT; ++i) {
+        doomed.push_back(spawn(sim::TileCoord{3 + static_cast<std::int32_t>(i), 3}));
+    }
+    std::vector<Id> kept{};
+    for (std::uint32_t i{0u}; i < ISOLATED_COUNT; ++i) {
+        kept.push_back(spawn(isolated_tile(i, 20)));
+    }
+    for (std::uint32_t k{0u}; k < ISOLATED_COUNT; ++k) {
+        REQUIRE(despawn(doomed[ascending ? k : ISOLATED_COUNT - 1u - k]));
+    }
+    return kept;
+}
+
+} // namespace
+
+TEST_CASE("B14: people's outcomes are keyed on their id, not their dense slot") {
+    sim::SimConfig cfg{};
+    cfg.seed = 1414u;
+    sim::SimEngine ascending{cfg};
+    sim::SimEngine descending{cfg};
+
+    auto spawn_into{[](sim::SimEngine& engine) {
+        return [&engine](sim::TileCoord tile) {
+            return engine.spawn_person(sim::PersonSpawnDesc{
+                tile, sim::CognitiveType::ENFP, sim::BiologicalSex::Female, 30.0f, 0.0f});
+        };
+    }};
+    auto despawn_from{[](sim::SimEngine& engine) {
+        return [&engine](sim::PersonId pid) { return engine.despawn_person(pid); };
+    }};
+    const std::vector<sim::PersonId> ids_a{spawn_then_thin<sim::PersonId>(
+        spawn_into(ascending), despawn_from(ascending), true)};
+    const std::vector<sim::PersonId> ids_b{spawn_then_thin<sim::PersonId>(
+        spawn_into(descending), despawn_from(descending), false)};
+    REQUIRE(ids_a == ids_b);
+
+    bool order_differs{false};
+    for (std::size_t i{0u}; i < ids_a.size(); ++i) {
+        order_differs = order_differs || ascending.people().ids()[i] != descending.people().ids()[i];
+    }
+    REQUIRE(order_differs);
+
+    for (std::uint32_t t{0u}; t < 30u; ++t) {
+        ascending.step(1u);
+        descending.step(1u);
+        for (const sim::PersonId pid : ids_a) {
+            const auto ia{ascending.people().dense_index(pid)};
+            const auto ib{descending.people().dense_index(pid)};
+            REQUIRE(ia.has_value() == ib.has_value());
+            if (!ia.has_value()) {
+                continue;
+            }
+            CHECK(ascending.people().positions()[*ia] == descending.people().positions()[*ib]);
+            CHECK(ascending.people().current_actions()[*ia] ==
+                  descending.people().current_actions()[*ib]);
+            CHECK(ascending.people().health()[*ia] == descending.people().health()[*ib]);
+            // Experiment picks a domain; on the parent commit the pick rotated by dense index.
+            const sim::KnowledgeMap& ka{ascending.people().knowledge()[*ia]};
+            const sim::KnowledgeMap& kb{descending.people().knowledge()[*ib]};
+            for (std::size_t d{0u}; d < sim::KNOWLEDGE_DOMAIN_COUNT; ++d) {
+                const auto domain{static_cast<sim::KnowledgeDomain>(d)};
+                CHECK(ka.xp(domain) == kb.xp(domain));
+            }
+        }
+    }
+}
+
+TEST_CASE("B14: animals' wander is keyed on their id, not their dense slot") {
+    sim::SimConfig cfg{};
+    cfg.seed = 1415u;
+    sim::SimEngine ascending{cfg};
+    sim::SimEngine descending{cfg};
+
+    auto spawn_into{[](sim::SimEngine& engine) {
+        return [&engine](sim::TileCoord tile) {
+            return engine.spawn_wildlife(
+                sim::WildlifeSpawnDesc{tile, sim::WildlifeKind::Prey, 1.0f, 0.1f});
+        };
+    }};
+    auto despawn_from{[](sim::SimEngine& engine) {
+        return [&engine](sim::WildlifeId wid) { return engine.despawn_wildlife(wid); };
+    }};
+    const std::vector<sim::WildlifeId> ids_a{spawn_then_thin<sim::WildlifeId>(
+        spawn_into(ascending), despawn_from(ascending), true)};
+    const std::vector<sim::WildlifeId> ids_b{spawn_then_thin<sim::WildlifeId>(
+        spawn_into(descending), despawn_from(descending), false)};
+    REQUIRE(ids_a == ids_b);
+
+    bool order_differs{false};
+    for (std::size_t i{0u}; i < ids_a.size(); ++i) {
+        order_differs =
+            order_differs || ascending.wildlife().ids()[i] != descending.wildlife().ids()[i];
+    }
+    REQUIRE(order_differs);
+
+    std::uint32_t moves{0u};
+    for (std::uint32_t t{0u}; t < 30u; ++t) {
+        ascending.step(1u);
+        descending.step(1u);
+        for (std::uint32_t k{0u}; k < ISOLATED_COUNT; ++k) {
+            const sim::WildlifeId wid{ids_a[k]};
+            const auto ia{ascending.wildlife().dense_index(wid)};
+            const auto ib{descending.wildlife().dense_index(wid)};
+            REQUIRE(ia.has_value() == ib.has_value());
+            if (!ia.has_value()) {
+                continue;
+            }
+            const sim::TileCoord pos{ascending.wildlife().positions()[*ia]};
+            CHECK(pos == descending.wildlife().positions()[*ib]);
+            moves += pos == isolated_tile(k, 20) ? 0u : 1u;
+        }
+    }
+    CHECK(moves > 0u); // the animals did wander, so the check above compared something
 }

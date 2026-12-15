@@ -1,10 +1,10 @@
 #pragma once
 
+#include "sim_core/core/rng_stream.hpp"
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/world/world_grid.hpp"
 
 #include <cstdint>
-#include <random>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -94,25 +94,25 @@ public:
 
     /// Generates an initial set of NameTokens for a founder/unparented individual.
     [[nodiscard]] NameTokens generate_person_names(BiologicalSex sex, std::uint8_t naming_rule_id,
-                                                   std::mt19937_64& rng);
+                                                   RngStream& rng);
 
     /// Derives offspring NameTokens from two parents following household/cultural rules.
     [[nodiscard]] NameTokens inherit_offspring_names(
         const NameTokens& parent_a, BiologicalSex sex_a, float status_a,
         const NameTokens& parent_b, BiologicalSex sex_b, float status_b,
-        BiologicalSex child_sex, std::uint8_t household_rule_id, std::mt19937_64& rng,
+        BiologicalSex child_sex, std::uint8_t household_rule_id, RngStream& rng,
         std::uint32_t settlement_name_id = EMPTY_TOKEN_ID);
 
     /// Generates an interned Band name ID (e.g., "Stone Band") from a founder's roots.
     [[nodiscard]] std::uint32_t generate_band_name(std::uint32_t founder_family_id,
                                                    std::uint32_t founder_given_id,
-                                                   std::mt19937_64& rng);
+                                                   RngStream& rng);
 
     /// Generates an interned Tier 2 Settlement name ID from geography, biome, and founder roots.
     [[nodiscard]] std::uint32_t generate_settlement_name(std::uint32_t founder_family_id,
                                                          std::uint32_t founder_given_id,
                                                          BiomeType biome, bool near_river,
-                                                         std::mt19937_64& rng);
+                                                         RngStream& rng);
 
     /// Interns a toponymic surname (e.g., "of Riverford") from a Settlement name ID.
     [[nodiscard]] std::uint32_t make_toponymic_surname(std::uint32_t settlement_name_id);
@@ -131,8 +131,8 @@ private:
     };
 
     void seed_default_pools();
-    [[nodiscard]] std::uint32_t pick_given_name(BiologicalSex sex, std::mt19937_64& rng) const;
-    [[nodiscard]] std::uint32_t pick_family_root(std::mt19937_64& rng) const;
+    [[nodiscard]] std::uint32_t pick_given_name(BiologicalSex sex, RngStream& rng) const;
+    [[nodiscard]] std::uint32_t pick_family_root(RngStream& rng) const;
     [[nodiscard]] std::uint32_t make_patronymic(std::uint32_t parent_given_id,
                                                 BiologicalSex child_sex);
 

@@ -11,7 +11,7 @@ Summary of the finalized engineering, game design, and workflow decisions for **
 
 ## 2. Language, Architecture & Rendering Strategy
 - **Language & Build:** Modern **ISO C++20** (`-std=c++20`, strict `-Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion` / `/W4 /WX`) managed with CMake, using `doctest` for headless unit/integration tests and `sim_cli` for soak runs.
-- **Core / Client Split:** Strict separation between pure C++20 **`sim_core`** (headless, zero graphics/UI includes, explicit `std::mt19937_64` determinism) and **`game_client`** (rendering, input, Dear ImGui).
+- **Core / Client Split:** Strict separation between pure C++20 **`sim_core`** (headless, zero graphics/UI includes, keyed `RngStream` draws through `sim_random.hpp`, identical on every compiler and standard library) and **`game_client`** (rendering, input, Dear ImGui).
 - **Renderer Choice & Portability:** Confirmed **Raylib + Dear ImGui** for Phase 0 `game_client/`, wrapped behind a thin `IRenderBackend` boundary so rendering/input stay cleanly portable to SDL3 later without touching `sim_core` or ImGui panels.
 
 ## 3. Player Roles & Initial Mode
@@ -26,7 +26,7 @@ Summary of the finalized engineering, game design, and workflow decisions for **
 - **Hybrid LOD:** Simulate Tier 0 individuals inside the zoomed-in camera focus bubble, and step Tier 1–3 statistical rates (including macro SIR epidemiology and stat rollups) outside focus / at macro zoom.
 - **LOD Determinism Contract (audit P0-1):**
   - The **focus area is a recorded simulation input**, not camera state read during a tick: a set of chunks (wrapping across the x seam) submitted to `sim_core` and recorded with the tick it takes effect, so `sim_cli`, tests and replays reproduce the same LOD transitions without a camera.
-  - **Hydrate and Dehydrate never draw from `SimEngine`'s generator (`m_rng`).** Each draws from its own keyed stream, `stream_key(world_seed, lod_epoch, container_id, RngPurpose::LodHydrate / LodDehydrate)` (`src/sim_core/core/rng_stream.hpp`), so expanding or compressing one container can't shift any other random draw.
+  - **Hydrate and Dehydrate use their own keyed streams.** Since audit B14 `SimEngine` has no shared generator at all: every draw site keys its own stream on a handle. Hydrate and Dehydrate each draw from its own keyed stream, `stream_key(world_seed, lod_epoch, container_id, RngPurpose::LodHydrate / LodDehydrate)` (`src/sim_core/core/rng_stream.hpp`), so expanding or compressing one container can't shift any other random draw.
   - `SimEngine` exposes no generator accessor. Code outside the engine (client Director, tests) uses keyed streams or a local generator.
 - **Dehydrate / Hydrate:** Preserve **Notable Individuals** (leaders, inventors, generals, veterans/outlaws, gang bosses, `Tier 2+` renowned figures—including limb scars/amputations, lifetime stats, and `MilestoneRingBuffer` biographies) and statistical distributions across zoom transitions so history remains consistent.
 - **LOD Identity, Notables & Side-Table Contract (audit P1-1 to P1-7, P1-12):** No code exists yet. Each rule below is binding on the phase that first builds the feature, and each `ACCEPTANCE:` names the doctest that phase must ship.

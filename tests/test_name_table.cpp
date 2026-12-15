@@ -1,9 +1,9 @@
 #include <doctest/doctest.h>
 
+#include "sim_core/core/rng_stream.hpp"
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/social/name_table.hpp"
 
-#include <random>
 #include <string>
 
 TEST_CASE("NameTable interns unique tokens and formats Mononym, TwoPart, and ThreePart") {
@@ -46,7 +46,7 @@ TEST_CASE("NameTable interns unique tokens and formats Mononym, TwoPart, and Thr
 
 TEST_CASE("NameTable offspring inheritance follows Patrilineal, Matrilineal, Patronymic, and Bilateral rules") {
     sim::NameTable names{};
-    std::mt19937_64 rng{123u};
+    sim::RngStream rng{123u};
 
     const sim::NameTokens father{
         names.intern("Tor"), 0u, names.intern("Wolf"), 0u, 0u,
@@ -87,8 +87,8 @@ TEST_CASE("NameTable offspring inheritance follows Patrilineal, Matrilineal, Pat
 TEST_CASE("PersonStorage wires NameTokens deterministically across spawn and offspring") {
     sim::NameTable names_a{};
     sim::NameTable names_b{};
-    std::mt19937_64 rng_a{555u};
-    std::mt19937_64 rng_b{555u};
+    sim::RngStream rng_a{555u};
+    sim::RngStream rng_b{555u};
 
     sim::PersonStorage store_a{};
     sim::PersonStorage store_b{};
@@ -122,8 +122,8 @@ TEST_CASE("PersonStorage wires NameTokens deterministically across spawn and off
 TEST_CASE("NameTable generates deterministic settlement names and Toponymic surnames") {
     sim::NameTable names_a{};
     sim::NameTable names_b{};
-    std::mt19937_64 rng_a{707u};
-    std::mt19937_64 rng_b{707u};
+    sim::RngStream rng_a{707u};
+    sim::RngStream rng_b{707u};
 
     const std::uint32_t fam{names_a.intern("Oak")};
     const std::uint32_t giv{names_a.intern("Kael")};

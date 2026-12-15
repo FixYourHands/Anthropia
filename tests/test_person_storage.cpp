@@ -1,13 +1,13 @@
 #include <doctest/doctest.h>
 
+#include "sim_core/core/rng_stream.hpp"
 #include "sim_core/agents/person_storage.hpp"
 
 #include <array>
-#include <random>
 
 TEST_CASE("PersonStorage spawn is deterministic and keeps traits in [-1, 1]") {
-    std::mt19937_64 rng_a{12345u};
-    std::mt19937_64 rng_b{12345u};
+    sim::RngStream rng_a{12345u};
+    sim::RngStream rng_b{12345u};
 
     sim::PersonStorage store_a{};
     sim::PersonStorage store_b{};
@@ -36,7 +36,7 @@ TEST_CASE("PersonStorage spawn is deterministic and keeps traits in [-1, 1]") {
 }
 
 TEST_CASE("PersonStorage swap-and-pop despawn preserves dense column alignment") {
-    std::mt19937_64 rng{99u};
+    sim::RngStream rng{99u};
     sim::PersonStorage store{};
 
     const sim::PersonId p1{store.spawn({sim::TileCoord{1, 1}, sim::CognitiveType::INTP}, rng)};
@@ -65,7 +65,7 @@ TEST_CASE("PersonStorage swap-and-pop despawn preserves dense column alignment")
 }
 
 TEST_CASE("Inferior Grip hysteresis enters > 0.85 and exits < 0.65") {
-    std::mt19937_64 rng{7u};
+    sim::RngStream rng{7u};
     sim::PersonStorage store{};
     const sim::PersonId id{store.spawn({sim::TileCoord{0, 0}, sim::CognitiveType::INTP}, rng)};
     const std::size_t idx{*store.dense_index(id)};
@@ -90,7 +90,7 @@ TEST_CASE("Inferior Grip hysteresis enters > 0.85 and exits < 0.65") {
 }
 
 TEST_CASE("Threat interrupt breaks action lock, spikes fear separately from stress, and logs memory") {
-    std::mt19937_64 rng{11u};
+    sim::RngStream rng{11u};
     sim::PersonStorage store{};
     const sim::PersonId id{store.spawn({sim::TileCoord{5, 5}, sim::CognitiveType::ISFJ}, rng)};
 
@@ -127,7 +127,7 @@ TEST_CASE("MemoryRingBuffer wraps at 8 entries with newest first") {
 }
 
 TEST_CASE("Crisis reactions diverge by personality traits and explain_decision reports drivers") {
-    std::mt19937_64 rng{55u};
+    sim::RngStream rng{55u};
     sim::PersonStorage store{};
 
     const sim::PersonId brave_defender{
@@ -161,7 +161,7 @@ TEST_CASE("Crisis reactions diverge by personality traits and explain_decision r
 }
 
 TEST_CASE("spawn_offspring blends parents cleanly and falls back safely if parent is stale") {
-    std::mt19937_64 rng{77u};
+    sim::RngStream rng{77u};
     sim::PersonStorage store{};
     const sim::PersonId mom{store.spawn({sim::TileCoord{2, 2}, sim::CognitiveType::INFJ}, rng)};
     const sim::PersonId dad{store.spawn({sim::TileCoord{2, 3}, sim::CognitiveType::ESTP}, rng)};
@@ -176,7 +176,7 @@ TEST_CASE("spawn_offspring blends parents cleanly and falls back safely if paren
 }
 
 TEST_CASE("B5 / P1-J: Socialize needs company and Migrate tracks the missing resource") {
-    std::mt19937_64 rng{5201u};
+    sim::RngStream rng{5201u};
     sim::PersonStorage store{};
     const sim::PersonId pid{
         store.spawn({sim::TileCoord{10, 10}, sim::CognitiveType::ENFJ, sim::BiologicalSex::Female,
@@ -200,7 +200,7 @@ TEST_CASE("B5 / P1-J: Socialize needs company and Migrate tracks the missing res
 }
 
 TEST_CASE("B5 / P1-K: a PathBlocked memory makes the agent drop the blocked action") {
-    std::mt19937_64 rng{5202u};
+    sim::RngStream rng{5202u};
     sim::PersonStorage store{};
     const sim::PersonId pid{
         store.spawn({sim::TileCoord{10, 10}, sim::CognitiveType::ISTJ, sim::BiologicalSex::Male,
@@ -221,7 +221,7 @@ TEST_CASE("B5 / P1-K: a PathBlocked memory makes the agent drop the blocked acti
 }
 
 TEST_CASE("B5: the detour column follows swap-and-pop") {
-    std::mt19937_64 rng{5203u};
+    sim::RngStream rng{5203u};
     sim::PersonStorage store{};
     const sim::PersonId a{store.spawn({sim::TileCoord{1, 1}, sim::CognitiveType::INTP}, rng)};
     const sim::PersonId b{store.spawn({sim::TileCoord{2, 2}, sim::CognitiveType::ESFP}, rng)};

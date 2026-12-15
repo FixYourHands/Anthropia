@@ -38,7 +38,7 @@ Provides a cache-friendly, data-oriented **Two-Layer Hot/Cold Health System** su
 Instead of simulating individual pathogens, diseases map cleanly onto **4 transmission channels**:
 1. **Respiratory / Crowd Contagion** *(e.g., `Cold`, `Influenza`, `Smallpox`, `Pneumonic Plague`)*:
    - Checked at low cadence (e.g., once per game-hour) **only within `32×32` `ChunkGrid` buckets**—never an $O(N^2)$ world scan.
-   - **Linear per chunk (audit P1-6):** No pairwise checks inside a chunk either. One pass counts the chunk's infectious residents per disease, `I_c`; a second pass gives each susceptible resident `p = 1 - (1 - β)^I_c`, with `β` per archetype and adjusted for sanitation. Cost is O(k) for k residents. Draws come from a keyed stream (`RngPurpose::Contagion`), never `m_rng` (`DECISIONS.md` §4, item 7).
+   - **Linear per chunk (audit P1-6):** No pairwise checks inside a chunk either. One pass counts the chunk's infectious residents per disease, `I_c`; a second pass gives each susceptible resident `p = 1 - (1 - β)^I_c`, with `β` per archetype and adjusted for sanitation. Cost is O(k) for k residents. Draws come from a keyed stream (`RngPurpose::Contagion`) keyed on the resident's handle, like every engine draw since audit B14 (`DECISIONS.md` §4, item 7).
 2. **Waterborne / Sanitation** *(e.g., `Dysentery`, `Cholera`)*:
    - Risk scales with Tier 2 `Settlement` population density minus `Hydraulics / Urban Sanitation` level.
 3. **Wound Infection / Sepsis:**

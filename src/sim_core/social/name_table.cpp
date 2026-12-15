@@ -1,5 +1,7 @@
 #include "sim_core/social/name_table.hpp"
 
+#include "sim_core/core/sim_random.hpp"
+
 #include <array>
 #include <cstdio>
 
@@ -161,15 +163,14 @@ NamingRule NameTable::rule(std::uint8_t rule_id) const noexcept {
     return m_rules[rule_id];
 }
 
-std::uint32_t NameTable::pick_given_name(BiologicalSex sex, std::mt19937_64& rng) const {
+std::uint32_t NameTable::pick_given_name(BiologicalSex sex, RngStream& rng) const {
     const auto& pool{sex == BiologicalSex::Female ? m_female_given_ids : m_male_given_ids};
-    std::uniform_int_distribution<std::size_t> dist{0u, pool.size() - 1u};
-    return pool[dist(rng)];
+    return pool[uniform_below(rng, static_cast<std::uint32_t>(pool.size()))];
 }
 
-std::uint32_t NameTable::pick_family_root(std::mt19937_64& rng) const {
-    std::uniform_int_distribution<std::size_t> dist{0u, m_family_root_ids.size() - 1u};
-    return m_family_root_ids[dist(rng)];
+std::uint32_t NameTable::pick_family_root(RngStream& rng) const {
+    return m_family_root_ids[uniform_below(
+        rng, static_cast<std::uint32_t>(m_family_root_ids.size()))];
 }
 
 std::uint32_t NameTable::make_patronymic(std::uint32_t parent_given_id, BiologicalSex child_sex) {
@@ -183,7 +184,7 @@ std::uint32_t NameTable::make_patronymic(std::uint32_t parent_given_id, Biologic
 }
 
 NameTokens NameTable::generate_person_names(BiologicalSex sex, std::uint8_t naming_rule_id,
-                                            std::mt19937_64& rng) {
+                                            RngStream& rng) {
     const std::uint8_t clamped_rule{
         naming_rule_id < m_rules.size() ? naming_rule_id : RULE_MONONYM};
     const NamingRule active_rule{m_rules[clamped_rule]};
@@ -211,7 +212,7 @@ NameTokens NameTable::generate_person_names(BiologicalSex sex, std::uint8_t nami
 NameTokens NameTable::inherit_offspring_names(
     const NameTokens& parent_a, BiologicalSex sex_a, float status_a, const NameTokens& parent_b,
     BiologicalSex sex_b, float status_b, BiologicalSex child_sex, std::uint8_t household_rule_id,
-    std::mt19937_64& rng, std::uint32_t settlement_name_id) {
+    RngStream& rng, std::uint32_t settlement_name_id) {
     const std::uint8_t clamped_rule{
         household_rule_id < m_rules.size() ? household_rule_id : RULE_MONONYM};
     const NamingRule active_rule{m_rules[clamped_rule]};
@@ -320,7 +321,7 @@ NameTokens NameTable::inherit_offspring_names(
 
 std::uint32_t NameTable::generate_band_name(std::uint32_t founder_family_id,
                                             std::uint32_t founder_given_id,
-                                            std::mt19937_64& rng) {
+                                            RngStream& rng) {
     std::string_view root{resolve(founder_family_id)};
     if (root.empty()) {
         root = resolve(founder_given_id);
@@ -329,8 +330,8 @@ std::uint32_t NameTable::generate_band_name(std::uint32_t founder_family_id,
         root = resolve(pick_family_root(rng));
     }
 
-    std::uniform_int_distribution<std::size_t> suf_dist{0u, m_band_suffix_ids.size() - 1u};
-    const std::string_view suffix{resolve(m_band_suffix_ids[suf_dist(rng)])};
+    const std::string_view suffix{resolve(m_band_suffix_ids[uniform_below(
+        rng, static_cast<std::uint32_t>(m_band_suffix_ids.size()))])};
 
     m_compound_scratch.assign(root);
     m_compound_scratch.push_back(' ');
@@ -340,7 +341,7 @@ std::uint32_t NameTable::generate_band_name(std::uint32_t founder_family_id,
 
 std::uint32_t NameTable::generate_settlement_name(std::uint32_t founder_family_id,
                                                   std::uint32_t founder_given_id, BiomeType biome,
-                                                  bool near_river, std::mt19937_64& rng) {
+                                                  bool near_river, RngStream& rng) {
     std::string_view root{};
     if (near_river) {
         root = "River";
@@ -375,8 +376,7 @@ std::uint32_t NameTable::generate_settlement_name(std::uint32_t founder_family_i
     }
 
     // Mix founder clan/given roots ~40% of the time for lineage-flavored place names.
-    std::uniform_int_distribution<std::size_t> mode_dist{0u, 9u};
-    if (mode_dist(rng) < 4u) {
+    if (uniform_below(rng, 10u) < 4u) {
         const std::string_view fam_root{resolve(founder_family_id)};
         const std::string_view given_root{resolve(founder_given_id)};
         if (!fam_root.empty()) {
@@ -386,8 +386,8 @@ std::uint32_t NameTable::generate_settlement_name(std::uint32_t founder_family_i
         }
     }
 
-    std::uniform_int_distribution<std::size_t> suf_dist{0u, m_settlement_suffix_ids.size() - 1u};
-    const std::string_view suffix{resolve(m_settlement_suffix_ids[suf_dist(rng)])};
+    const std::string_view suffix{resolve(m_settlement_suffix_ids[uniform_below(
+        rng, static_cast<std::uint32_t>(m_settlement_suffix_ids.size()))])};
 
     m_compound_scratch.assign(root);
     m_compound_scratch.append(suffix);

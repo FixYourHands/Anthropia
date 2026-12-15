@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "storage_test_access.hpp"
+#include "sim_core/core/rng_stream.hpp"
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/social/name_table.hpp"
 #include "sim_core/social/settlement_storage.hpp"
@@ -8,11 +9,10 @@
 #include "sim_core/world/world_grid.hpp"
 
 #include <algorithm>
-#include <random>
 #include <vector>
 
 TEST_CASE("SettlementStorage manages stockpiles, separate stone/flint, structures, and crops") {
-    std::mt19937_64 rng{909u};
+    sim::RngStream rng{909u};
     sim::PersonStorage people{};
     sim::SocialGraph social{};
     sim::NameTable names{};

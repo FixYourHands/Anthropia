@@ -42,6 +42,13 @@ target_include_directories(sim_core
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 target_compile_features(sim_core PUBLIC cxx_std_20)
+# Cross-platform determinism (audit P2-L / P4-H): no FMA contraction or other value-changing
+# float rewrites. PUBLIC because sim_core headers hold inline float math (trait_exp2).
+if(MSVC)
+    target_compile_options(sim_core PUBLIC /fp:precise)
+else()
+    target_compile_options(sim_core PUBLIC -ffp-contract=off)
+endif()
 target_link_libraries(sim_core PRIVATE sim_strict_warnings)
 
 add_executable(sim_cli
@@ -84,6 +91,7 @@ if(SOCIETY_SIM_BUILD_TESTS)
         tests/test_rng_stream.cpp
         tests/test_settlement_storage.cpp
         tests/test_sim_engine.cpp
+        tests/test_sim_random.cpp
         tests/test_slot_map.cpp
         tests/test_social_graph.cpp
         tests/test_utility_ai.cpp
@@ -102,8 +110,8 @@ if(SOCIETY_SIM_BUILD_TESTS)
 
     # Regression gate (audit B0): fails on any invariant violation or state_hash drift.
     # Keep the golden in sync with GOLDEN_SOAK_BASIC in tests/test_determinism.cpp.
-    # Pinned for libstdc++ (MinGW/GCC); other standard libraries differ until audit B14.
-    set(SOCIETY_SIM_SOAK_GOLDEN_HASH 3433536961450359102)
+    # The same on every compiler and standard library since audit B14 (keyed sim_random draws).
+    set(SOCIETY_SIM_SOAK_GOLDEN_HASH 9011034213851265507)
     # Audit B11 / P1-O: the client must enqueue SimCommands, not call SimEngine's *_mut().
     add_test(NAME client_no_direct_mutation
         COMMAND ${CMAKE_COMMAND} -DCLIENT_SRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src/game_client

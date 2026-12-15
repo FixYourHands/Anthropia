@@ -2,6 +2,7 @@
 
 #include "sim_core/agents/utility_ai_tables.hpp"
 #include "sim_core/core/rng_stream.hpp"
+#include "sim_core/core/sim_random.hpp"
 
 #include <algorithm>
 #include <array>
@@ -32,17 +33,12 @@ constexpr std::int32_t TEACH_RADIUS{3};
 constexpr float MIN_TEACHABLE_XP{15.0f};
 constexpr float GRIEF_ON_PARTNER_DEATH{0.35f};
 constexpr float GRIEF_ON_KIN_DEATH{0.25f};
+constexpr float BIRTH_CHANCE_PER_TICK{0.15f};
 
 [[nodiscard]] constexpr bool is_threat_response(ActionId action) noexcept {
     return action == ActionId::Flee || action == ActionId::Defend ||
            action == ActionId::Attack || action == ActionId::Rally ||
            action == ActionId::ProtectDependant || action == ActionId::SeekShelter;
-}
-
-/// A handle's index and generation packed into one stream-key id.
-template <typename Tag>
-[[nodiscard]] constexpr std::uint64_t handle_bits(SlotHandle<Tag> id) noexcept {
-    return (static_cast<std::uint64_t>(id.generation) << 32u) | id.index;
 }
 
 } // namespace
@@ -58,8 +54,7 @@ void SimEngine::visit_nearby_people(TileCoord pos, std::uint64_t sampler, Visito
 }
 
 SimEngine::SimEngine(const SimConfig& config)
-    : m_rng{config.seed},
-      m_seed{config.seed},
+    : m_seed{config.seed},
       m_chunk_grid{config.world_width_tiles, config.world_height_tiles, config.wrap_x},
       m_wildlife_grid{config.world_width_tiles, config.world_height_tiles, config.wrap_x},
       m_world{config.world_width_tiles, config.world_height_tiles, config.wrap_x},
@@ -77,10 +72,15 @@ SimEngine::SimEngine(const SimConfig& config)
 }
 
 PersonId SimEngine::spawn_person(const PersonSpawnDesc& desc) {
-    return spawn_person_from(desc, m_rng);
+    // A rejected spawn leaves the serial alone, so it changes no later draw (audit P1-11).
+    if (!m_world.normalize_coord(desc.position).has_value()) {
+        return PersonId{};
+    }
+    RngStream rng{stream_key(m_seed, m_tick, m_spawn_serial++, RngPurpose::PersonSpawn)};
+    return spawn_person_from(desc, rng);
 }
 
-PersonId SimEngine::spawn_person_from(const PersonSpawnDesc& desc, std::mt19937_64& rng) {
+PersonId SimEngine::spawn_person_from(const PersonSpawnDesc& desc, RngStream& rng) {
     const auto norm_pos{m_world.normalize_coord(desc.position)};
     if (!norm_pos.has_value()) {
         return PersonId{};
@@ -126,7 +126,8 @@ PersonId SimEngine::spawn_offspring(PersonId parent_a, PersonId parent_b, TileCo
     status_a = resolve_status(parent_a);
     status_b = resolve_status(parent_b);
 
-    const PersonId child{m_people.spawn_offspring(parent_a, parent_b, norm_pos, m_rng,
+    RngStream rng{stream_key(m_seed, m_tick, handle_bits(parent_a), RngPurpose::Offspring)};
+    const PersonId child{m_people.spawn_offspring(parent_a, parent_b, norm_pos, rng,
                                                   &m_name_table, status_a, status_b,
                                                   &m_knowledge_registry, m_knowledge_preset,
                                                   m_tick, settlement_name_id)};
@@ -308,17 +309,19 @@ bool SimEngine::move_wildlife(WildlifeId id, TileCoord to) {
 }
 
 void SimEngine::populate_wildlife(std::size_t prey_count, std::size_t predator_count) {
-    std::uniform_int_distribution<std::int32_t> x_dist{0, m_world.width() - 1};
-    std::uniform_int_distribution<std::int32_t> y_dist{0, m_world.height() - 1};
+    RngStream rng{stream_key(m_seed, m_tick, m_spawn_serial++, RngPurpose::WildlifePopulate)};
+    const auto width{static_cast<std::uint32_t>(m_world.width())};
+    const auto height{static_cast<std::uint32_t>(m_world.height())};
 
-    auto spawn_kind{[this, &x_dist, &y_dist](std::size_t count, WildlifeKind kind,
-                                             float aggression) {
+    auto spawn_kind{[&](std::size_t count, WildlifeKind kind, float aggression) {
         std::size_t spawned{0};
         std::size_t attempts{0};
         const std::size_t max_attempts{count * 16u + 32u};
         while (spawned < count && attempts < max_attempts) {
             ++attempts;
-            const TileCoord candidate{x_dist(m_rng), y_dist(m_rng)};
+            const auto x{static_cast<std::int32_t>(uniform_below(rng, width))};
+            const auto y{static_cast<std::int32_t>(uniform_below(rng, height))};
+            const TileCoord candidate{x, y};
             if (!m_world.is_walkable(candidate)) {
                 continue;
             }
@@ -339,7 +342,7 @@ void SimEngine::step(std::uint64_t ticks) {
         m_world.advance_ecology(m_delta_hours);
         m_wildlife.advance_state(m_delta_hours);
         m_people.advance_needs_and_emotions(m_delta_hours);
-        m_people.advance_aging(m_delta_hours, m_rng);
+        m_people.advance_aging(m_delta_hours, m_seed, m_tick);
 
         step_wildlife();
         // Remove needs, old-age and predator deaths before people sense their neighbors, so no
@@ -368,12 +371,12 @@ void SimEngine::apply_pending_commands() {
 }
 
 void SimEngine::apply_command(CommandRecord& record) {
-    // Each command gets its own keyed stream, so a Director action never shifts m_rng.
+    // Each command gets its own keyed stream, so a Director action never shifts another draw.
     const std::uint64_t key{stream_key(m_seed, record.tick, record.sequence,
                                        RngPurpose::DirectorSpawn)};
     const SimCommand& command{record.command};
     if (const auto* spawn{std::get_if<SpawnPerson>(&command)}; spawn != nullptr) {
-        std::mt19937_64 rng{key};
+        RngStream rng{key};
         record.first_spawned_person = spawn_person_from(spawn->desc, rng);
         record.spawned_people = record.first_spawned_person.is_valid() ? 1u : 0u;
     } else if (const auto* batch{std::get_if<SpawnBatch>(&command)}; batch != nullptr) {
@@ -399,7 +402,7 @@ void SimEngine::apply_spawn_batch(const SpawnBatch& batch, std::uint64_t key,
                                   CommandRecord& record) {
     // Positions and traits use separate streams derived from the command's key.
     RngStream position_rng{key};
-    std::mt19937_64 trait_rng{splitmix64(key)};
+    RngStream trait_rng{splitmix64(key)};
     m_people.reserve(m_people.size() + batch.count);
 
     auto spawn_at{[&](TileCoord tile) {
@@ -439,8 +442,9 @@ void SimEngine::apply_spawn_batch(const SpawnBatch& batch, std::uint64_t key,
     const std::uint64_t max_attempts{(static_cast<std::uint64_t>(batch.count) * 20u) + 64u};
     for (std::uint64_t attempt{0u};
          attempt < max_attempts && record.spawned_people < batch.count; ++attempt) {
-        const TileCoord tile{static_cast<std::int32_t>(position_rng.next_below(width)),
-                             static_cast<std::int32_t>(position_rng.next_below(height))};
+        const auto x{static_cast<std::int32_t>(uniform_below(position_rng, width))};
+        const auto y{static_cast<std::int32_t>(uniform_below(position_rng, height))};
+        const TileCoord tile{x, y};
         if (m_world.is_walkable(tile)) {
             spawn_at(tile);
         }
@@ -501,8 +505,11 @@ void SimEngine::step_wildlife() {
             continue;
         }
 
-        if ((m_tick + i) % 3u == 0u) {
-            if (const auto next{random_walkable_step(pos)}; next.has_value()) {
+        // Cadence and direction keyed on the animal, not its dense slot (audit P2-J).
+        if ((m_tick + wid.index) % 3u == 0u) {
+            const std::uint64_t key{
+                stream_key(m_seed, m_tick, handle_bits(wid), RngPurpose::WildlifeWander)};
+            if (const auto next{random_walkable_step(pos, key)}; next.has_value()) {
                 move_wildlife(wid, *next);
             }
         }
@@ -618,6 +625,11 @@ SimEngine::NearbyWildlife SimEngine::scan_nearby_wildlife(TileCoord pos,
 void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlife& nearby) {
     const PersonId pid{m_people.ids()[dense_idx]};
     const TileCoord pos{m_people.positions()[dense_idx]};
+    // A person acts once per tick, so one wander stream per (tick, person) (audit P2-J/P2-K).
+    auto wander_step{[this, pid, pos]() {
+        return random_walkable_step(
+            pos, stream_key(m_seed, m_tick, handle_bits(pid), RngPurpose::PersonWander));
+    }};
     const ActionId action{m_people.current_actions()[dense_idx]};
 
     auto move_toward_opt{[this, dense_idx](std::optional<TileCoord> target) {
@@ -744,7 +756,7 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
             if (const auto next{m_world.step_away(pos, nearby.predator_pos)}; next.has_value()) {
                 move_person(pid, *next);
             }
-        } else if (const auto next{random_walkable_step(pos)}; next.has_value()) {
+        } else if (const auto next{wander_step()}; next.has_value()) {
             move_person(pid, *next);
         }
         break;
@@ -810,7 +822,7 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
                         ? m_world.find_nearest_water(pos, WIDE_SEARCH_RADIUS)
                         : m_world.find_nearest_flora(pos, WIDE_SEARCH_RADIUS)};
         if (!move_toward_opt(target)) {
-            if (const auto next{random_walkable_step(pos)}; next.has_value()) {
+            if (const auto next{wander_step()}; next.has_value()) {
                 move_person(pid, *next);
             }
         }
@@ -874,8 +886,8 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
         if (const SettlementData* s{m_settlements.try_get(sid)};
             s != nullptr && m_world.chebyshev_distance(pos, s->center_pos) > 2) {
             (void)move_toward_opt(s->center_pos);
-        } else if ((m_tick + dense_idx) % 4u == 0u) {
-            if (const auto next{random_walkable_step(pos)}; next.has_value()) {
+        } else if ((m_tick + pid.index) % 4u == 0u) {
+            if (const auto next{wander_step()}; next.has_value()) {
                 move_person(pid, *next);
             }
         }
@@ -1008,7 +1020,8 @@ void SimEngine::perform_experiment(std::size_t dense_idx) {
     // Prefer newly unlocked domains over already-mastered starter skills.
     KnowledgeDomain chosen{eligible[m_tick % eligible_count]};
     for (std::size_t k{0u}; k < eligible_count; ++k) {
-        const KnowledgeDomain cand{eligible[(m_tick + dense_idx + k) % eligible_count]};
+        // Rotation keyed on the person's slot, not dense order (audit P2-J).
+        const KnowledgeDomain cand{eligible[(m_tick + pid.index + k) % eligible_count]};
         if (kmap.xp(cand) < KNOWLEDGE_LV1_XP) {
             chosen = cand;
             break;
@@ -1145,8 +1158,10 @@ void SimEngine::step_social_and_bands() {
             (void)transfer_residency(pid, target_band);
         } else if (unbanded_peer.is_valid()) {
             const NameTokens founder_names{m_people.name_tokens(i)};
+            RngStream name_rng{
+                stream_key(m_seed, m_tick, handle_bits(pid), RngPurpose::BandFoundName)};
             const std::uint32_t band_name{m_name_table.generate_band_name(
-                founder_names.family_name_id, founder_names.given_name_id, m_rng)};
+                founder_names.family_name_id, founder_names.given_name_id, name_rng)};
             const BandId created{m_bands.create_band(band_name, pos, m_tick, m_next_band_color++)};
             // The peer may be a Settlement resident (only band_ids is checked above), so it
             // must leave its residents list too (audit P1-9).
@@ -1190,8 +1205,10 @@ void SimEngine::step_social_and_bands() {
                 lead_idx.has_value()) {
                 split_names = m_people.name_tokens(*lead_idx);
             }
+            RngStream name_rng{
+                stream_key(m_seed, m_tick, handle_bits(bid), RngPurpose::BandSplitName)};
             const std::uint32_t child_name{m_name_table.generate_band_name(
-                split_names.family_name_id, split_names.given_name_id, m_rng)};
+                split_names.family_name_id, split_names.given_name_id, name_rng)};
             const BandId child_band{m_bands.split_band(EngineKey{}, bid, child_name, new_camp,
                                                        m_tick, m_next_band_color++, m_people,
                                                        m_social_graph, m_world)};
@@ -1209,7 +1226,6 @@ void SimEngine::step_social_and_bands() {
 
     // 3. Compatible partnered couples reproduce deterministically when healthy & nearby.
     m_scratch_birth_pairs.clear();
-    std::bernoulli_distribution birth_chance{0.15};
     for (std::size_t i{0u}; i < m_people.size(); ++i) {
         const PersonId a{m_people.ids()[i]};
         const KinshipRecord* kin{m_social_graph.kinship(a)};
@@ -1224,9 +1240,12 @@ void SimEngine::step_social_and_bands() {
         if (!b_idx.has_value()) {
             continue;
         }
-        if (m_world.chebyshev_distance(m_people.positions()[i], m_people.positions()[*b_idx]) <=
-                4 &&
-            birth_chance(m_rng)) {
+        if (m_world.chebyshev_distance(m_people.positions()[i], m_people.positions()[*b_idx]) >
+            4) {
+            continue;
+        }
+        RngStream roll{stream_key(m_seed, m_tick, handle_bits(a), RngPurpose::BirthChance)};
+        if (bernoulli(roll, BIRTH_CHANCE_PER_TICK)) {
             m_scratch_birth_pairs.emplace_back(a, b);
         }
     }
@@ -1309,9 +1328,11 @@ bool SimEngine::try_found_settlement_from_band(BandId band_id) {
     }
 
     const bool near_river{m_world.find_nearest_water(*site, 4).has_value()};
+    RngStream name_rng{
+        stream_key(m_seed, m_tick, handle_bits(band_id), RngPurpose::SettlementName)};
     const std::uint32_t settlement_name{m_name_table.generate_settlement_name(
         founder_names.family_name_id, founder_names.given_name_id, m_world.biome(*site),
-        near_river, m_rng)};
+        near_river, name_rng)};
 
     const SettlementId sid{m_settlements.create_settlement(
         settlement_name, *site, m_tick, m_next_settlement_color++)};
@@ -1613,12 +1634,12 @@ void SimEngine::perform_settlement_build(std::size_t dense_idx) {
     grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction, 0.30f * m_delta_hours, pos);
 }
 
-std::optional<TileCoord> SimEngine::random_walkable_step(TileCoord from) {
+std::optional<TileCoord> SimEngine::random_walkable_step(TileCoord from, std::uint64_t key) {
     static constexpr std::array<TileCoord, 8> OFFSETS{{
         {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
     }};
-    std::uniform_int_distribution<std::size_t> dir_dist{0u, OFFSETS.size() - 1u};
-    const std::size_t start{dir_dist(m_rng)};
+    RngStream rng{key};
+    const std::size_t start{uniform_below(rng, static_cast<std::uint32_t>(OFFSETS.size()))};
     for (std::size_t k{0}; k < OFFSETS.size(); ++k) {
         const TileCoord off{OFFSETS[(start + k) % OFFSETS.size()]};
         const auto norm{m_world.normalize_coord(TileCoord{from.x + off.x, from.y + off.y})};

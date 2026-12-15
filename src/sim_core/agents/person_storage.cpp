@@ -1,5 +1,7 @@
 #include "sim_core/agents/person_storage.hpp"
 
+#include "sim_core/core/sim_random.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -102,14 +104,13 @@ PersonId PersonStorage::push_person(TileCoord pos, CognitiveType type, Biologica
     return id;
 }
 
-PersonId PersonStorage::spawn(const PersonSpawnDesc& desc, std::mt19937_64& rng,
+PersonId PersonStorage::spawn(const PersonSpawnDesc& desc, RngStream& rng,
                               NameTable* name_table, const KnowledgeRegistry* knowledge_reg,
                               KnowledgePreset knowledge_preset, std::uint64_t entry_tick) {
     auto traits{compute_base_traits(desc.cognitive_type)};
     if (desc.trait_jitter > 0.0f) {
-        std::uniform_real_distribution<float> jitter_dist{-desc.trait_jitter, desc.trait_jitter};
         for (float& trait : traits) {
-            trait = clamp_trait(trait + jitter_dist(rng));
+            trait = clamp_trait(trait + uniform_range(rng, -desc.trait_jitter, desc.trait_jitter));
         }
     }
 
@@ -130,7 +131,7 @@ PersonId PersonStorage::spawn(const PersonSpawnDesc& desc, std::mt19937_64& rng,
 }
 
 PersonId PersonStorage::spawn_offspring(PersonId parent_a, PersonId parent_b, TileCoord pos,
-                                        std::mt19937_64& rng, NameTable* name_table,
+                                        RngStream& rng, NameTable* name_table,
                                         float status_a, float status_b,
                                         const KnowledgeRegistry* knowledge_reg,
                                         KnowledgePreset knowledge_preset,
@@ -139,12 +140,13 @@ PersonId PersonStorage::spawn_offspring(PersonId parent_a, PersonId parent_b, Ti
     const auto idx_a{dense_index(parent_a)};
     const auto idx_b{dense_index(parent_b)};
     if (!idx_a.has_value() || !idx_b.has_value()) {
-        std::uniform_int_distribution<int> type_dist{0, static_cast<int>(COGNITIVE_TYPE_COUNT) - 1};
-        std::uniform_int_distribution<int> sex_dist{0, 1};
+        const auto type{static_cast<CognitiveType>(
+            uniform_below(rng, static_cast<std::uint32_t>(COGNITIVE_TYPE_COUNT)))};
+        const auto sex{static_cast<BiologicalSex>(uniform_below(rng, 2u))};
         const PersonSpawnDesc fallback{
             pos,
-            static_cast<CognitiveType>(type_dist(rng)),
-            static_cast<BiologicalSex>(sex_dist(rng)),
+            type,
+            sex,
             0.0f,
             DEFAULT_TRAIT_JITTER
         };
@@ -153,12 +155,10 @@ PersonId PersonStorage::spawn_offspring(PersonId parent_a, PersonId parent_b, Ti
 
     const CognitiveAxes axes_a{cognitive_axes(m_cognitive_types[*idx_a])};
     const CognitiveAxes axes_b{cognitive_axes(m_cognitive_types[*idx_b])};
-    std::bernoulli_distribution pick_a{0.5};
-    std::bernoulli_distribution mutate{0.10};
-
+    constexpr float AXIS_MUTATION_CHANCE{0.10f};
     auto blend_axis{[&](bool a, bool b) -> bool {
-        const bool inherited{pick_a(rng) ? a : b};
-        return mutate(rng) ? !inherited : inherited;
+        const bool inherited{bernoulli(rng, 0.5f) ? a : b};
+        return bernoulli(rng, AXIS_MUTATION_CHANCE) ? !inherited : inherited;
     }};
 
     const CognitiveAxes child_axes{
@@ -170,16 +170,15 @@ PersonId PersonStorage::spawn_offspring(PersonId parent_a, PersonId parent_b, Ti
     const CognitiveType child_type{cognitive_type_from_axes(child_axes)};
     const auto stack_traits{compute_base_traits(child_type)};
 
-    std::uniform_real_distribution<float> jitter_dist{-DEFAULT_TRAIT_JITTER, DEFAULT_TRAIT_JITTER};
     std::array<float, TRAIT_COUNT> child_traits{};
     for (std::size_t t{0}; t < TRAIT_COUNT; ++t) {
         const float parent_avg{0.5f * (m_traits[t][*idx_a] + m_traits[t][*idx_b])};
-        const float blended{(0.5f * parent_avg) + (0.5f * stack_traits[t]) + jitter_dist(rng)};
+        const float blended{(0.5f * parent_avg) + (0.5f * stack_traits[t]) +
+                            uniform_range(rng, -DEFAULT_TRAIT_JITTER, DEFAULT_TRAIT_JITTER)};
         child_traits[t] = clamp_trait(blended);
     }
 
-    std::uniform_int_distribution<int> sex_dist{0, 1};
-    const BiologicalSex sex{static_cast<BiologicalSex>(sex_dist(rng))};
+    const auto sex{static_cast<BiologicalSex>(uniform_below(rng, 2u))};
 
     NameTokens child_names{};
     const std::uint8_t household_rule{
@@ -368,12 +367,12 @@ void PersonStorage::advance_needs_and_emotions(float delta_hours) noexcept {
     }
 }
 
-void PersonStorage::advance_aging(float delta_hours, std::mt19937_64& rng) noexcept {
+void PersonStorage::advance_aging(float delta_hours, std::uint64_t seed,
+                                  std::uint64_t tick) noexcept {
     if (delta_hours <= 0.0f) {
         return;
     }
     const float delta_years{delta_hours / HOURS_PER_YEAR};
-    std::uniform_real_distribution<float> unit_dist{0.0f, 1.0f};
 
     const std::size_t count{m_ids.size()};
     for (std::size_t i{0u}; i < count; ++i) {
@@ -390,7 +389,9 @@ void PersonStorage::advance_aging(float delta_hours, std::mt19937_64& rng) noexc
             m_health[i] = clamp_unit(m_health[i] - senescence_drain);
             const float annual_mortality{over_ratio * over_ratio * 0.35f};
             const float step_mortality{clamp_unit(annual_mortality * delta_years)};
-            if (unit_dist(rng) < step_mortality) {
+            // Keyed on the person, so the roll doesn't depend on dense order (audit P2-J).
+            RngStream roll{stream_key(seed, tick, handle_bits(m_ids[i]), RngPurpose::Mortality)};
+            if (bernoulli(roll, step_mortality)) {
                 m_health[i] = 0.0f;
             }
         }
