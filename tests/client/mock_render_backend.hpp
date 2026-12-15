@@ -8,8 +8,9 @@
 
 namespace sim::client::test {
 
-/// Headless IRenderBackend that draws nothing and counts render-target work. Its view covers
-/// the whole world, so every chunk counts as visible.
+/// Headless IRenderBackend that draws nothing and counts render-target work. By default its
+/// view covers the whole world, so every chunk counts as visible; follow_camera(true) switches
+/// to Raylib's Camera2D mapping (no rotation), so the view moves with the camera.
 class MockRenderBackend final : public IRenderBackend {
 public:
     static constexpr float VIEW_EXTENT{1.0e7f};
@@ -18,7 +19,10 @@ public:
 
     [[nodiscard]] std::size_t bakes() const noexcept { return m_bakes; }
     [[nodiscard]] std::size_t live_targets() const noexcept { return m_live_targets; }
+    [[nodiscard]] std::size_t peak_live_targets() const noexcept { return m_peak_live_targets; }
+    [[nodiscard]] std::size_t targets_created() const noexcept { return m_targets_created; }
     void reset_counters() noexcept { m_bakes = 0u; }
+    void follow_camera(bool enabled) noexcept { m_follow_camera = enabled; }
 
     [[nodiscard]] bool initialize(const WindowConfig& /*config*/) override { return true; }
     void shutdown() override {}
@@ -44,9 +48,14 @@ public:
     void end_imgui() override {}
     void end_frame() override {}
 
-    /// Maps the screen corners far outside any world, so the whole map is in view.
+    /// Without follow_camera, maps the screen corners far outside any world, so the whole map
+    /// is in view.
     [[nodiscard]] Vec2f screen_to_world(Vec2f screen_pos,
-                                        const Camera2DState& /*camera*/) const override {
+                                        const Camera2DState& camera) const override {
+        if (m_follow_camera) {
+            return Vec2f{camera.target.x + ((screen_pos.x - camera.offset.x) / camera.zoom),
+                         camera.target.y + ((screen_pos.y - camera.offset.y) / camera.zoom)};
+        }
         return Vec2f{screen_pos.x <= 0.0f ? -VIEW_EXTENT : VIEW_EXTENT,
                      screen_pos.y <= 0.0f ? -VIEW_EXTENT : VIEW_EXTENT};
     }
@@ -77,6 +86,10 @@ public:
     [[nodiscard]] RenderTargetHandle create_render_target(std::int32_t /*width*/,
                                                           std::int32_t /*height*/) override {
         ++m_live_targets;
+        ++m_targets_created;
+        if (m_live_targets > m_peak_live_targets) {
+            m_peak_live_targets = m_live_targets;
+        }
         return RenderTargetHandle{++m_next_id};
     }
     void destroy_render_target(RenderTargetHandle target) override {
@@ -106,6 +119,9 @@ private:
     std::uint32_t m_next_id{0u};
     std::size_t m_bakes{0u};
     std::size_t m_live_targets{0u};
+    std::size_t m_peak_live_targets{0u};
+    std::size_t m_targets_created{0u};
+    bool m_follow_camera{false};
 };
 
 } // namespace sim::client::test

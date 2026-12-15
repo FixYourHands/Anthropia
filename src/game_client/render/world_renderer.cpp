@@ -348,13 +348,7 @@ void WorldRenderer::invalidate_cache() noexcept {
 }
 
 void WorldRenderer::destroy_resources(IRenderBackend& backend) {
-    for (ChunkTextureCache& c : m_chunk_textures) {
-        if (c.rt.is_valid()) {
-            backend.destroy_render_target(c.rt);
-            c.rt = RenderTargetHandle{};
-        }
-        c.dirty = true;
-    }
+    destroy_all_targets(backend);
     m_chunk_textures.clear();
     m_chunk_sync.clear();
     m_tile_cache.clear();
@@ -386,12 +380,7 @@ void WorldRenderer::ensure_cache_size(IRenderBackend& backend, const WorldGrid& 
     }
 
     if (m_chunk_textures.size() != chunk_total) {
-        for (ChunkTextureCache& c : m_chunk_textures) {
-            if (c.rt.is_valid()) {
-                backend.destroy_render_target(c.rt);
-                c.rt = RenderTargetHandle{};
-            }
-        }
+        destroy_all_targets(backend);
         m_chunk_textures.assign(chunk_total, ChunkTextureCache{});
     } else {
         for (ChunkTextureCache& c : m_chunk_textures) {
@@ -580,16 +569,8 @@ void WorldRenderer::bake_chunk_texture(IRenderBackend& backend, const WorldGrid&
     const std::int32_t tex_h{static_cast<std::int32_t>(std::ceil(aabb.h))};
     cache.world_origin = Vec2f{aabb.x, aabb.y};
 
-    if (!cache.rt.is_valid() || cache.tex_width != tex_w || cache.tex_height != tex_h) {
-        if (cache.rt.is_valid()) {
-            backend.destroy_render_target(cache.rt);
-        }
-        cache.rt = backend.create_render_target(tex_w, tex_h);
-        cache.tex_width = tex_w;
-        cache.tex_height = tex_h;
-    }
-    if (!cache.rt.is_valid()) {
-        return;
+    if (!acquire_chunk_target(backend, c_idx, tex_w, tex_h)) {
+        return; // over budget with every target in view: the chunk keeps its flat fallback
     }
 
     const std::int32_t chunk_sz{WorldGrid::CHUNK_SIZE};
@@ -665,9 +646,146 @@ void WorldRenderer::bake_chunk_texture(IRenderBackend& backend, const WorldGrid&
     cache.dirty = false;
 }
 
+void WorldRenderer::destroy_all_targets(IRenderBackend& backend) {
+    for (const std::size_t c_idx : m_resident_chunks) {
+        ChunkTextureCache& cache{m_chunk_textures[c_idx]};
+        backend.destroy_render_target(cache.rt);
+        cache.rt = RenderTargetHandle{};
+        cache.dirty = true;
+    }
+    for (const PooledTarget& pooled : m_target_pool) {
+        backend.destroy_render_target(pooled.rt);
+    }
+    m_resident_chunks.clear();
+    m_target_pool.clear();
+    m_live_targets = 0u;
+}
+
+void WorldRenderer::release_chunk_target(std::size_t resident_pos) {
+    const std::size_t c_idx{m_resident_chunks[resident_pos]};
+    ChunkTextureCache& cache{m_chunk_textures[c_idx]};
+    m_target_pool.push_back(PooledTarget{cache.rt, cache.tex_width, cache.tex_height});
+    cache.rt = RenderTargetHandle{};
+    cache.dirty = true;
+    m_resident_chunks[resident_pos] = m_resident_chunks.back();
+    m_resident_chunks.pop_back();
+}
+
+void WorldRenderer::release_idle_targets(IRenderBackend& backend) {
+    std::size_t pos{0u};
+    while (pos < m_resident_chunks.size()) {
+        const ChunkTextureCache& cache{m_chunk_textures[m_resident_chunks[pos]]};
+        if (m_frame - cache.last_visible_frame > IDLE_RELEASE_FRAMES) {
+            release_chunk_target(pos); // swap-and-pop: re-check the same position
+        } else {
+            ++pos;
+        }
+    }
+    while (m_target_pool.size() > MAX_POOLED_TARGETS) {
+        backend.destroy_render_target(m_target_pool.back().rt);
+        m_target_pool.pop_back();
+        --m_live_targets;
+    }
+}
+
+bool WorldRenderer::steal_lru_target(IRenderBackend& backend, std::size_t c_idx,
+                                     std::int32_t tex_w, std::int32_t tex_h) {
+    // Least recently visible resident that is out of view this frame; ties go to the lowest
+    // resident position, so the choice is stable for a given camera path.
+    std::size_t victim_pos{m_resident_chunks.size()};
+    std::uint64_t oldest{m_frame};
+    for (std::size_t pos{0u}; pos < m_resident_chunks.size(); ++pos) {
+        const std::uint64_t seen{m_chunk_textures[m_resident_chunks[pos]].last_visible_frame};
+        if (seen < oldest) {
+            oldest = seen;
+            victim_pos = pos;
+        }
+    }
+    if (victim_pos == m_resident_chunks.size()) {
+        return false;
+    }
+    release_chunk_target(victim_pos);
+    PooledTarget stolen{m_target_pool.back()};
+    m_target_pool.pop_back();
+    if (stolen.tex_width != tex_w || stolen.tex_height != tex_h) {
+        backend.destroy_render_target(stolen.rt);
+        stolen = PooledTarget{backend.create_render_target(tex_w, tex_h), tex_w, tex_h};
+        if (!stolen.rt.is_valid()) {
+            --m_live_targets;
+            return false;
+        }
+    }
+    ChunkTextureCache& cache{m_chunk_textures[c_idx]};
+    cache.rt = stolen.rt;
+    cache.tex_width = tex_w;
+    cache.tex_height = tex_h;
+    m_resident_chunks.push_back(c_idx);
+    return true;
+}
+
+bool WorldRenderer::acquire_chunk_target(IRenderBackend& backend, std::size_t c_idx,
+                                         std::int32_t tex_w, std::int32_t tex_h) {
+    ChunkTextureCache& cache{m_chunk_textures[c_idx]};
+    if (cache.rt.is_valid()) {
+        if (cache.tex_width == tex_w && cache.tex_height == tex_h) {
+            return true;
+        }
+        const auto it{std::find(m_resident_chunks.begin(), m_resident_chunks.end(), c_idx)};
+        release_chunk_target(static_cast<std::size_t>(it - m_resident_chunks.begin()));
+    }
+
+    for (std::size_t i{0u}; i < m_target_pool.size(); ++i) {
+        if (m_target_pool[i].tex_width == tex_w && m_target_pool[i].tex_height == tex_h) {
+            cache.rt = m_target_pool[i].rt;
+            cache.tex_width = tex_w;
+            cache.tex_height = tex_h;
+            m_target_pool[i] = m_target_pool.back();
+            m_target_pool.pop_back();
+            m_resident_chunks.push_back(c_idx);
+            return true;
+        }
+    }
+
+    if (m_live_targets >= MAX_LIVE_CHUNK_TARGETS && !m_target_pool.empty()) {
+        // Only wrong-sized spares left: trade one for a target of the size needed.
+        backend.destroy_render_target(m_target_pool.back().rt);
+        m_target_pool.pop_back();
+        --m_live_targets;
+    }
+    if (m_live_targets >= MAX_LIVE_CHUNK_TARGETS) {
+        return steal_lru_target(backend, c_idx, tex_w, tex_h);
+    }
+
+    cache.rt = backend.create_render_target(tex_w, tex_h);
+    if (!cache.rt.is_valid()) {
+        return false;
+    }
+    cache.tex_width = tex_w;
+    cache.tex_height = tex_h;
+    ++m_live_targets;
+    m_resident_chunks.push_back(c_idx);
+    return true;
+}
+
+void WorldRenderer::mark_visible_chunks(const WorldGrid& world, const Rectf& world_bounds) {
+    const std::int32_t chunks_x{world.chunks_x()};
+    const std::int32_t chunks_y{world.chunks_y()};
+    for (std::int32_t cy{0}; cy < chunks_y; ++cy) {
+        for (std::int32_t cx{0}; cx < chunks_x; ++cx) {
+            if (rect_intersects(compute_chunk_world_aabb(world, cx, cy), world_bounds)) {
+                const std::size_t c_idx{
+                    static_cast<std::size_t>(cy) * static_cast<std::size_t>(chunks_x) +
+                    static_cast<std::size_t>(cx)};
+                m_chunk_textures[c_idx].last_visible_frame = m_frame;
+            }
+        }
+    }
+}
+
 void WorldRenderer::prepare_frame(IRenderBackend& backend, const WorldGrid& world,
                                   const IsoCamera& camera, MapMode map_mode) {
     ensure_cache_size(backend, world);
+    ++m_frame;
 
     // Settle the bake mode first: sync_changed_chunks decides from it whether a flora change
     // needs a rebake.
@@ -682,10 +800,14 @@ void WorldRenderer::prepare_frame(IRenderBackend& backend, const WorldGrid& worl
     sync_changed_chunks(world);
 
     if (camera.zoom_tier() == SemanticZoomTier::Macro) {
+        release_idle_targets(backend); // Macro draws flat chunks; textures age out
         return;
     }
 
     const Rectf world_bounds{compute_world_view_bounds(backend, camera.state())};
+    mark_visible_chunks(world, world_bounds);
+    release_idle_targets(backend);
+
     const std::int32_t chunks_x{world.chunks_x()};
     const std::int32_t chunks_y{world.chunks_y()};
     std::size_t bakes{0u};
@@ -695,10 +817,8 @@ void WorldRenderer::prepare_frame(IRenderBackend& backend, const WorldGrid& worl
             const std::size_t c_idx{
                 static_cast<std::size_t>(cy) * static_cast<std::size_t>(chunks_x) +
                 static_cast<std::size_t>(cx)};
-            if (!m_chunk_textures[c_idx].dirty) {
-                continue;
-            }
-            if (!rect_intersects(compute_chunk_world_aabb(world, cx, cy), world_bounds)) {
+            const ChunkTextureCache& cache{m_chunk_textures[c_idx]};
+            if (!cache.dirty || cache.last_visible_frame != m_frame) {
                 continue;
             }
             bake_chunk_texture(backend, world, cx, cy, target_bake_mode);

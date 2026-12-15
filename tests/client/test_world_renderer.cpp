@@ -6,9 +6,11 @@
 #include <doctest/doctest.h>
 
 #include <cstddef>
+#include <cstdint>
 
 namespace {
 
+using sim::client::InputState;
 using sim::client::IsoCamera;
 using sim::client::MapMode;
 using sim::client::WorldRenderer;
@@ -23,6 +25,39 @@ std::size_t bakes_in_frame(WorldRenderer& renderer, MockRenderBackend& backend,
     backend.reset_counters();
     renderer.prepare_frame(backend, world, camera, mode);
     return backend.bakes();
+}
+
+/// Runs one prepare_frame through a camera-following mock view.
+std::size_t bakes_at(WorldRenderer& renderer, MockRenderBackend& backend,
+                     const sim::WorldGrid& world, const IsoCamera& camera) {
+    backend.reset_counters();
+    renderer.prepare_frame(backend, world, camera, MapMode::Terrain);
+    return backend.bakes();
+}
+
+/// Zooms out by whole wheel notches around the screen centre (2.35 / 1.15^n).
+void zoom_out(IsoCamera& camera, const MockRenderBackend& backend, int notches) {
+    InputState input{};
+    input.mouse_screen = sim::client::Vec2f{MockRenderBackend::SCREEN_W * 0.5f,
+                                            MockRenderBackend::SCREEN_H * 0.5f};
+    input.wheel_move = -1.0f;
+    for (int i{0}; i < notches; ++i) {
+        camera.update(backend, input, 0.0f);
+    }
+}
+
+void look_at(IsoCamera& camera, sim::TileCoord tile) {
+    camera.center_on_tile(tile, MockRenderBackend::SCREEN_W, MockRenderBackend::SCREEN_H);
+}
+
+/// Runs frames until the view is fully baked (a frame bakes nothing), at most 64 frames.
+void settle(WorldRenderer& renderer, MockRenderBackend& backend, const sim::WorldGrid& world,
+            const IsoCamera& camera) {
+    for (int frame{0}; frame < 64; ++frame) {
+        if (bakes_at(renderer, backend, world, camera) == 0u) {
+            return;
+        }
+    }
 }
 
 } // namespace
@@ -109,4 +144,104 @@ TEST_CASE("Painting a chunk-edge tile rebakes the neighbouring chunk too") {
     CHECK(bakes_in_frame(cyl_renderer, backend, cyl, MapMode::Terrain) == 2u);
     renderer.destroy_resources(backend);
     cyl_renderer.destroy_resources(backend);
+}
+
+TEST_CASE("A full camera sweep of a 1024x512 world keeps live chunk textures within budget") {
+    const sim::WorldGrid world{1024, 512, false};
+    MockRenderBackend backend{};
+    backend.follow_camera(true);
+    WorldRenderer renderer{};
+    IsoCamera camera{};
+    zoom_out(camera, backend, 6); // about 1.02, the zoom Pass 3 measured at
+
+    // Serpentine over every tile row and column in 32-tile steps.
+    for (std::int32_t y{0}; y < world.height(); y += 32) {
+        for (std::int32_t x{0}; x < world.width(); x += 32) {
+            look_at(camera, sim::TileCoord{x, y});
+            settle(renderer, backend, world, camera);
+            REQUIRE(backend.live_targets() <= WorldRenderer::MAX_LIVE_CHUNK_TARGETS);
+        }
+    }
+    CHECK(backend.peak_live_targets() <= WorldRenderer::MAX_LIVE_CHUNK_TARGETS);
+    CHECK(backend.live_targets() <= WorldRenderer::MAX_LIVE_CHUNK_TARGETS);
+    renderer.destroy_resources(backend);
+    CHECK(backend.live_targets() == 0u);
+}
+
+TEST_CASE("Re-entering an evicted chunk rebakes it; a short absence does not") {
+    const sim::WorldGrid world{1024, 512, false};
+    MockRenderBackend backend{};
+    backend.follow_camera(true);
+    WorldRenderer renderer{};
+    IsoCamera camera{};
+    const sim::TileCoord home{16, 16};
+    const sim::TileCoord away{1000, 490};
+
+    look_at(camera, home);
+    settle(renderer, backend, world, camera);
+    REQUIRE(bakes_at(renderer, backend, world, camera) == 0u);
+
+    // A brief look away keeps the home chunks' textures.
+    look_at(camera, away);
+    settle(renderer, backend, world, camera);
+    look_at(camera, home);
+    CHECK(bakes_at(renderer, backend, world, camera) == 0u);
+
+    // Staying away past the idle window evicts them; coming back rebakes.
+    look_at(camera, away);
+    for (std::uint32_t frame{0}; frame <= WorldRenderer::IDLE_RELEASE_FRAMES; ++frame) {
+        (void)bakes_at(renderer, backend, world, camera);
+    }
+    look_at(camera, home);
+    CHECK(bakes_at(renderer, backend, world, camera) > 0u);
+    renderer.destroy_resources(backend);
+}
+
+TEST_CASE("Evicted chunk targets are recycled instead of re-created") {
+    const sim::WorldGrid world{1024, 512, false};
+    MockRenderBackend backend{};
+    backend.follow_camera(true);
+    WorldRenderer renderer{};
+    IsoCamera camera{};
+
+    look_at(camera, sim::TileCoord{16, 16});
+    settle(renderer, backend, world, camera);
+    const std::size_t created_home{backend.targets_created()};
+    REQUIRE(created_home > 0u);
+
+    // Idle long enough for the home targets to go back to the pool, then view new chunks.
+    look_at(camera, sim::TileCoord{600, 300});
+    for (std::uint32_t frame{0}; frame <= WorldRenderer::IDLE_RELEASE_FRAMES; ++frame) {
+        (void)bakes_at(renderer, backend, world, camera);
+    }
+    const std::size_t created_after_away{backend.targets_created()};
+
+    // The first frame of a third view bakes every chunk it shows; pooled targets serve some.
+    look_at(camera, sim::TileCoord{16, 400});
+    const std::size_t third_bakes{bakes_at(renderer, backend, world, camera)};
+    REQUIRE(third_bakes > 0u);
+    CHECK(backend.targets_created() - created_after_away < third_bakes);
+    CHECK(backend.live_targets() <= WorldRenderer::MAX_LIVE_CHUNK_TARGETS);
+    renderer.destroy_resources(backend);
+    CHECK(backend.live_targets() == 0u);
+}
+
+TEST_CASE("Macro zoom releases chunk textures down to the pool size") {
+    const sim::WorldGrid world{256, 256, false};
+    MockRenderBackend backend{};
+    backend.follow_camera(true);
+    WorldRenderer renderer{};
+    IsoCamera camera{};
+    zoom_out(camera, backend, 8); // about 0.77, Meso
+    look_at(camera, sim::TileCoord{128, 128});
+    settle(renderer, backend, world, camera);
+    REQUIRE(backend.live_targets() > WorldRenderer::MAX_POOLED_TARGETS);
+
+    zoom_out(camera, backend, 4); // about 0.44, below 0.50: Macro draws no chunk textures
+    for (std::uint32_t frame{0}; frame <= WorldRenderer::IDLE_RELEASE_FRAMES; ++frame) {
+        (void)bakes_at(renderer, backend, world, camera);
+    }
+    CHECK(backend.live_targets() <= WorldRenderer::MAX_POOLED_TARGETS);
+    renderer.destroy_resources(backend);
+    CHECK(backend.live_targets() == 0u);
 }
