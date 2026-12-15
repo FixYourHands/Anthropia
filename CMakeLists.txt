@@ -79,6 +79,7 @@ if(SOCIETY_SIM_BUILD_TESTS)
         tests/test_knowledge.cpp
         tests/test_name_table.cpp
         tests/test_person_storage.cpp
+        tests/test_rng_stream.cpp
         tests/test_settlement_storage.cpp
         tests/test_sim_engine.cpp
         tests/test_slot_map.cpp

@@ -51,6 +51,8 @@ private:
     std::optional<TileCoord> m_selected_tile{};
     float m_tick_accumulator{0.0f};
     std::uint64_t m_spawn_counter{0u};
+    std::uint64_t m_world_seed{0u};
+    std::uint64_t m_spawn_batch_counter{0u};
 };
 
 } // namespace sim::client

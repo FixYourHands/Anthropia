@@ -31,6 +31,9 @@ struct SimConfig {
 };
 
 /// Top-level headless simulation engine owning all world state and deterministic PRNG.
+/// The engine's generator is private: nothing outside SimEngine may draw from it, because any
+/// outside draw shifts every later draw for every agent. Code outside the engine derives its own
+/// values from sim_core/core/rng_stream.hpp (`stream_key`) instead.
 class SimEngine final {
 public:
     explicit SimEngine(const SimConfig& config = {});
@@ -88,7 +91,6 @@ public:
     [[nodiscard]] const KnowledgeRegistry& knowledge_registry() const noexcept {
         return m_knowledge_registry;
     }
-    [[nodiscard]] std::mt19937_64& rng() noexcept { return m_rng; }
 
     /// Formats a person's display name lazily using the interned NameTable.
     void resolve_person_name(PersonId id, std::string& out) const;

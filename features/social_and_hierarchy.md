@@ -19,6 +19,7 @@ Governs how individuals bond, reproduce, form informal and institutional groups,
 - **Hybrid LOD Sync:**
   - **Dehydrate (Micro $\rightarrow$ Macro):** Compresses out-of-focus individuals into statistical histograms (ages, traits, skills, knowledge) while preserving **Notable Individuals** (leaders, inventors, generals, prominent gang bosses). Transient `Pair`s/`Mob`s fold into `Settlement` unrest/crime rates; `Army` formations persist as Tier 3 macro entities.
   - **Hydrate (Macro $\rightarrow$ Micro):** Instantiates representative individuals matching stored distributions, restores preserved Notable Individuals, and re-expands active `Army` `Squad`s when zooming back in.
+  - **Determinism Contract:** The focus area is a recorded simulation input (a set of chunks, wrapping across the x seam, applied at a recorded tick), never camera state read mid-tick. Hydrate and Dehydrate draw only from a keyed stream `stream_key(world_seed, lod_epoch, container_id, RngPurpose)` and never from `SimEngine`'s shared generator, so the same seed and the same recorded focus inputs give the same world in the client, `sim_cli` and tests (see `DECISIONS.md` §4).
 
 ## Connections to Other Systems
 - **Personality (`personality.md`):** Drives pair bonding, leader emergence, mob contagion, gang loyalty, governance style, and schisms.

@@ -24,8 +24,8 @@ Concise reference for finalized design and technical architecture decisions in *
   - **Tier 1 (`Band`):** ~2–30 people; pooled food, emergent leader, **Cohesion** (low cohesion triggers splits/migration).
   - **Tier 2 (`Settlement`):** Permanent housing, stockpiles, role specialization, local laws, libraries/media.
   - **Tier 3 (`Polity`):** Multi-settlement borders, emergent governance, taxation, diplomacy (`trade`, `truce`, `alliance`, `war`), organized armies/supply.
-- **Hybrid LOD Loop:** Active camera bubble simulates Tier 0 individuals; out-of-focus / zoomed-out regions step Tier 1–3 statistical rates derived from aggregated stats.
-- **Dehydrate / Hydrate:** Store age/trait/skill/knowledge distributions plus preserved **Notable Individuals** (leaders, inventors, generals) when compressing to macro, and re-instantiate consistent individuals when zooming back in.
+- **Hybrid LOD Loop:** Active camera bubble simulates Tier 0 individuals; out-of-focus / zoomed-out regions step Tier 1–3 statistical rates derived from aggregated stats. The focus area is a **recorded simulation input** (a chunk set applied at a recorded tick), not camera state read mid-tick, so headless runs and replays match the client.
+- **Dehydrate / Hydrate:** Store age/trait/skill/knowledge distributions plus preserved **Notable Individuals** (leaders, inventors, generals) when compressing to macro, and re-instantiate consistent individuals when zooming back in. Both draw from a keyed stream `hash(world_seed, container_id, lod_epoch)`, never from the engine's shared generator (`m_rng`).
 
 ## 5. Personality, Behavior & Knowledge
 - **Two-Layer Hot/Cold Personality (SoA):**

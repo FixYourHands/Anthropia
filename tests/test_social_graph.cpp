@@ -94,7 +94,9 @@ TEST_CASE("Aging advances lifespan, triggers natural mortality, and applies part
     REQUIRE(engine.social_graph_mut().form_partnership(elder, spouse, 0u));
 
     // Step 1 year of hours or enough aging to cross MAX_NATURAL_LIFESPAN_YEARS (95.0).
-    engine.people_mut().advance_aging(200.0f, engine.rng());
+    // Local generator: tests must not draw from the engine's private stream (audit P0-1, B1).
+    std::mt19937_64 aging_rng{303u};
+    engine.people_mut().advance_aging(200.0f, aging_rng);
     CHECK(engine.people().health()[*engine.people().dense_index(elder)] == 0.0f);
 
     // Explicitly despawning elder inflicts grief on surviving spouse and clears partner link.

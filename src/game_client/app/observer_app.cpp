@@ -4,13 +4,13 @@
 #include "game_client/ui/ui_theme.hpp"
 #include "sim_core/agents/cognitive_tables.hpp"
 #include "sim_core/agents/person_storage.hpp"
+#include "sim_core/core/rng_stream.hpp"
 #include "sim_core/world/wildlife_storage.hpp"
 #include "sim_core/world/world_grid.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <random>
 #include <utility>
 
 namespace sim::client {
@@ -135,6 +135,8 @@ int ObserverApp::run() {
 
 void ObserverApp::reset_world(std::uint64_t seed) {
     m_engine = SimEngine{SimConfig{seed}};
+    m_world_seed = seed;
+    m_spawn_batch_counter = 0u;
     m_world_renderer.invalidate_cache();
     m_visual_tracker.reset();
     m_minimap.invalidate();
@@ -184,15 +186,21 @@ void ObserverApp::spawn_population_batch(std::size_t count, TileCoord anchor,
         return;
     }
 
-    std::uniform_int_distribution<std::int32_t> x_dist{0, world.width() - 1};
-    std::uniform_int_distribution<std::int32_t> y_dist{0, world.height() - 1};
+    // Keyed stream, never the engine's generator: a Director spawn must not shift the sim's
+    // random sequence (audit P0-1, batch B1). The counter separates batches in the same tick.
+    RngStream batch_rng{stream_key(m_world_seed, m_engine.tick(), m_spawn_batch_counter,
+                                   RngPurpose::DirectorSpawn)};
+    ++m_spawn_batch_counter;
+    const auto width{static_cast<std::uint32_t>(world.width())};
+    const auto height{static_cast<std::uint32_t>(world.height())};
     std::size_t spawned{0u};
     std::size_t attempts{0u};
     const std::size_t max_attempts{(count * 20u) + 64u};
 
     while (spawned < count && attempts < max_attempts) {
         ++attempts;
-        const TileCoord candidate{x_dist(m_engine.rng()), y_dist(m_engine.rng())};
+        const TileCoord candidate{static_cast<std::int32_t>(batch_rng.next_below(width)),
+                                  static_cast<std::int32_t>(batch_rng.next_below(height))};
         if (!world.is_walkable(candidate)) {
             continue;
         }
