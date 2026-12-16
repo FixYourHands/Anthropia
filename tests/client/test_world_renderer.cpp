@@ -21,7 +21,8 @@ constexpr std::size_t CHUNKS_64{4u};
 /// Runs one prepare_frame and returns how many chunk textures it baked.
 std::size_t bakes_in_frame(WorldRenderer& renderer, MockRenderBackend& backend,
                            const sim::WorldGrid& world, MapMode mode) {
-    const IsoCamera camera{};
+    IsoCamera camera{};
+    camera.center_on_tile(sim::TileCoord{0, 0}, backend.screen_width(), backend.screen_height());
     backend.reset_counters();
     renderer.prepare_frame(backend, world, camera, mode);
     return backend.bakes();

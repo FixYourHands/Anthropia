@@ -54,11 +54,11 @@ void IsoCamera::update(const IRenderBackend& backend, const InputState& input,
         }
 
         if (input.wheel_move != 0.0f) {
-            const Vec2f world_before{backend.screen_to_world(input.mouse_screen, m_state)};
+            const Vec2f world_before{screen_to_world(input.mouse_screen, m_state)};
             const float factor{
                 input.wheel_move > 0.0f ? ZOOM_STEP_FACTOR : (1.0f / ZOOM_STEP_FACTOR)};
             m_state.zoom = clamp_range(m_state.zoom * factor, MIN_ZOOM, MAX_ZOOM);
-            const Vec2f world_after{backend.screen_to_world(input.mouse_screen, m_state)};
+            const Vec2f world_after{screen_to_world(input.mouse_screen, m_state)};
             m_state.target.x += (world_before.x - world_after.x);
             m_state.target.y += (world_before.y - world_after.y);
         }

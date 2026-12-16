@@ -44,11 +44,6 @@ public:
     void end_imgui() override;
     void end_frame() override;
 
-    [[nodiscard]] Vec2f screen_to_world(Vec2f screen_pos,
-                                        const Camera2DState& camera) const override;
-    [[nodiscard]] Vec2f world_to_screen(Vec2f world_pos,
-                                        const Camera2DState& camera) const override;
-
     void draw_filled_diamond(Vec2f center, float half_w, float half_h, ColorRgba fill) override;
     void draw_diamond_outline(Vec2f center, float half_w, float half_h, float thickness,
                               ColorRgba stroke) override;

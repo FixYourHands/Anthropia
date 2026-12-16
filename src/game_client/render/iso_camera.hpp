@@ -14,6 +14,21 @@ enum class SemanticZoomTier : std::uint8_t {
     Macro
 };
 
+/// Maps a screen pixel to world space: the view centre (offset) shows `target`, scaled by
+/// `zoom`, with no rotation. Every backend's world pass must draw with this same mapping.
+[[nodiscard]] constexpr Vec2f screen_to_world(Vec2f screen_pos,
+                                              const Camera2DState& camera) noexcept {
+    return Vec2f{camera.target.x + ((screen_pos.x - camera.offset.x) / camera.zoom),
+                 camera.target.y + ((screen_pos.y - camera.offset.y) / camera.zoom)};
+}
+
+/// Inverse of screen_to_world.
+[[nodiscard]] constexpr Vec2f world_to_screen(Vec2f world_pos,
+                                              const Camera2DState& camera) noexcept {
+    return Vec2f{camera.offset.x + ((world_pos.x - camera.target.x) * camera.zoom),
+                 camera.offset.y + ((world_pos.y - camera.target.y) * camera.zoom)};
+}
+
 /// Smooth 2D isometric camera controller supporting WASD/arrow pan, mouse drag, and cursor zoom.
 class IsoCamera final {
 public:

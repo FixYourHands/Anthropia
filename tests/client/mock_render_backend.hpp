@@ -8,12 +8,12 @@
 
 namespace sim::client::test {
 
-/// Headless IRenderBackend that draws nothing and counts render-target work. By default its
-/// view covers the whole world, so every chunk counts as visible; follow_camera(true) switches
-/// to Raylib's Camera2D mapping (no rotation), so the view moves with the camera.
+/// Headless IRenderBackend that draws nothing and counts render-target work. By default it
+/// reports a screen far larger than any world, so a camera whose offset is half that screen
+/// shows every chunk; follow_camera(true) reports a 1440x900 screen.
 class MockRenderBackend final : public IRenderBackend {
 public:
-    static constexpr float VIEW_EXTENT{1.0e7f};
+    static constexpr std::int32_t WHOLE_VIEW_SCREEN{1 << 24};
     static constexpr std::int32_t SCREEN_W{1440};
     static constexpr std::int32_t SCREEN_H{900};
 
@@ -30,8 +30,12 @@ public:
     [[nodiscard]] bool should_close() const override { return false; }
     [[nodiscard]] float frame_delta_seconds() const override { return 1.0f / 60.0f; }
     [[nodiscard]] std::int32_t current_fps() const override { return 60; }
-    [[nodiscard]] std::int32_t screen_width() const override { return SCREEN_W; }
-    [[nodiscard]] std::int32_t screen_height() const override { return SCREEN_H; }
+    [[nodiscard]] std::int32_t screen_width() const override {
+        return m_follow_camera ? SCREEN_W : WHOLE_VIEW_SCREEN;
+    }
+    [[nodiscard]] std::int32_t screen_height() const override {
+        return m_follow_camera ? SCREEN_H : WHOLE_VIEW_SCREEN;
+    }
 
     [[nodiscard]] InputState poll_input() const override { return InputState{}; }
     [[nodiscard]] bool is_key_down(KeyCode /*key*/) const override { return false; }
@@ -47,22 +51,6 @@ public:
     void begin_imgui() override {}
     void end_imgui() override {}
     void end_frame() override {}
-
-    /// Without follow_camera, maps the screen corners far outside any world, so the whole map
-    /// is in view.
-    [[nodiscard]] Vec2f screen_to_world(Vec2f screen_pos,
-                                        const Camera2DState& camera) const override {
-        if (m_follow_camera) {
-            return Vec2f{camera.target.x + ((screen_pos.x - camera.offset.x) / camera.zoom),
-                         camera.target.y + ((screen_pos.y - camera.offset.y) / camera.zoom)};
-        }
-        return Vec2f{screen_pos.x <= 0.0f ? -VIEW_EXTENT : VIEW_EXTENT,
-                     screen_pos.y <= 0.0f ? -VIEW_EXTENT : VIEW_EXTENT};
-    }
-    [[nodiscard]] Vec2f world_to_screen(Vec2f world_pos,
-                                        const Camera2DState& /*camera*/) const override {
-        return world_pos;
-    }
 
     void draw_filled_diamond(Vec2f /*c*/, float /*hw*/, float /*hh*/, ColorRgba /*f*/) override {}
     void draw_diamond_outline(Vec2f /*c*/, float /*hw*/, float /*hh*/, float /*t*/,

@@ -1,5 +1,7 @@
 #include "game_client/render/raylib_render_backend.hpp"
 
+#include "game_client/render/raylib_backend_factory.hpp"
+
 #include <imgui.h>
 #include <raylib.h>
 #include <rlImGui.h>
@@ -7,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <string>
 
 namespace sim::client {
@@ -217,18 +220,6 @@ void RaylibRenderBackend::end_imgui() {
 
 void RaylibRenderBackend::end_frame() {
     EndDrawing();
-}
-
-Vec2f RaylibRenderBackend::screen_to_world(Vec2f screen_pos,
-                                           const Camera2DState& camera) const {
-    const Vector2 world{GetScreenToWorld2D(to_raylib_vec2(screen_pos), to_raylib_camera(camera))};
-    return Vec2f{world.x, world.y};
-}
-
-Vec2f RaylibRenderBackend::world_to_screen(Vec2f world_pos,
-                                           const Camera2DState& camera) const {
-    const Vector2 screen{GetWorldToScreen2D(to_raylib_vec2(world_pos), to_raylib_camera(camera))};
-    return Vec2f{screen.x, screen.y};
 }
 
 void RaylibRenderBackend::draw_filled_diamond(Vec2f center, float half_w, float half_h,
@@ -461,6 +452,10 @@ std::uint64_t RaylibRenderBackend::imgui_texture_id(TextureHandle texture) const
         return static_cast<std::uint64_t>(m_textures[idx].tex.id);
     }
     return 0u;
+}
+
+std::unique_ptr<IRenderBackend> make_raylib_render_backend() {
+    return std::make_unique<RaylibRenderBackend>();
 }
 
 } // namespace sim::client

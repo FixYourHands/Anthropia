@@ -285,7 +285,7 @@ void MinimapPanel::draw(IRenderBackend& backend, const WorldGrid& world,
     }};
     std::array<ImVec2, 4> corners_mini{};
     for (std::size_t i{0u}; i < 4u; ++i) {
-        const Vec2f world_pt{backend.screen_to_world(corners_screen[i], cam)};
+        const Vec2f world_pt{screen_to_world(corners_screen[i], cam)};
         const Vec2f tile_f{world_to_tile_float(world_pt)};
         corners_mini[i] = ImVec2{
             std::clamp(p0.x + (tile_f.x * inv_w), p0.x, p1.x),

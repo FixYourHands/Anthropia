@@ -58,7 +58,8 @@ enum class MouseButtonCode : std::uint8_t {
     Middle
 };
 
-/// 2D camera state passed into the render backend for world-space transforms.
+/// 2D camera state passed into the render backend for world-space transforms. The mapping is
+/// fixed by sim::client::screen_to_world (iso_camera.hpp); begin_world_2d must match it.
 struct Camera2DState {
     Vec2f target{0.0f, 0.0f};
     Vec2f offset{0.0f, 0.0f};
@@ -126,11 +127,6 @@ public:
     virtual void begin_imgui() = 0;
     virtual void end_imgui() = 0;
     virtual void end_frame() = 0;
-
-    [[nodiscard]] virtual Vec2f screen_to_world(Vec2f screen_pos,
-                                                const Camera2DState& camera) const = 0;
-    [[nodiscard]] virtual Vec2f world_to_screen(Vec2f world_pos,
-                                                const Camera2DState& camera) const = 0;
 
     virtual void draw_filled_diamond(Vec2f center, float half_w, float half_h,
                                      ColorRgba fill) = 0;

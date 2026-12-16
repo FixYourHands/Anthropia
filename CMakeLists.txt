@@ -171,29 +171,51 @@ if(SOCIETY_SIM_BUILD_CLIENT)
     target_compile_definitions(rlimgui PUBLIC NO_FONT_AWESOME)
     target_link_libraries(rlimgui PUBLIC raylib imgui)
 
-    add_executable(game_client
-        src/game_client/main.cpp
+    # Audit P2-O: the backend boundary is enforced by the build. game_client_core sees only
+    # sim_core and Dear ImGui, so a <raylib.h> include there fails to compile; Raylib and
+    # rlImGui are private to client_backend_raylib.
+    add_library(game_client_core STATIC
         src/game_client/app/observer_app.cpp
         src/game_client/render/iso_camera.cpp
         src/game_client/render/iso_picking.cpp
-        src/game_client/render/raylib_render_backend.cpp
         src/game_client/render/visual_tracker.cpp
         src/game_client/render/world_renderer.cpp
         src/game_client/ui/inspector_panel.cpp
         src/game_client/ui/minimap_panel.cpp
         src/game_client/ui/ui_theme.cpp
     )
-    target_include_directories(game_client
-        PRIVATE
+    target_include_directories(game_client_core
+        PUBLIC
             ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(game_client_core
+        PUBLIC
+            sim_core
+            imgui
+        PRIVATE
+            sim_strict_warnings
+    )
+
+    add_library(client_backend_raylib STATIC
+        src/game_client/render/raylib_render_backend.cpp
+    )
+    target_link_libraries(client_backend_raylib
+        PUBLIC
+            game_client_core
+        PRIVATE
+            sim_strict_warnings
+            raylib
+            rlimgui
+    )
+
+    add_executable(game_client
+        src/game_client/main.cpp
     )
     target_link_libraries(game_client
         PRIVATE
-            sim_core
+            game_client_core
+            client_backend_raylib
             sim_strict_warnings
-            raylib
-            imgui
-            rlimgui
     )
     if(MINGW)
         target_link_options(game_client PRIVATE -static)
@@ -203,21 +225,17 @@ if(SOCIETY_SIM_BUILD_CLIENT)
     if(SOCIETY_SIM_BUILD_TESTS)
         add_executable(client_render_tests
             tests/client/test_client_main.cpp
+            tests/client/test_iso_camera.cpp
             tests/client/test_picking.cpp
             tests/client/test_world_renderer.cpp
-            src/game_client/render/iso_camera.cpp
-            src/game_client/render/iso_picking.cpp
-            src/game_client/render/visual_tracker.cpp
-            src/game_client/render/world_renderer.cpp
         )
         target_include_directories(client_render_tests
             PRIVATE
-                ${CMAKE_CURRENT_SOURCE_DIR}/src
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/client
         )
         target_link_libraries(client_render_tests
             PRIVATE
-                sim_core
+                game_client_core
                 sim_strict_warnings
                 doctest::doctest
         )
@@ -225,5 +243,20 @@ if(SOCIETY_SIM_BUILD_CLIENT)
             target_link_options(client_render_tests PRIVATE -static)
         endif()
         add_test(NAME client_render_tests COMMAND client_render_tests)
+
+        # Audit P2-O: compile-fail check. A file built with game_client_core's usage
+        # requirements that includes <raylib.h> must not compile.
+        add_library(client_core_raylib_probe OBJECT EXCLUDE_FROM_ALL
+            tests/client/raylib_include_probe.cpp
+        )
+        target_link_libraries(client_core_raylib_probe PRIVATE game_client_core)
+        add_test(NAME client_core_rejects_raylib
+            COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+                    --target client_core_raylib_probe --config $<CONFIG>
+        )
+        # Pass only on the missing-header error, not on any unrelated build failure.
+        set_tests_properties(client_core_rejects_raylib PROPERTIES
+            PASS_REGULAR_EXPRESSION "raylib\\.h"
+        )
     endif()
 endif()

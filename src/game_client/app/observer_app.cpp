@@ -9,6 +9,7 @@
 #include "sim_core/world/world_grid.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -62,7 +63,7 @@ int ObserverApp::run() {
         handle_shortcuts(input);
         m_camera.update(*m_backend, input, dt);
 
-        const Vec2f mouse_world{m_backend->screen_to_world(input.mouse_screen, m_camera.state())};
+        const Vec2f mouse_world{screen_to_world(input.mouse_screen, m_camera.state())};
         const std::optional<TileCoord> hovered_tile{
             pick_tile(m_engine.world(), m_world_renderer, mouse_world)};
 
@@ -142,6 +143,9 @@ int ObserverApp::run() {
 
 void ObserverApp::reset_world(std::uint64_t seed) {
     m_engine = SimEngine{SimConfig{seed}};
+    // Audit P2-P: the renderer draws one copy of the map and the camera target is unbounded,
+    // so picking and follow break at the seam of a wrapping world. Seam duplication comes later.
+    assert(!m_engine.world().wrap_x() && "game_client does not support wrap_x worlds yet");
     m_world_renderer.invalidate_cache();
     m_visual_tracker.reset();
     m_minimap.invalidate();
@@ -236,7 +240,7 @@ void ObserverApp::handle_world_interaction(const InputState& input,
         return;
     }
 
-    const Vec2f mouse_world{m_backend->screen_to_world(input.mouse_screen, m_camera.state())};
+    const Vec2f mouse_world{screen_to_world(input.mouse_screen, m_camera.state())};
 
     switch (m_director.brush) {
     case DirectorBrush::Inspect: {

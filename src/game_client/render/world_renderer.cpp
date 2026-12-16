@@ -298,8 +298,8 @@ struct LeaderGroupHighlight {
                                               const Camera2DState& camera) noexcept {
     const float sw{static_cast<float>(backend.screen_width())};
     const float sh{static_cast<float>(backend.screen_height())};
-    const Vec2f tl{backend.screen_to_world(Vec2f{0.0f, 0.0f}, camera)};
-    const Vec2f br{backend.screen_to_world(Vec2f{sw, sh}, camera)};
+    const Vec2f tl{screen_to_world(Vec2f{0.0f, 0.0f}, camera)};
+    const Vec2f br{screen_to_world(Vec2f{sw, sh}, camera)};
     const float pad{ISO_TILE_WIDTH * 3.0f};
     return Rectf{
         tl.x - pad,
