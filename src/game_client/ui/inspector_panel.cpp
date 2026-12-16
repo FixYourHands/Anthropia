@@ -71,8 +71,22 @@ bool InspectorPanel::draw_selected_settlement(const SimEngine& engine,
     return true;
 }
 
+void InspectorPanel::draw_deceased_notice(DirectorState& director) {
+    if (!director.deceased_selection.has_value()) {
+        return;
+    }
+    ImGui::TextColored(ImVec4{0.96f, 0.62f, 0.42f, 1.0f},
+                       "Person #%u died; the selection was cleared and Follow turned off.",
+                       director.deceased_selection->index);
+    if (ImGui::SmallButton("Dismiss")) {
+        director.deceased_selection.reset();
+    }
+    ImGui::Separator();
+}
+
 void InspectorPanel::draw_empty_selection(const SimEngine& engine, InspectorSelection& selection,
                                           std::optional<TileCoord> selected_tile) {
+    draw_deceased_notice(selection.director);
     ImGui::TextDisabled("No person or settlement selected.");
     ImGui::TextWrapped("Click any person or settlement territory on the map to inspect Utility AI "
                        "reasoning, vitals, stockpiles, structures, and memories.");

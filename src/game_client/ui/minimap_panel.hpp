@@ -28,6 +28,13 @@ public:
     static constexpr float CANVAS_SIZE_PX{192.0f};
     static constexpr std::uint64_t TERRAIN_REFRESH_FRAMES{90u};
     static constexpr std::uint64_t ENTITY_REFRESH_FRAMES{6u};
+    static constexpr float MIN_CANVAS_PX{96.0f};
+
+    /// The canvas size for a world in the space `avail`: one scale on both axes, so a
+    /// non-square world keeps its shape (audit B25), as large as fits, and at least
+    /// MIN_CANVAS_PX along the world's longer side.
+    [[nodiscard]] static Vec2f fit_canvas_size(Vec2f avail, std::int32_t world_w,
+                                               std::int32_t world_h) noexcept;
 
     /// Marks the downsampled terrain cache dirty (e.g., on world reseed).
     void invalidate() noexcept;

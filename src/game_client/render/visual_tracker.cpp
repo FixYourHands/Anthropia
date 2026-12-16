@@ -1,7 +1,9 @@
 #include "game_client/render/visual_tracker.hpp"
 
 #include "game_client/render/iso_projection.hpp"
+#include "game_client/render/terrain_cache.hpp"
 #include "sim_core/world/wildlife_storage.hpp"
+#include "sim_core/world/world_grid.hpp"
 
 #include <algorithm>
 #include <array>
@@ -53,6 +55,18 @@ constexpr std::array<ColorRgba, 6> HAIR_COLORS{{
     return c * c * (3.0f - (2.0f * c));
 }
 
+/// The lift the renderer gives this tile's top face; stored positions are always in bounds.
+[[nodiscard]] float tile_lift_px(const WorldGrid& world, TileCoord tile) noexcept {
+    if (!world.in_bounds(tile)) {
+        return 0.0f;
+    }
+    return compute_visual_elev_px(world.biome(tile), world.elevation(tile));
+}
+
+[[nodiscard]] float lerp_f(float a, float b, float t) noexcept {
+    return a + ((b - a) * t);
+}
+
 } // namespace
 
 void VisualTracker::reset() noexcept {
@@ -65,9 +79,13 @@ void VisualTracker::advance_clock(float dt_seconds) noexcept {
     m_clock += static_cast<double>(std::max(0.0f, dt_seconds));
 }
 
-void VisualTracker::sync(const PersonStorage& people, const WildlifeStorage& wildlife,
-                         float tick_duration_seconds, bool snap_immediately) {
-    const float duration{std::max(0.02f, tick_duration_seconds)};
+void VisualTracker::sync(const WorldGrid& world, const PersonStorage& people,
+                         const WildlifeStorage& wildlife, float tick_duration_seconds,
+                         bool snap_immediately) {
+    SyncTarget target{};
+    target.clock = m_clock;
+    target.duration_seconds = std::max(0.02f, tick_duration_seconds);
+    target.snap_immediately = snap_immediately;
 
     const auto p_ids{people.ids()};
     const auto p_pos{people.positions()};
@@ -75,8 +93,9 @@ void VisualTracker::sync(const PersonStorage& people, const WildlifeStorage& wil
         if (!p_ids[i].is_valid()) {
             continue;
         }
-        sync_slot(m_person_motion, p_ids[i].index, p_ids[i].generation, p_pos[i], m_clock,
-                  duration, snap_immediately);
+        target.tile = p_pos[i];
+        target.elev_px = tile_lift_px(world, p_pos[i]);
+        sync_slot(m_person_motion, p_ids[i].index, p_ids[i].generation, target);
     }
 
     const auto w_ids{wildlife.ids()};
@@ -85,8 +104,9 @@ void VisualTracker::sync(const PersonStorage& people, const WildlifeStorage& wil
         if (!w_ids[i].is_valid()) {
             continue;
         }
-        sync_slot(m_wildlife_motion, w_ids[i].index, w_ids[i].generation, w_pos[i], m_clock,
-                  duration, snap_immediately);
+        target.tile = w_pos[i];
+        target.elev_px = tile_lift_px(world, w_pos[i]);
+        sync_slot(m_wildlife_motion, w_ids[i].index, w_ids[i].generation, target);
     }
 }
 
@@ -99,55 +119,63 @@ float VisualTracker::progress_at(const TrackedMotion& slot, double clock) noexce
 }
 
 void VisualTracker::sync_slot(std::vector<TrackedMotion>& slots, std::uint32_t index,
-                              std::uint32_t generation, TileCoord tile, double clock,
-                              float duration_seconds, bool snap_immediately) {
+                              std::uint32_t generation, const SyncTarget& target) {
     if (index >= slots.size()) {
         slots.resize(static_cast<std::size_t>(index) + 1u);
     }
 
     TrackedMotion& slot{slots[index]};
-    const Vec2f target_w{tile_to_world(tile)};
+    const Vec2f target_w{tile_to_world(target.tile)};
+    const auto settle{[&slot, &target, target_w]() noexcept {
+        slot.start_world = target_w;
+        slot.target_world = target_w;
+        slot.start_elev = target.elev_px;
+        slot.target_elev = target.elev_px;
+        slot.duration = 0.0f;
+    }};
 
     if (slot.generation != generation) {
         slot.generation = generation;
-        slot.start_world = target_w;
-        slot.target_world = target_w;
-        slot.last_tile = tile;
-        slot.duration = 0.0f;
+        slot.last_tile = target.tile;
         slot.facing_right = (index % 2u) == 0u;
+        settle();
         return;
     }
 
-    if (tile != slot.last_tile) {
-        const std::int32_t dist{
-            std::abs(tile.x - slot.last_tile.x) + std::abs(tile.y - slot.last_tile.y)};
-        if (snap_immediately || dist > 3) {
-            slot.start_world = target_w;
-            slot.target_world = target_w;
-            slot.duration = 0.0f;
-        } else {
-            const float t{smoothstep_unit(progress_at(slot, clock))};
-            const Vec2f current_w{
-                slot.start_world.x + (slot.target_world.x - slot.start_world.x) * t,
-                slot.start_world.y + (slot.target_world.y - slot.start_world.y) * t
-            };
-            const float dx_world{target_w.x - current_w.x};
-            if (std::abs(dx_world) > 0.25f) {
-                slot.facing_right = dx_world > 0.0f;
-            }
-            slot.start_world = current_w;
-            slot.target_world = target_w;
-            slot.start_time = clock;
-            slot.duration = duration_seconds;
+    const std::int32_t dist{std::abs(target.tile.x - slot.last_tile.x) +
+                            std::abs(target.tile.y - slot.last_tile.y)};
+    slot.last_tile = target.tile;
+    if (target.snap_immediately || dist > 3) {
+        settle();
+        return;
+    }
+    if (dist == 0) {
+        // Same tile: keep any glide in flight, but land on the tile's current lift.
+        slot.target_elev = target.elev_px;
+        if (slot.duration <= 0.0f) {
+            slot.start_elev = target.elev_px;
         }
-        slot.last_tile = tile;
+        return;
     }
 
-    if (snap_immediately) {
-        slot.start_world = target_w;
-        slot.target_world = target_w;
-        slot.duration = 0.0f;
+    retarget(slot, target, target_w);
+}
+
+void VisualTracker::retarget(TrackedMotion& slot, const SyncTarget& target,
+                             Vec2f target_world) noexcept {
+    // Start from where the entity is drawn now, so a glide never jumps.
+    const float t{smoothstep_unit(progress_at(slot, target.clock))};
+    const Vec2f current_w{lerp_f(slot.start_world.x, slot.target_world.x, t),
+                          lerp_f(slot.start_world.y, slot.target_world.y, t)};
+    if (const float dx_world{target_world.x - current_w.x}; std::abs(dx_world) > 0.25f) {
+        slot.facing_right = dx_world > 0.0f;
     }
+    slot.start_elev = lerp_f(slot.start_elev, slot.target_elev, t);
+    slot.target_elev = target.elev_px;
+    slot.start_world = current_w;
+    slot.target_world = target_world;
+    slot.start_time = target.clock;
+    slot.duration = target.duration_seconds;
 }
 
 EntityVisualPose VisualTracker::evaluate_slot(const std::vector<TrackedMotion>& slots,
@@ -157,20 +185,19 @@ EntityVisualPose VisualTracker::evaluate_slot(const std::vector<TrackedMotion>& 
         const TrackedMotion& slot{slots[index]};
         const float progress{progress_at(slot, clock)};
         const float t{smoothstep_unit(progress)};
-        const Vec2f pos{
-            slot.start_world.x + (slot.target_world.x - slot.start_world.x) * t,
-            slot.start_world.y + (slot.target_world.y - slot.start_world.y) * t
-        };
+        const Vec2f pos{lerp_f(slot.start_world.x, slot.target_world.x, t),
+                        lerp_f(slot.start_world.y, slot.target_world.y, t)};
+        const float elev{lerp_f(slot.start_elev, slot.target_elev, t)};
         const bool moving{progress < 0.999f};
         const float bob{moving ? (-std::abs(std::sin(progress * PI_F)) * 2.2f) : 0.0f};
-        return EntityVisualPose{pos, bob, slot.facing_right, moving};
+        return EntityVisualPose{pos, elev, bob, slot.facing_right, moving};
     }
-    return EntityVisualPose{tile_to_world(fallback_tile), 0.0f, (index % 2u) == 0u, false};
+    return EntityVisualPose{tile_to_world(fallback_tile), 0.0f, 0.0f, (index % 2u) == 0u, false};
 }
 
 EntityVisualPose VisualTracker::person_pose(PersonId id, TileCoord fallback_tile) const noexcept {
     if (!id.is_valid()) {
-        return EntityVisualPose{tile_to_world(fallback_tile), 0.0f, true, false};
+        return EntityVisualPose{tile_to_world(fallback_tile), 0.0f, 0.0f, true, false};
     }
     return evaluate_slot(m_person_motion, id.index, id.generation, fallback_tile, m_clock);
 }
@@ -178,7 +205,7 @@ EntityVisualPose VisualTracker::person_pose(PersonId id, TileCoord fallback_tile
 EntityVisualPose VisualTracker::wildlife_pose(WildlifeId id,
                                               TileCoord fallback_tile) const noexcept {
     if (!id.is_valid()) {
-        return EntityVisualPose{tile_to_world(fallback_tile), 0.0f, true, false};
+        return EntityVisualPose{tile_to_world(fallback_tile), 0.0f, 0.0f, true, false};
     }
     return evaluate_slot(m_wildlife_motion, id.index, id.generation, fallback_tile, m_clock);
 }

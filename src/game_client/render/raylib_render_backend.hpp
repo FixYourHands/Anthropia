@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game_client/render/backend_slot_pool.hpp"
 #include "game_client/render/render_backend.hpp"
 
 #include <raylib.h>
@@ -7,7 +8,6 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace sim::client {
 
@@ -76,20 +76,11 @@ public:
     [[nodiscard]] std::uint64_t imgui_texture_id(TextureHandle texture) const override;
 
 private:
-    struct RenderTargetSlot {
-        RenderTexture2D rt{};
-        bool active{false};
-    };
-
-    struct TextureSlot {
-        Texture2D tex{};
-        bool active{false};
-    };
-
     bool m_initialized{false};
     mutable std::string m_text_scratch{};
-    std::vector<RenderTargetSlot> m_render_targets{};
-    std::vector<TextureSlot> m_textures{};
+    // Generation-checked slots: a destroyed handle never reaches a newer resource (audit B25).
+    BackendSlotPool<RenderTexture2D> m_render_targets{};
+    BackendSlotPool<Texture2D> m_textures{};
 };
 
 } // namespace sim::client

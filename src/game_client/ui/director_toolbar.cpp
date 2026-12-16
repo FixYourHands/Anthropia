@@ -1,6 +1,7 @@
 #include "game_client/ui/director_toolbar.hpp"
 
 #include "game_client/ui/inspector_widgets.hpp"
+#include "sim_core/agents/person_storage.hpp"
 #include "sim_core/core/sim_calendar.hpp"
 #include "sim_core/sim_engine.hpp"
 #include "sim_core/social/band_storage.hpp"
@@ -179,9 +180,10 @@ void DirectorToolbar::draw_seed_controls(DirectorState& director, float toolbar_
     const float seed_w{std::clamp(toolbar_w * 0.13f, 64.0f, 108.0f)};
     same_line_if_fits(seed_w + 116.0f);
     ImGui::SetNextItemWidth(seed_w);
-    int seed_input{static_cast<int>(director.next_seed)};
-    if (ImGui::InputInt("Seed", &seed_input, 0, 0) && seed_input >= 1) {
-        director.next_seed = static_cast<std::uint64_t>(seed_input);
+    // InputScalar keeps all 64 bits; InputInt truncated seeds above 2^31-1 (audit B25).
+    std::uint64_t seed_input{director.next_seed};
+    if (ImGui::InputScalar("Seed", ImGuiDataType_U64, &seed_input) && seed_input >= 1u) {
+        director.next_seed = seed_input;
     }
     same_line_if_fits(66.0f);
     if (ImGui::Button("Reseed")) {
@@ -221,6 +223,21 @@ void DirectorToolbar::draw_population_controls(DirectorState& director) {
         ImGui::SetTooltip("Lock population controls to prevent accidental changes");
     }
     ImGui::EndGroup();
+}
+
+bool drop_dead_selection(const PersonStorage& people, std::optional<PersonId>& selected,
+                         DirectorState& director) noexcept {
+    if (!selected.has_value()) {
+        return false;
+    }
+    if (people.dense_index(*selected).has_value()) {
+        director.deceased_selection.reset();
+        return false;
+    }
+    director.deceased_selection = *selected;
+    director.follow_selected = false;
+    selected.reset();
+    return true;
 }
 
 } // namespace sim::client

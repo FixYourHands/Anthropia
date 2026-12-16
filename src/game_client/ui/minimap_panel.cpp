@@ -64,11 +64,11 @@ void stamp_pixel(std::vector<std::uint8_t>& rgba, std::int32_t grid_res, std::in
     rgba[idx + 3u] = col.a;
 }
 
-/// Where this frame's square canvas sits, and the tile-to-canvas scale.
+/// Where this frame's canvas sits, and the tile-to-canvas scale.
 struct MinimapCanvas {
     ImVec2 p0{};
     ImVec2 p1{};
-    float size{0.0f};
+    ImVec2 size{};
     float inv_w{0.0f};
     float inv_h{0.0f};
 };
@@ -90,20 +90,21 @@ void blend_pixel(std::vector<std::uint8_t>& rgba, std::size_t idx, ColorRgba tin
     }
 }
 
-/// Centers the largest square that fits the window's content region.
+/// Centers the largest world-shaped canvas that fits the window's content region.
 [[nodiscard]] MinimapCanvas place_canvas(const WorldGrid& world) {
     const ImVec2 avail{ImGui::GetContentRegionAvail()};
-    const float canvas_sz{std::max(96.0f, std::min(avail.x, avail.y))};
-    const float offset_x{std::max(0.0f, (avail.x - canvas_sz) * 0.5f)};
-    const float offset_y{std::max(0.0f, (avail.y - canvas_sz) * 0.5f)};
+    const Vec2f size{
+        MinimapPanel::fit_canvas_size(Vec2f{avail.x, avail.y}, world.width(), world.height())};
+    const float offset_x{std::max(0.0f, (avail.x - size.x) * 0.5f)};
+    const float offset_y{std::max(0.0f, (avail.y - size.y) * 0.5f)};
     if (offset_x > 0.0f || offset_y > 0.0f) {
         ImGui::SetCursorPos(
             ImVec2{ImGui::GetCursorPosX() + offset_x, ImGui::GetCursorPosY() + offset_y});
     }
     const ImVec2 p0{ImGui::GetCursorScreenPos()};
-    return MinimapCanvas{p0, ImVec2{p0.x + canvas_sz, p0.y + canvas_sz}, canvas_sz,
-                         canvas_sz / static_cast<float>(std::max(1, world.width())),
-                         canvas_sz / static_cast<float>(std::max(1, world.height()))};
+    return MinimapCanvas{p0, ImVec2{p0.x + size.x, p0.y + size.y}, ImVec2{size.x, size.y},
+                         size.x / static_cast<float>(std::max(1, world.width())),
+                         size.y / static_cast<float>(std::max(1, world.height()))};
 }
 
 void draw_canvas_image(const IRenderBackend& backend, TextureHandle texture,
@@ -135,7 +136,9 @@ void draw_selection_ring(const MinimapCanvas& canvas, const PersonStorage& peopl
     dl->AddCircle(pt, 5.5f, IM_COL32(84, 242, 255, 230), 12, 1.5f);
 }
 
-/// The camera's screen corners projected onto the canvas, then the canvas border.
+/// The camera's screen corners projected onto the canvas, then the canvas border. The outline
+/// is clipped to the canvas rather than clamped corner by corner, so a view partly off the
+/// map keeps its shape (audit B25).
 void draw_viewport_outline(const MinimapCanvas& canvas, const IRenderBackend& backend,
                            const IsoCamera& camera) {
     const Camera2DState& cam{camera.state()};
@@ -150,24 +153,24 @@ void draw_viewport_outline(const MinimapCanvas& canvas, const IRenderBackend& ba
     std::array<ImVec2, 4> corners_mini{};
     for (std::size_t i{0u}; i < 4u; ++i) {
         const Vec2f tile_f{world_to_tile_float(screen_to_world(corners_screen[i], cam))};
-        corners_mini[i] = ImVec2{
-            std::clamp(canvas.p0.x + (tile_f.x * canvas.inv_w), canvas.p0.x, canvas.p1.x),
-            std::clamp(canvas.p0.y + (tile_f.y * canvas.inv_h), canvas.p0.y, canvas.p1.y)
-        };
+        corners_mini[i] = ImVec2{canvas.p0.x + (tile_f.x * canvas.inv_w),
+                                 canvas.p0.y + (tile_f.y * canvas.inv_h)};
     }
     ImDrawList* dl{ImGui::GetWindowDrawList()};
+    dl->PushClipRect(canvas.p0, canvas.p1, true);
     dl->AddPolyline(corners_mini.data(), 4, IM_COL32(255, 246, 178, 210), ImDrawFlags_Closed, 1.3f);
+    dl->PopClipRect();
     dl->AddRect(canvas.p0, canvas.p1, IM_COL32(72, 92, 114, 255), 2.0f);
 }
 
 /// Click or drag on the canvas pans the camera to that tile.
 void handle_canvas_drag(const MinimapCanvas& canvas, const WorldGrid& world,
                         const IRenderBackend& backend, IsoCamera& camera) {
-    ImGui::InvisibleButton("MinimapCanvas", ImVec2{canvas.size, canvas.size});
+    ImGui::InvisibleButton("MinimapCanvas", canvas.size);
     if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         const ImVec2 mouse{ImGui::GetIO().MousePos};
-        const float nx{std::clamp((mouse.x - canvas.p0.x) / canvas.size, 0.0f, 0.999f)};
-        const float ny{std::clamp((mouse.y - canvas.p0.y) / canvas.size, 0.0f, 0.999f)};
+        const float nx{std::clamp((mouse.x - canvas.p0.x) / canvas.size.x, 0.0f, 0.999f)};
+        const float ny{std::clamp((mouse.y - canvas.p0.y) / canvas.size.y, 0.0f, 0.999f)};
         const TileCoord target{
             static_cast<std::int32_t>(nx * static_cast<float>(world.width())),
             static_cast<std::int32_t>(ny * static_cast<float>(world.height()))
@@ -180,6 +183,15 @@ void handle_canvas_drag(const MinimapCanvas& canvas, const WorldGrid& world,
 }
 
 } // namespace
+
+Vec2f MinimapPanel::fit_canvas_size(Vec2f avail, std::int32_t world_w,
+                                    std::int32_t world_h) noexcept {
+    const float w{static_cast<float>(std::max(1, world_w))};
+    const float h{static_cast<float>(std::max(1, world_h))};
+    const float fit{std::min(avail.x / w, avail.y / h)};
+    const float scale{std::max(MIN_CANVAS_PX / std::max(w, h), fit)};
+    return Vec2f{w * scale, h * scale};
+}
 
 void MinimapPanel::invalidate() noexcept {
     m_dirty = true;

@@ -291,7 +291,9 @@ if(SOCIETY_SIM_BUILD_CLIENT)
     # Renderer tests against a mock IRenderBackend: no Raylib, no window (audit B9, P4-N).
     if(SOCIETY_SIM_BUILD_TESTS)
         add_executable(client_render_tests
+            tests/client/test_backend_slot_pool.cpp
             tests/client/test_client_main.cpp
+            tests/client/test_client_ui.cpp
             tests/client/test_iso_camera.cpp
             tests/client/test_lod_policy.cpp
             tests/client/test_picking.cpp

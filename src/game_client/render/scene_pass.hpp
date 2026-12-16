@@ -42,6 +42,11 @@ struct SceneSelection {
     bool highlight_group{false};
 };
 
+/// The scene queue's order: back to front by depth, ties broken by kind, then entity index,
+/// then tile index. It is a strict total order over distinct items, so the unstable std::sort
+/// draws equal-depth items the same way whatever order they were collected in (audit B25).
+[[nodiscard]] bool draws_before(const RenderItem& a, const RenderItem& b) noexcept;
+
 /// Draws props, structures, wildlife and people. Meso and Micro share one depth-sorted
 /// RenderQueue (audit B22b) and differ only in which props they collect and the detail each
 /// sprite is drawn at; Macro draws flat markers instead.

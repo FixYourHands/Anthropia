@@ -89,6 +89,7 @@ std::optional<TileCoord> ObserverApp::frame_update(const InputState& input, floa
     }
 
     update_visual_tracker(dt);
+    (void)drop_dead_selection(m_engine.people(), m_selected_person, m_director);
     update_camera_focus();
     return hovered_tile;
 }
@@ -161,6 +162,7 @@ void ObserverApp::reset_world(std::uint64_t seed) {
     m_tracked_commands = 0u;
     m_minimap.invalidate();
     m_selected_person.reset();
+    m_director.deceased_selection.reset();
     m_selected_settlement.reset();
     m_selected_tile.reset();
     m_tick_accumulator = 0.0f;
@@ -186,7 +188,8 @@ void ObserverApp::update_visual_tracker(float dt_seconds) {
     const float tick_duration{
         1.0f / (BASE_TICKS_PER_SECOND * static_cast<float>(m_director.speed_multiplier))};
     const bool snap_motion{m_director.speed_multiplier >= 50};
-    m_visual_tracker.sync(m_engine.people(), m_engine.wildlife(), tick_duration, snap_motion);
+    m_visual_tracker.sync(m_engine.world(), m_engine.people(), m_engine.wildlife(), tick_duration,
+                          snap_motion);
 }
 
 void ObserverApp::enqueue_command(const SimCommand& command) {
@@ -387,9 +390,8 @@ std::optional<PersonId> ObserverApp::pick_person_at(Vec2f world_pos,
 
     for (std::size_t i{0}; i < people.size(); ++i) {
         const EntityVisualPose pose{m_visual_tracker.person_pose(ids[i], positions[i])};
-        const float elev{m_world_renderer.tile_elevation_px(m_engine.world(), positions[i])};
         const float dx{pose.world_pos.x - world_pos.x};
-        const float dy{(pose.world_pos.y - elev - 6.0f) - world_pos.y};
+        const float dy{(pose.world_pos.y - pose.elevation_px - 6.0f) - world_pos.y};
         const float d2{(dx * dx) + (dy * dy)};
         if (d2 < best_dist_sq) {
             best_dist_sq = d2;

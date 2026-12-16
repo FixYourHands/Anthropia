@@ -10,6 +10,7 @@
 #include <optional>
 
 namespace sim {
+class PersonStorage;
 class SimEngine;
 } // namespace sim
 
@@ -44,7 +45,15 @@ struct DirectorState {
     bool show_effective_traits{true};
     bool show_minimap{true};
     std::optional<TileCoord> request_focus_tile{};
+    /// The selected person who died, for the Inspector's notice; cleared by a new selection.
+    std::optional<PersonId> deceased_selection{};
 };
+
+/// Clears a selection whose person has died, turns Follow off and records the person for the
+/// Inspector's notice, so the camera never just stops without a word (audit B25). A live
+/// selection clears an old notice. Returns true when it dropped the selection.
+bool drop_dead_selection(const PersonStorage& people, std::optional<PersonId>& selected,
+                         DirectorState& director) noexcept;
 
 /// The Observer & Director window: status line, time controls, map mode and brush, seed and
 /// population controls. It writes only DirectorState; ObserverApp turns requests into commands.

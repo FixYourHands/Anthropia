@@ -37,6 +37,8 @@ private:
     [[nodiscard]] bool draw_selected_settlement(const SimEngine& engine,
                                                 InspectorSelection& selection,
                                                 std::optional<TileCoord> selected_tile);
+    /// Says that the selected person died, until dismissed or another person is selected.
+    static void draw_deceased_notice(DirectorState& director);
     static void draw_empty_selection(const SimEngine& engine, InspectorSelection& selection,
                                      std::optional<TileCoord> selected_tile);
     static void draw_settlement_index(const SimEngine& engine, InspectorSelection& selection);

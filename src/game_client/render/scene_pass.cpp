@@ -220,14 +220,14 @@ void collect_structures(std::vector<RenderItem>& queue, const FrameView& view,
     }
 }
 
-/// A moving entity's item: the interpolated pose, lifted by its tile's elevation.
+/// A moving entity's item: the interpolated pose, lifted by its interpolated elevation.
 [[nodiscard]] RenderItem entity_item(RenderItemKind kind, float bias, std::size_t i,
-                                     const EntityVisualPose& pose, float elev) noexcept {
+                                     const EntityVisualPose& pose) noexcept {
     return RenderItem{pose.world_pos.y + bias,
                       kind,
                       static_cast<std::uint32_t>(i),
                       0u,
-                      Vec2f{pose.world_pos.x, pose.world_pos.y - elev},
+                      Vec2f{pose.world_pos.x, pose.world_pos.y - pose.elevation_px},
                       pose.bob_offset_px,
                       pose.facing_right,
                       pose.is_moving,
@@ -243,8 +243,7 @@ void collect_wildlife(std::vector<RenderItem>& queue, const FrameView& view,
     chunks.for_each_occupant(src.wildlife, src.wildlife_grid, [&](std::size_t i) {
         const EntityVisualPose pose{src.tracker.wildlife_pose(w_ids[i], w_pos[i])};
         if (point_in_rect(pose.world_pos, view.bounds)) {
-            queue.push_back(entity_item(RenderItemKind::Wildlife, WILDLIFE_BIAS, i, pose,
-                                        view.terrain.elevation_px(view.world, w_pos[i])));
+            queue.push_back(entity_item(RenderItemKind::Wildlife, WILDLIFE_BIAS, i, pose));
         }
     });
 }
@@ -259,28 +258,12 @@ void collect_people(std::vector<RenderItem>& queue, const FrameView& view,
         if (!point_in_rect(pose.world_pos, view.bounds)) {
             return;
         }
-        RenderItem item{entity_item(RenderItemKind::Person, PERSON_BIAS, i, pose,
-                                    view.terrain.elevation_px(view.world, p_pos[i]))};
+        RenderItem item{entity_item(RenderItemKind::Person, PERSON_BIAS, i, pose)};
         item.is_selected = sel.person.has_value() && p_ids[i] == *sel.person;
         item.is_hovered = sel.hovered_tile.has_value() && p_pos[i] == *sel.hovered_tile;
         item.is_group_highlighted = in_highlighted_group(src.people, i, sel, group);
         queue.push_back(item);
     });
-}
-
-/// Back to front by depth; ties broken by kind, then indices, so equal-depth items keep one
-/// order however dense storage is arranged.
-[[nodiscard]] bool draws_before(const RenderItem& a, const RenderItem& b) noexcept {
-    if (a.sort_y != b.sort_y) {
-        return a.sort_y < b.sort_y;
-    }
-    if (a.kind != b.kind) {
-        return static_cast<std::uint8_t>(a.kind) < static_cast<std::uint8_t>(b.kind);
-    }
-    if (a.entity_index != b.entity_index) {
-        return a.entity_index < b.entity_index;
-    }
-    return a.tile_index < b.tile_index;
 }
 
 void draw_structure_item(IRenderBackend& backend, const FrameView& view,
@@ -298,6 +281,19 @@ void draw_structure_item(IRenderBackend& backend, const FrameView& view,
 }
 
 } // namespace
+
+bool draws_before(const RenderItem& a, const RenderItem& b) noexcept {
+    if (a.sort_y != b.sort_y) {
+        return a.sort_y < b.sort_y;
+    }
+    if (a.kind != b.kind) {
+        return static_cast<std::uint8_t>(a.kind) < static_cast<std::uint8_t>(b.kind);
+    }
+    if (a.entity_index != b.entity_index) {
+        return a.entity_index < b.entity_index;
+    }
+    return a.tile_index < b.tile_index;
+}
 
 void ScenePass::draw(IRenderBackend& backend, const FrameView& view, const SceneSources& sources,
                      const SceneSelection& selection, EntityDetail entity_detail,

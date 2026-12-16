@@ -5,6 +5,7 @@
 #include <imgui.h>
 #include <raylib.h>
 #include <rlImGui.h>
+#include <rlgl.h>
 
 #include <algorithm>
 #include <array>
@@ -129,20 +130,8 @@ void RaylibRenderBackend::shutdown() {
     if (!m_initialized) {
         return;
     }
-    for (RenderTargetSlot& slot : m_render_targets) {
-        if (slot.active) {
-            UnloadRenderTexture(slot.rt);
-            slot.active = false;
-        }
-    }
-    m_render_targets.clear();
-    for (TextureSlot& slot : m_textures) {
-        if (slot.active) {
-            UnloadTexture(slot.tex);
-            slot.active = false;
-        }
-    }
-    m_textures.clear();
+    m_render_targets.release_all([](const RenderTexture2D& rt) { UnloadRenderTexture(rt); });
+    m_textures.release_all([](const Texture2D& tex) { UnloadTexture(tex); });
 
     rlImGuiShutdown();
     CloseWindow();
@@ -335,38 +324,27 @@ RenderTargetHandle RaylibRenderBackend::create_render_target(std::int32_t width,
     // Chunks are baked at an integer scale at least the Micro zoom (audit P2-T), so drawing
     // mostly minifies by 1-2x; bilinear filtering keeps that minification smooth.
     SetTextureFilter(rt.texture, TEXTURE_FILTER_BILINEAR);
-    for (std::size_t i{0u}; i < m_render_targets.size(); ++i) {
-        if (!m_render_targets[i].active) {
-            m_render_targets[i] = RenderTargetSlot{rt, true};
-            return RenderTargetHandle{static_cast<std::uint32_t>(i + 1u)};
-        }
+    const std::uint32_t id{m_render_targets.insert(rt)};
+    if (id == 0u) {
+        UnloadRenderTexture(rt);
     }
-    m_render_targets.push_back(RenderTargetSlot{rt, true});
-    return RenderTargetHandle{static_cast<std::uint32_t>(m_render_targets.size())};
+    return RenderTargetHandle{id};
 }
 
 void RaylibRenderBackend::destroy_render_target(RenderTargetHandle target) {
-    if (!target.is_valid()) {
-        return;
-    }
-    const std::size_t idx{static_cast<std::size_t>(target.id - 1u)};
-    if (idx < m_render_targets.size() && m_render_targets[idx].active) {
-        UnloadRenderTexture(m_render_targets[idx].rt);
-        m_render_targets[idx].active = false;
+    if (const auto rt{m_render_targets.release(target.id)}; rt.has_value()) {
+        UnloadRenderTexture(*rt);
     }
 }
 
 void RaylibRenderBackend::begin_render_target(RenderTargetHandle target, Vec2f world_origin,
                                               std::int32_t texels_per_unit,
                                               ColorRgba clear_color) {
-    if (!target.is_valid()) {
+    const RenderTexture2D* rt{m_render_targets.find(target.id)};
+    if (rt == nullptr) {
         return;
     }
-    const std::size_t idx{static_cast<std::size_t>(target.id - 1u)};
-    if (idx >= m_render_targets.size() || !m_render_targets[idx].active) {
-        return;
-    }
-    BeginTextureMode(m_render_targets[idx].rt);
+    BeginTextureMode(*rt);
     ClearBackground(to_raylib_color(clear_color));
     Camera2D cam{};
     cam.target = to_raylib_vec2(world_origin);
@@ -374,22 +352,26 @@ void RaylibRenderBackend::begin_render_target(RenderTargetHandle target, Vec2f w
     cam.rotation = 0.0f;
     cam.zoom = static_cast<float>(std::max(texels_per_unit, 1));
     BeginMode2D(cam);
+    // Bakes blend colour as usual but accumulate alpha as coverage (audit B25): with plain
+    // BLEND_ALPHA, a 28-alpha grid line over an opaque tile stored alpha ~0.9, and the
+    // background showed through grid lines and shorelines.
+    rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE, RL_ONE_MINUS_SRC_ALPHA,
+                              RL_FUNC_ADD, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM_SEPARATE);
 }
 
 void RaylibRenderBackend::end_render_target() {
+    EndBlendMode();
     EndMode2D();
     EndTextureMode();
 }
 
 void RaylibRenderBackend::draw_render_target(RenderTargetHandle target, Rectf world_rect) {
-    if (!target.is_valid()) {
+    const RenderTexture2D* rt{m_render_targets.find(target.id)};
+    if (rt == nullptr) {
         return;
     }
-    const std::size_t idx{static_cast<std::size_t>(target.id - 1u)};
-    if (idx >= m_render_targets.size() || !m_render_targets[idx].active) {
-        return;
-    }
-    const Texture2D& tex{m_render_targets[idx].rt.texture};
+    const Texture2D& tex{rt->texture};
     const float w{static_cast<float>(tex.width)};
     const float h{static_cast<float>(tex.height)};
     // OpenGL FBO textures are bottom-up, so negate source height to draw upright.
@@ -414,49 +396,34 @@ TextureHandle RaylibRenderBackend::create_rgba_texture(std::int32_t width, std::
         return TextureHandle{};
     }
     SetTextureFilter(tex, TEXTURE_FILTER_POINT);
-    for (std::size_t i{0u}; i < m_textures.size(); ++i) {
-        if (!m_textures[i].active) {
-            m_textures[i] = TextureSlot{tex, true};
-            return TextureHandle{static_cast<std::uint32_t>(i + 1u)};
-        }
+    const std::uint32_t id{m_textures.insert(tex)};
+    if (id == 0u) {
+        UnloadTexture(tex);
     }
-    m_textures.push_back(TextureSlot{tex, true});
-    return TextureHandle{static_cast<std::uint32_t>(m_textures.size())};
+    return TextureHandle{id};
 }
 
 void RaylibRenderBackend::update_rgba_texture(TextureHandle texture, std::int32_t width,
                                               std::int32_t height,
                                               const std::uint8_t* pixels_rgba) {
-    if (!texture.is_valid() || pixels_rgba == nullptr) {
+    if (pixels_rgba == nullptr) {
         return;
     }
-    const std::size_t idx{static_cast<std::size_t>(texture.id - 1u)};
-    if (idx < m_textures.size() && m_textures[idx].active &&
-        m_textures[idx].tex.width == width && m_textures[idx].tex.height == height) {
-        UpdateTexture(m_textures[idx].tex, pixels_rgba);
+    const Texture2D* tex{m_textures.find(texture.id)};
+    if (tex != nullptr && tex->width == width && tex->height == height) {
+        UpdateTexture(*tex, pixels_rgba);
     }
 }
 
 void RaylibRenderBackend::destroy_texture(TextureHandle texture) {
-    if (!texture.is_valid()) {
-        return;
-    }
-    const std::size_t idx{static_cast<std::size_t>(texture.id - 1u)};
-    if (idx < m_textures.size() && m_textures[idx].active) {
-        UnloadTexture(m_textures[idx].tex);
-        m_textures[idx].active = false;
+    if (const auto tex{m_textures.release(texture.id)}; tex.has_value()) {
+        UnloadTexture(*tex);
     }
 }
 
 std::uint64_t RaylibRenderBackend::imgui_texture_id(TextureHandle texture) const {
-    if (!texture.is_valid()) {
-        return 0u;
-    }
-    const std::size_t idx{static_cast<std::size_t>(texture.id - 1u)};
-    if (idx < m_textures.size() && m_textures[idx].active) {
-        return static_cast<std::uint64_t>(m_textures[idx].tex.id);
-    }
-    return 0u;
+    const Texture2D* tex{m_textures.find(texture.id)};
+    return tex != nullptr ? static_cast<std::uint64_t>(tex->id) : 0u;
 }
 
 std::unique_ptr<IRenderBackend> make_raylib_render_backend() {

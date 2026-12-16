@@ -9,13 +9,15 @@
 
 namespace sim {
 class WildlifeStorage;
+class WorldGrid;
 } // namespace sim
 
 namespace sim::client {
 
 /// Client-only interpolated position, facing, and walk bobbing state for one entity.
 struct EntityVisualPose {
-    Vec2f world_pos{0.0f, 0.0f};
+    Vec2f world_pos{0.0f, 0.0f}; // ground position (tile plane), before the terrain lift
+    float elevation_px{0.0f};    // terrain lift, interpolated with the glide (audit B25)
     float bob_offset_px{0.0f};
     bool facing_right{true};
     bool is_moving{false};
@@ -43,11 +45,14 @@ public:
 
     /// Starts a glide for every entity whose tile changed since the last sync. Call once after
     /// the sim tick advances, not every frame. With snap_immediately, everything jumps to its
-    /// tile instead.
-    void sync(const PersonStorage& people, const WildlifeStorage& wildlife,
+    /// tile instead. The terrain lift (`compute_visual_elev_px`) glides with the position, so
+    /// a step onto a hill climbs instead of jumping; a still entity takes its tile's current
+    /// lift, so a painted biome lifts it at the next sync.
+    void sync(const WorldGrid& world, const PersonStorage& people, const WildlifeStorage& wildlife,
               float tick_duration_seconds, bool snap_immediately);
 
-    /// Returns the interpolated world position and facing pose for a live person.
+    /// Returns the interpolated world position and facing pose for a live person. An entity
+    /// that was never synced gets its fallback tile with no lift.
     [[nodiscard]] EntityVisualPose person_pose(PersonId id, TileCoord fallback_tile) const noexcept;
 
     /// Returns the interpolated world position and facing pose for a live wildlife entity.
@@ -63,6 +68,8 @@ private:
         std::uint32_t generation{0u};
         Vec2f start_world{0.0f, 0.0f};
         Vec2f target_world{0.0f, 0.0f};
+        float start_elev{0.0f};
+        float target_elev{0.0f};
         TileCoord last_tile{0, 0};
         double start_time{0.0};
         float duration{0.0f}; // 0: already at target_world
@@ -70,9 +77,20 @@ private:
     };
 
     [[nodiscard]] static float progress_at(const TrackedMotion& slot, double clock) noexcept;
+    /// Where one sync moves a slot to: its tile, that tile's lift, and the glide settings.
+    struct SyncTarget {
+        TileCoord tile{0, 0};
+        float elev_px{0.0f};
+        double clock{0.0};
+        float duration_seconds{0.0f};
+        bool snap_immediately{false};
+    };
+
     static void sync_slot(std::vector<TrackedMotion>& slots, std::uint32_t index,
-                          std::uint32_t generation, TileCoord tile, double clock,
-                          float duration_seconds, bool snap_immediately);
+                          std::uint32_t generation, const SyncTarget& target);
+    /// Starts a glide to a new tile from the slot's current drawn position and lift.
+    static void retarget(TrackedMotion& slot, const SyncTarget& target,
+                         Vec2f target_world) noexcept;
     [[nodiscard]] static EntityVisualPose evaluate_slot(const std::vector<TrackedMotion>& slots,
                                                         std::uint32_t index,
                                                         std::uint32_t generation,

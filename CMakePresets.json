@@ -41,6 +41,14 @@
       }
     },
     {
+      "name": "client-release",
+      "inherits": "release",
+      "displayName": "Release with game_client and client_render_tests (the build to play)",
+      "cacheVariables": {
+        "SOCIETY_SIM_BUILD_CLIENT": "ON"
+      }
+    },
+    {
       "name": "asan-ubsan",
       "inherits": "base",
       "displayName": "Clang ASan + UBSan (Linux/macOS), asserts on",
@@ -71,6 +79,7 @@
     { "name": "debug", "configurePreset": "debug" },
     { "name": "release", "configurePreset": "release" },
     { "name": "client-debug", "configurePreset": "client-debug" },
+    { "name": "client-release", "configurePreset": "client-release" },
     { "name": "asan-ubsan", "configurePreset": "asan-ubsan" },
     { "name": "tidy", "configurePreset": "tidy" }
   ],
@@ -84,6 +93,7 @@
     { "name": "debug", "inherits": "base", "configurePreset": "debug" },
     { "name": "release", "inherits": "base", "configurePreset": "release" },
     { "name": "client-debug", "inherits": "base", "configurePreset": "client-debug" },
+    { "name": "client-release", "inherits": "base", "configurePreset": "client-release" },
     {
       "name": "asan-ubsan",
       "inherits": "base",
