@@ -1,18 +1,12 @@
 #pragma once
 
+#include "game_client/render/lod_policy.hpp"
 #include "game_client/render/render_backend.hpp"
 #include "sim_core/core/sim_types.hpp"
 
 #include <cstdint>
 
 namespace sim::client {
-
-/// Semantic zoom tiers matching Anthropia's Micro / Meso / Macro visual hierarchy.
-enum class SemanticZoomTier : std::uint8_t {
-    Micro = 0,
-    Meso,
-    Macro
-};
 
 /// Maps a screen pixel to world space: the view centre (offset) shows `target`, scaled by
 /// `zoom`, with no rotation. Every backend's world pass must draw with this same mapping.
@@ -36,8 +30,7 @@ public:
     static constexpr float MAX_ZOOM{4.0f};
     static constexpr float PAN_SPEED_PX_PER_SEC{560.0f};
     static constexpr float ZOOM_STEP_FACTOR{1.15f};
-    static constexpr float MICRO_THRESHOLD{2.30f};
-    static constexpr float MESO_THRESHOLD{0.50f};
+    static constexpr float DEFAULT_ZOOM{2.35f};
 
     IsoCamera() = default;
 
@@ -48,10 +41,13 @@ public:
     void update(const IRenderBackend& backend, const InputState& input, float dt_seconds) noexcept;
 
     [[nodiscard]] const Camera2DState& state() const noexcept { return m_state; }
-    [[nodiscard]] SemanticZoomTier zoom_tier() const noexcept;
+    /// The semantic-zoom state for the current zoom, kept by LodPolicy with hysteresis.
+    [[nodiscard]] const LodState& lod() const noexcept { return m_lod.state(); }
+    [[nodiscard]] SemanticZoomTier zoom_tier() const noexcept { return m_lod.state().tier; }
 
 private:
-    Camera2DState m_state{Vec2f{0.0f, 0.0f}, Vec2f{720.0f, 450.0f}, 2.35f};
+    Camera2DState m_state{Vec2f{0.0f, 0.0f}, Vec2f{720.0f, 450.0f}, DEFAULT_ZOOM};
+    LodPolicy m_lod{DEFAULT_ZOOM};
 };
 
 } // namespace sim::client

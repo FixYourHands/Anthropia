@@ -1,8 +1,10 @@
 #pragma once
 
 #include "game_client/render/iso_camera.hpp"
+#include "game_client/render/lod_policy.hpp"
 #include "game_client/render/render_backend.hpp"
 #include "sim_core/core/sim_types.hpp"
+#include "sim_core/world/chunk_grid.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -65,8 +67,11 @@ public:
                        MapMode map_mode);
 
     /// Draws the visible terrain chunks, territory footprints, structures, people, and banners.
+    /// People and wildlife are found through the sim's chunk grids, so a frame visits only the
+    /// occupants of visible chunks, never the whole population (audit P2-S).
     void render(IRenderBackend& backend, const WorldGrid& world, const PersonStorage& people,
-                const WildlifeStorage& wildlife, const BandStorage& bands,
+                const ChunkGrid& people_grid, const WildlifeStorage& wildlife,
+                const WildlifeChunkGrid& wildlife_grid, const BandStorage& bands,
                 const SettlementStorage& settlements, const NameTable& name_table,
                 const VisualTracker& tracker, const IsoCamera& camera, MapMode map_mode,
                 std::optional<PersonId> selected_person,
@@ -87,6 +92,14 @@ public:
     [[nodiscard]] std::size_t visible_chunks_last_frame() const noexcept {
         return m_visible_chunks_last_frame;
     }
+
+    /// People and animals the last render() looked at (chunk-grid occupants of visible chunks).
+    [[nodiscard]] std::size_t entity_visits_last_frame() const noexcept {
+        return m_entity_visits_last_frame;
+    }
+
+    /// The camera's LodState the last render() drew with.
+    [[nodiscard]] const LodState& last_lod() const noexcept { return m_last_lod; }
 
 private:
     struct CachedTileVisual {
@@ -152,6 +165,10 @@ private:
     };
 
     void ensure_cache_size(IRenderBackend& backend, const WorldGrid& world);
+    void collect_visible_chunks(const WorldGrid& world, const Rectf& world_bounds);
+    /// Calls fn(dense_index) for each live occupant of the visible chunks, counting each visit.
+    template <typename Storage, typename Grid, typename Fn>
+    void for_each_visible(const Storage& storage, const Grid& grid, Fn&& fn);
     void mark_visible_chunks(const WorldGrid& world, const Rectf& world_bounds);
     [[nodiscard]] bool acquire_chunk_target(IRenderBackend& backend, std::size_t c_idx,
                                             std::int32_t tex_w, std::int32_t tex_h);
@@ -166,7 +183,9 @@ private:
     void bake_chunk_texture(IRenderBackend& backend, const WorldGrid& world, std::int32_t cx,
                             std::int32_t cy, MapMode bake_mode);
     void compute_chunk_population_stats(const WorldGrid& world, const PersonStorage& people,
-                                        const WildlifeStorage& wildlife);
+                                        const ChunkGrid& people_grid,
+                                        const WildlifeStorage& wildlife,
+                                        const WildlifeChunkGrid& wildlife_grid);
     [[nodiscard]] ColorRgba tile_fill_for_mode(const WorldGrid& world, std::size_t tile_idx,
                                                MapMode mode) const noexcept;
     void render_terrain(IRenderBackend& backend, const WorldGrid& world, const IsoCamera& camera,
@@ -178,15 +197,18 @@ private:
                                 std::optional<TileCoord> hovered_tile, bool show_brush_preview,
                                 ColorRgba brush_preview_color) const;
     void render_meso_scene(IRenderBackend& backend, const WorldGrid& world,
-                           const PersonStorage& people, const WildlifeStorage& wildlife,
+                           const PersonStorage& people, const ChunkGrid& people_grid,
+                           const WildlifeStorage& wildlife, const WildlifeChunkGrid& wildlife_grid,
                            const BandStorage& bands, const SettlementStorage& settlements,
                            const NameTable& name_table, const VisualTracker& tracker,
-                           const IsoCamera& camera, const Rectf& world_bounds,
+                           const LodState& lod, const Rectf& world_bounds,
                            std::optional<PersonId> selected_person,
                            std::optional<SettlementId> selected_settlement,
                            std::optional<TileCoord> hovered_tile, bool highlight_group);
     void build_and_render_micro_scene(IRenderBackend& backend, const WorldGrid& world,
-                                      const PersonStorage& people, const WildlifeStorage& wildlife,
+                                      const PersonStorage& people, const ChunkGrid& people_grid,
+                                      const WildlifeStorage& wildlife,
+                                      const WildlifeChunkGrid& wildlife_grid,
                                       const BandStorage& bands,
                                       const SettlementStorage& settlements,
                                       const NameTable& name_table, const VisualTracker& tracker,
@@ -236,6 +258,9 @@ private:
     std::vector<RenderItem> m_render_queue{};
     mutable std::string m_name_scratch{};
     std::size_t m_visible_chunks_last_frame{0u};
+    std::vector<ChunkCoord> m_visible_chunk_list{}; // this frame's visible chunks, reused
+    std::size_t m_entity_visits_last_frame{0u};
+    LodState m_last_lod{};
 };
 
 } // namespace sim::client

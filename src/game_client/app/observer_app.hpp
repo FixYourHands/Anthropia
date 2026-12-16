@@ -10,6 +10,7 @@
 #include "sim_core/sim_command.hpp"
 #include "sim_core/sim_engine.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -39,6 +40,8 @@ private:
     void handle_shortcuts(const InputState& input);
     void handle_world_interaction(const InputState& input, std::optional<TileCoord> hovered_tile);
     void step_simulation(float dt_seconds);
+    /// Advances the tracker's clock, and re-reads positions only if the sim changed this frame.
+    void update_visual_tracker(float dt_seconds);
 
     [[nodiscard]] std::optional<PersonId> pick_person_at(Vec2f world_pos,
                                                          std::optional<TileCoord> tile) const;
@@ -56,6 +59,9 @@ private:
     std::optional<SettlementId> m_selected_settlement{};
     std::optional<TileCoord> m_selected_tile{};
     float m_tick_accumulator{0.0f};
+    /// The tick and command-log length the visual tracker last synced at.
+    std::optional<std::uint64_t> m_tracked_tick{};
+    std::size_t m_tracked_commands{0u};
     /// Index of the next Director-spawned person, for director_spawn_identity.
     std::uint64_t m_spawn_counter{0u};
 };

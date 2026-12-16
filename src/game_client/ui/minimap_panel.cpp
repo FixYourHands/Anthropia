@@ -196,15 +196,13 @@ void MinimapPanel::upload_composite_texture(IRenderBackend& backend, const World
     } else {
         backend.update_rgba_texture(m_texture, GRID_RES, GRID_RES, m_composite_pixels_rgba.data());
     }
-    m_cached_pop_count = people.size();
-    m_cached_wildlife_count = wildlife.size();
-    m_cached_settlement_count = settlements.size();
 }
 
 void MinimapPanel::draw(IRenderBackend& backend, const WorldGrid& world,
                         const PersonStorage& people, const WildlifeStorage& wildlife,
                         const SettlementStorage& settlements, IsoCamera& camera, MapMode map_mode,
-                        std::optional<PersonId> selected_person, bool& visible) {
+                        std::optional<PersonId> selected_person, std::uint64_t sim_revision,
+                        bool& visible) {
     if (!visible) {
         return;
     }
@@ -217,13 +215,14 @@ void MinimapPanel::draw(IRenderBackend& backend, const WorldGrid& world,
         rebuild_terrain_cache(world, map_mode);
     }
 
+    const bool sim_moved{sim_revision != m_stamped_revision};
+    const bool interval_due{m_last_refresh_frame - m_last_stamp_frame >= ENTITY_REFRESH_FRAMES};
     const bool entities_stale{terrain_stale || !m_texture.is_valid() ||
-                              m_cached_pop_count != people.size() ||
-                              m_cached_wildlife_count != wildlife.size() ||
-                              m_cached_settlement_count != settlements.size() ||
-                              (m_last_refresh_frame % ENTITY_REFRESH_FRAMES) == 0u};
+                              (sim_moved && interval_due)};
     if (entities_stale) {
         upload_composite_texture(backend, world, people, wildlife, settlements);
+        m_stamped_revision = sim_revision;
+        m_last_stamp_frame = m_last_refresh_frame;
     }
 
     const ImGuiViewport* viewport{ImGui::GetMainViewport()};

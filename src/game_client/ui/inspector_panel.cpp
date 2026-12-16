@@ -271,15 +271,8 @@ void InspectorPanel::draw_observer_toolbar(const SimEngine& engine, DirectorStat
     const CalendarDate now_date{calendar_date_from_tick(tick, engine.delta_hours())};
     const std::string_view month_name{calendar_month_name(now_date.month)};
 
-    std::size_t prey_count{0u};
-    std::size_t pred_count{0u};
-    for (const WildlifeKind kind : engine.wildlife().kinds()) {
-        if (kind == WildlifeKind::Prey) {
-            ++prey_count;
-        } else {
-            ++pred_count;
-        }
-    }
+    const std::size_t prey_count{engine.wildlife().count(WildlifeKind::Prey)};
+    const std::size_t pred_count{engine.wildlife().count(WildlifeKind::Predator)};
 
     ImGui::TextWrapped(
         "%.*s %u, Year %d (Day %llu, %02u:%02u) | Tick %llu | Pop: %zu | Bands: %zu | Settlements: %zu | Prey: %zu | Pred: %zu | %s (%d FPS, %zu chunks)",
@@ -397,8 +390,10 @@ void InspectorPanel::draw_observer_toolbar(const SimEngine& engine, DirectorStat
 
     const float pop_ctrl_w{std::clamp(ImGui::GetContentRegionAvail().x * 0.55f, 140.0f, 340.0f)};
     ImGui::SetNextItemWidth(pop_ctrl_w);
-    const bool enter_pressed{ImGui::InputInt("##AddPopInput", &m_add_pop_amount, 0, 0,
-                                             ImGuiInputTextFlags_EnterReturnsTrue)};
+    (void)ImGui::InputInt("##AddPopInput", &m_add_pop_amount, 0, 0);
+    const bool enter_pressed{ImGui::IsItemDeactivated() &&
+                             (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                              ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))};
     m_add_pop_amount = std::clamp(m_add_pop_amount, 1, 100000);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::SetTooltip("Enter number of people to add (confirm with Enter or Add People)");
@@ -623,17 +618,22 @@ void InspectorPanel::draw_inspector_window(SimEngine& engine, DirectorState& dir
         ImGui::Separator();
         ImGui::TextColored(ImVec4{0.94f, 0.80f, 0.36f, 1.0f}, "Tier 2 Settlements (%zu)",
                            all_settlements.size());
-        for (std::size_t i{0u}; i < all_settlements.size(); ++i) {
-            const SettlementData& s{all_settlements[i]};
-            const std::string_view s_name{engine.name_table().resolve(s.name_id)};
-            ImGui::PushID(static_cast<int>(i));
-            if (ImGui::SmallButton(s_name.empty() ? "Settlement" : s_name.data())) {
-                selected_settlement = s.id;
-                director.request_focus_tile = s.center_pos;
+        ImGuiListClipper clipper{};
+        clipper.Begin(static_cast<int>(all_settlements.size()));
+        while (clipper.Step()) {
+            for (int row{clipper.DisplayStart}; row < clipper.DisplayEnd; ++row) {
+                const SettlementData& s{all_settlements[static_cast<std::size_t>(row)]};
+                const std::string_view s_name{engine.name_table().resolve(s.name_id)};
+                ImGui::PushID(row);
+                if (ImGui::SmallButton(s_name.empty() ? "Settlement" : s_name.data())) {
+                    selected_settlement = s.id;
+                    director.request_focus_tile = s.center_pos;
+                }
+                same_line_if_fits(140.0f);
+                ImGui::TextDisabled("%zu pop | %zu structs", s.residents.size(),
+                                    s.structures.size());
+                ImGui::PopID();
             }
-            same_line_if_fits(140.0f);
-            ImGui::TextDisabled("%zu pop | %zu structs", s.residents.size(), s.structures.size());
-            ImGui::PopID();
         }
     }
 
@@ -734,27 +734,36 @@ void InspectorPanel::draw_settlement_inspector(const SimEngine& engine, Director
 
     ImGui::Separator();
     if (ImGui::CollapsingHeader("Residents", ImGuiTreeNodeFlags_DefaultOpen)) {
-        for (std::size_t i{0u}; i < s->residents.size(); ++i) {
-            const PersonId pid{s->residents[i]};
-            if (!engine.people().is_alive(pid)) {
-                continue;
-            }
-            engine.resolve_person_name(pid, m_sub_name_scratch);
-            ImGui::PushID(static_cast<int>(i));
-            if (ImGui::SmallButton(m_sub_name_scratch.c_str())) {
-                select_and_focus_person(engine, director, pid, selected_person,
-                                        selected_settlement);
-                ImGui::PopID();
-                return;
-            }
-            if (const auto r_idx{engine.people().dense_index(pid)}; r_idx.has_value()) {
+        // Clipped (audit P2-S): a frame formats only the rows on screen, not every resident.
+        std::optional<PersonId> clicked{};
+        ImGuiListClipper clipper{};
+        clipper.Begin(static_cast<int>(s->residents.size()));
+        while (clipper.Step()) {
+            for (int row{clipper.DisplayStart}; row < clipper.DisplayEnd; ++row) {
+                const PersonId pid{s->residents[static_cast<std::size_t>(row)]};
+                const auto r_idx{engine.people().dense_index(pid)};
+                ImGui::PushID(row);
+                if (!r_idx.has_value()) {
+                    ImGui::TextDisabled("Deceased (#%u)", pid.index);
+                    ImGui::PopID();
+                    continue;
+                }
+                engine.resolve_person_name(pid, m_sub_name_scratch);
+                if (ImGui::SmallButton(m_sub_name_scratch.c_str())) {
+                    clicked = pid;
+                }
                 same_line_if_fits(140.0f);
                 const std::string_view act{
                     action_name(engine.people().current_actions()[*r_idx])};
                 ImGui::TextDisabled("%.*s%s", static_cast<int>(act.size()), act.data(),
                                     pid == s->leader_id ? " [Leader]" : "");
+                ImGui::PopID();
             }
-            ImGui::PopID();
+        }
+        if (clicked.has_value()) {
+            select_and_focus_person(engine, director, *clicked, selected_person,
+                                    selected_settlement);
+            return;
         }
     }
 
@@ -1009,24 +1018,33 @@ void InspectorPanel::draw_person_social_tab(const SimEngine& engine, DirectorSta
                                BandStorage::SPLIT_COHESION_THRESHOLD, "Split",
                                band->cohesion < BandStorage::SPLIT_COHESION_THRESHOLD);
             if (ImGui::CollapsingHeader("Band Members")) {
-                for (std::size_t m{0u}; m < band->members.size(); ++m) {
-                    const PersonId mid{band->members[m]};
-                    if (!people.is_alive(mid)) {
-                        continue;
-                    }
-                    engine.resolve_person_name(mid, m_sub_name_scratch);
-                    ImGui::PushID(static_cast<int>(m) + 1000);
-                    if (ImGui::SmallButton(m_sub_name_scratch.c_str())) {
-                        select_and_focus_person(engine, director, mid, selected_person,
-                                                selected_settlement);
+                std::optional<PersonId> clicked{};
+                ImGuiListClipper clipper{};
+                clipper.Begin(static_cast<int>(band->members.size()));
+                while (clipper.Step()) {
+                    for (int row{clipper.DisplayStart}; row < clipper.DisplayEnd; ++row) {
+                        const PersonId mid{band->members[static_cast<std::size_t>(row)]};
+                        ImGui::PushID(row + 1000);
+                        if (!people.is_alive(mid)) {
+                            ImGui::TextDisabled("Deceased (#%u)", mid.index);
+                            ImGui::PopID();
+                            continue;
+                        }
+                        engine.resolve_person_name(mid, m_sub_name_scratch);
+                        if (ImGui::SmallButton(m_sub_name_scratch.c_str())) {
+                            clicked = mid;
+                        }
+                        if (mid == band->leader_id) {
+                            ImGui::SameLine();
+                            ImGui::TextDisabled("[Leader]");
+                        }
                         ImGui::PopID();
-                        return;
                     }
-                    if (mid == band->leader_id) {
-                        ImGui::SameLine();
-                        ImGui::TextDisabled("[Leader]");
-                    }
-                    ImGui::PopID();
+                }
+                if (clicked.has_value()) {
+                    select_and_focus_person(engine, director, *clicked, selected_person,
+                                            selected_settlement);
+                    return;
                 }
             }
         } else {

@@ -632,3 +632,28 @@ TEST_CASE("B7b / P1-G: 1,000 people in one chunk cost at most K visits per neigh
     MESSAGE("scans=" << stats.scans << " visits=" << stats.visits
                      << " max_per_scan=" << stats.max_visits_per_scan);
 }
+
+TEST_CASE("B18b / P2-S: WildlifeStorage keeps prey and predator counts without a scan") {
+    sim::SimEngine engine{sim::SimConfig{99u, 128, 128, false, 0.25f}};
+    engine.populate_wildlife(60u, 12u);
+    const auto scan{[&engine](sim::WildlifeKind kind) {
+        std::size_t n{0u};
+        for (const sim::WildlifeKind k : engine.wildlife().kinds()) {
+            n += k == kind ? 1u : 0u;
+        }
+        return n;
+    }};
+    REQUIRE(engine.wildlife().size() > 0u);
+    CHECK(engine.wildlife().count(sim::WildlifeKind::Prey) == scan(sim::WildlifeKind::Prey));
+    CHECK(engine.wildlife().count(sim::WildlifeKind::Predator) ==
+          scan(sim::WildlifeKind::Predator));
+
+    // Predation and starvation despawn animals; the counts follow every swap-and-pop.
+    engine.step(600u);
+    CHECK(engine.wildlife().count(sim::WildlifeKind::Prey) == scan(sim::WildlifeKind::Prey));
+    CHECK(engine.wildlife().count(sim::WildlifeKind::Predator) ==
+          scan(sim::WildlifeKind::Predator));
+    CHECK(engine.wildlife().count(sim::WildlifeKind::Prey) +
+              engine.wildlife().count(sim::WildlifeKind::Predator) ==
+          engine.wildlife().size());
+}

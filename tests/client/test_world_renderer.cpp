@@ -1,12 +1,15 @@
 #include "game_client/render/iso_camera.hpp"
+#include "game_client/render/visual_tracker.hpp"
 #include "game_client/render/world_renderer.hpp"
 #include "mock_render_backend.hpp"
+#include "sim_core/sim_engine.hpp"
 #include "sim_core/world/world_grid.hpp"
 
 #include <doctest/doctest.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace {
 
@@ -60,6 +63,43 @@ void settle(WorldRenderer& renderer, MockRenderBackend& backend, const sim::Worl
         }
     }
 }
+
+/// A 256x256 engine with no people, drawn through one renderer and a mock backend.
+struct SceneFixture {
+    sim::SimEngine engine{sim::SimConfig{42u, 256, 256, false, 0.25f}};
+    sim::client::VisualTracker tracker{};
+    WorldRenderer renderer{};
+    MockRenderBackend backend{};
+
+    ~SceneFixture() { renderer.destroy_resources(backend); }
+    SceneFixture() = default;
+    SceneFixture(const SceneFixture&) = delete;
+    SceneFixture& operator=(const SceneFixture&) = delete;
+
+    void draw(const IsoCamera& camera) {
+        renderer.prepare_frame(backend, engine.world(), camera, MapMode::Terrain);
+        renderer.render(backend, engine.world(), engine.people(), engine.chunk_grid(),
+                        engine.wildlife(), engine.wildlife_grid(), engine.bands(),
+                        engine.settlements(), engine.name_table(), tracker, camera,
+                        MapMode::Terrain, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                        false, sim::client::ColorRgba{}, false, 1.0f / 60.0f);
+    }
+
+    /// Spawns `count` people on a square block of tiles starting at origin.
+    void spawn_people(sim::TileCoord origin, std::int32_t count) {
+        for (std::int32_t i{0}; i < count; ++i) {
+            const sim::TileCoord tile{origin.x + (i % 16), origin.y + (i / 16)};
+            REQUIRE(engine.spawn_person(sim::PersonSpawnDesc{tile}).is_valid());
+        }
+    }
+
+    void spawn_prey(sim::TileCoord origin, std::int32_t count) {
+        for (std::int32_t i{0}; i < count; ++i) {
+            const sim::TileCoord tile{origin.x + (i % 16), origin.y + (i / 16)};
+            REQUIRE(engine.spawn_wildlife(sim::WildlifeSpawnDesc{tile}).is_valid());
+        }
+    }
+};
 
 } // namespace
 
@@ -245,4 +285,57 @@ TEST_CASE("Macro zoom releases chunk textures down to the pool size") {
     CHECK(backend.live_targets() <= WorldRenderer::MAX_POOLED_TARGETS);
     renderer.destroy_resources(backend);
     CHECK(backend.live_targets() == 0u);
+}
+
+TEST_CASE("A frame visits only the people and animals in visible chunks") {
+    SceneFixture scene{};
+    scene.spawn_people(sim::TileCoord{8, 8}, 40);      // chunk (0, 0)
+    scene.spawn_prey(sim::TileCoord{8, 14}, 30);       // chunk (0, 0)
+    scene.spawn_people(sim::TileCoord{196, 196}, 500); // chunk (6, 6), far off screen
+    scene.spawn_prey(sim::TileCoord{196, 210}, 200);   // chunk (6, 6)
+
+    scene.backend.set_screen_size(MockRenderBackend::SCREEN_W, MockRenderBackend::SCREEN_H);
+    IsoCamera camera{}; // Micro, 2.35
+    look_at(camera, sim::TileCoord{16, 16});
+
+    scene.draw(camera);
+    REQUIRE(scene.renderer.last_lod().tier == sim::client::SemanticZoomTier::Micro);
+    CHECK(scene.renderer.entity_visits_last_frame() == 70u);
+
+    // Meso walks the same buckets: the off-screen crowd still costs nothing.
+    zoom_out(camera, scene.backend, 2); // about 1.78
+    look_at(camera, sim::TileCoord{16, 16});
+    scene.draw(camera);
+    REQUIRE(scene.renderer.last_lod().tier == sim::client::SemanticZoomTier::Meso);
+    CHECK(scene.renderer.entity_visits_last_frame() == 70u);
+
+    // Looking at the crowd visits the crowd instead.
+    look_at(camera, sim::TileCoord{204, 204});
+    scene.draw(camera);
+    CHECK(scene.renderer.entity_visits_last_frame() == 700u);
+}
+
+TEST_CASE("The LOD at a fixed zoom does not depend on screen size") {
+    SceneFixture scene{};
+    scene.spawn_people(sim::TileCoord{120, 120}, 64);
+    IsoCamera camera{};
+    zoom_out(camera, scene.backend, 7); // about 0.88: Pass 3's mid-pan switch case
+    const sim::TileCoord center{128, 128};
+
+    scene.backend.set_screen_size(1440, 900);
+    camera.center_on_tile(center, 1440, 900);
+    scene.draw(camera);
+    const sim::client::LodState small_lod{scene.renderer.last_lod()};
+    const std::size_t small_chunks{scene.renderer.visible_chunks_last_frame()};
+
+    scene.backend.set_screen_size(2560, 1600);
+    camera.center_on_tile(center, 2560, 1600);
+    scene.draw(camera);
+    const sim::client::LodState large_lod{scene.renderer.last_lod()};
+    const std::size_t large_chunks{scene.renderer.visible_chunks_last_frame()};
+
+    CHECK(large_chunks > small_chunks); // the bigger screen does see more of the world
+    CHECK(small_lod == large_lod);
+    CHECK(large_lod.tier == sim::client::SemanticZoomTier::Meso);
+    CHECK(large_lod.entity_detail == sim::client::EntityDetail::Sprite);
 }

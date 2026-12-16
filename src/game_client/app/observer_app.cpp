@@ -84,11 +84,7 @@ int ObserverApp::run() {
             reset_world(m_director.next_seed);
         }
 
-        const float tick_duration{
-            1.0f / (BASE_TICKS_PER_SECOND * static_cast<float>(m_director.speed_multiplier))};
-        const bool snap_motion{m_director.speed_multiplier >= 50};
-        m_visual_tracker.update(m_engine.people(), m_engine.wildlife(), dt, tick_duration,
-                                snap_motion);
+        update_visual_tracker(dt);
 
         if (m_director.request_focus_tile.has_value()) {
             if (!m_selected_person.has_value()) {
@@ -115,7 +111,8 @@ int ObserverApp::run() {
         m_backend->begin_frame(ColorRgba{18u, 24u, 32u, 255u});
         m_backend->begin_world_2d(m_camera.state());
         m_world_renderer.render(*m_backend, m_engine.world(), m_engine.people(),
-                                m_engine.wildlife(), m_engine.bands(), m_engine.settlements(),
+                                m_engine.chunk_grid(), m_engine.wildlife(),
+                                m_engine.wildlife_grid(), m_engine.bands(), m_engine.settlements(),
                                 m_engine.name_table(), m_visual_tracker, m_camera,
                                 m_director.map_mode, m_selected_person, m_selected_settlement,
                                 m_selected_tile, hovered_tile, show_brush_preview,
@@ -129,7 +126,7 @@ int ObserverApp::run() {
                          m_world_renderer.visible_chunks_last_frame());
         m_minimap.draw(*m_backend, m_engine.world(), m_engine.people(), m_engine.wildlife(),
                        m_engine.settlements(), m_camera, m_director.map_mode, m_selected_person,
-                       m_director.show_minimap);
+                       m_engine.tick() + m_engine.command_log().size(), m_director.show_minimap);
         m_backend->end_imgui();
 
         m_backend->end_frame();
@@ -148,6 +145,8 @@ void ObserverApp::reset_world(std::uint64_t seed) {
     assert(!m_engine.world().wrap_x() && "game_client does not support wrap_x worlds yet");
     m_world_renderer.invalidate_cache();
     m_visual_tracker.reset();
+    m_tracked_tick.reset();
+    m_tracked_commands = 0u;
     m_minimap.invalidate();
     m_selected_person.reset();
     m_selected_settlement.reset();
@@ -162,6 +161,20 @@ void ObserverApp::reset_world(std::uint64_t seed) {
     apply_director_commands();
     m_engine.populate_wildlife(24u, 6u);
     m_camera.center_on_tile(anchor, m_backend->screen_width(), m_backend->screen_height());
+}
+
+void ObserverApp::update_visual_tracker(float dt_seconds) {
+    m_visual_tracker.advance_clock(dt_seconds);
+    const std::size_t commands{m_engine.command_log().size()};
+    if (m_tracked_tick == m_engine.tick() && m_tracked_commands == commands) {
+        return; // nothing moved: no per-entity work this frame (audit P2-S)
+    }
+    m_tracked_tick = m_engine.tick();
+    m_tracked_commands = commands;
+    const float tick_duration{
+        1.0f / (BASE_TICKS_PER_SECOND * static_cast<float>(m_director.speed_multiplier))};
+    const bool snap_motion{m_director.speed_multiplier >= 50};
+    m_visual_tracker.sync(m_engine.people(), m_engine.wildlife(), tick_duration, snap_motion);
 }
 
 void ObserverApp::enqueue_command(const SimCommand& command) {

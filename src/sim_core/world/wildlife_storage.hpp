@@ -4,6 +4,7 @@
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/core/slot_map.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -17,6 +18,8 @@ enum class WildlifeKind : std::uint8_t {
     Prey = 0,
     Predator = 1
 };
+
+inline constexpr std::size_t WILDLIFE_KIND_COUNT{2u};
 
 /// Parameters used to spawn a wildlife entity into WildlifeStorage.
 struct WildlifeSpawnDesc {
@@ -45,6 +48,11 @@ public:
 
     [[nodiscard]] std::size_t size() const noexcept { return m_ids.size(); }
     [[nodiscard]] bool empty() const noexcept { return m_ids.empty(); }
+
+    /// Live animals of one kind, kept up to date by spawn and despawn: O(1), no column scan.
+    [[nodiscard]] std::size_t count(WildlifeKind kind) const noexcept {
+        return m_kind_counts[static_cast<std::size_t>(kind)];
+    }
 
     void clear() noexcept;
 
@@ -75,6 +83,7 @@ private:
     std::vector<float> m_hunger{};
     std::vector<float> m_aggression{};
     std::vector<std::uint16_t> m_attack_cooldowns{};
+    std::array<std::size_t, WILDLIFE_KIND_COUNT> m_kind_counts{}; // indexed by WildlifeKind
 };
 
 } // namespace sim

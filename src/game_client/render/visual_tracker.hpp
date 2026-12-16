@@ -30,15 +30,22 @@ struct PersonAppearance {
 };
 
 /// Tracks client-side movement interpolation, facing, and deterministic visual appearance
-/// without modifying or storing UI state inside sim_core.
+/// without modifying or storing UI state inside sim_core. Per-entity work happens only in
+/// sync(), once per sim tick; a frame costs advance_clock() plus one pose per drawn entity
+/// (audit P2-S).
 class VisualTracker final {
 public:
     /// Clears all tracked entity poses (e.g., on world reseed).
     void reset() noexcept;
 
-    /// Advances smooth tile-to-tile interpolation and updates facing directions.
-    void update(const PersonStorage& people, const WildlifeStorage& wildlife, float dt_seconds,
-                float tick_duration_seconds, bool snap_immediately);
+    /// Advances the animation clock by one frame. O(1): poses interpolate from it lazily.
+    void advance_clock(float dt_seconds) noexcept;
+
+    /// Starts a glide for every entity whose tile changed since the last sync. Call once after
+    /// the sim tick advances, not every frame. With snap_immediately, everything jumps to its
+    /// tile instead.
+    void sync(const PersonStorage& people, const WildlifeStorage& wildlife,
+              float tick_duration_seconds, bool snap_immediately);
 
     /// Returns the interpolated world position and facing pose for a live person.
     [[nodiscard]] EntityVisualPose person_pose(PersonId id, TileCoord fallback_tile) const noexcept;
@@ -57,18 +64,22 @@ private:
         Vec2f start_world{0.0f, 0.0f};
         Vec2f target_world{0.0f, 0.0f};
         TileCoord last_tile{0, 0};
-        float progress{1.0f};
+        double start_time{0.0};
+        float duration{0.0f}; // 0: already at target_world
         bool facing_right{true};
     };
 
-    static void update_slot(std::vector<TrackedMotion>& slots, std::uint32_t index,
-                            std::uint32_t generation, TileCoord tile, float dt_seconds,
-                            float duration_seconds, bool snap_immediately);
+    [[nodiscard]] static float progress_at(const TrackedMotion& slot, double clock) noexcept;
+    static void sync_slot(std::vector<TrackedMotion>& slots, std::uint32_t index,
+                          std::uint32_t generation, TileCoord tile, double clock,
+                          float duration_seconds, bool snap_immediately);
     [[nodiscard]] static EntityVisualPose evaluate_slot(const std::vector<TrackedMotion>& slots,
                                                         std::uint32_t index,
                                                         std::uint32_t generation,
-                                                        TileCoord fallback_tile) noexcept;
+                                                        TileCoord fallback_tile,
+                                                        double clock) noexcept;
 
+    double m_clock{0.0};
     std::vector<TrackedMotion> m_person_motion{};
     std::vector<TrackedMotion> m_wildlife_motion{};
 };

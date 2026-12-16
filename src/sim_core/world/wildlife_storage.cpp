@@ -36,6 +36,7 @@ WildlifeId WildlifeStorage::spawn(const WildlifeSpawnDesc& desc) {
     m_hunger.push_back(0.0f);
     m_aggression.push_back(clamp_unit(desc.aggression));
     m_attack_cooldowns.push_back(0u);
+    ++m_kind_counts[static_cast<std::size_t>(desc.kind)];
     return id;
 }
 
@@ -47,6 +48,7 @@ bool WildlifeStorage::despawn(WildlifeId id) noexcept {
 
     const std::size_t r{res.removed_dense};
     const std::size_t s{res.swapped_from_dense};
+    --m_kind_counts[static_cast<std::size_t>(m_kinds[r])];
     swap_and_pop_at(m_ids, r, s);
     swap_and_pop_at(m_positions, r, s);
     swap_and_pop_at(m_kinds, r, s);
@@ -66,6 +68,7 @@ void WildlifeStorage::clear() noexcept {
     m_hunger.clear();
     m_aggression.clear();
     m_attack_cooldowns.clear();
+    m_kind_counts = {};
 }
 
 void WildlifeStorage::advance_state(float delta_hours) noexcept {

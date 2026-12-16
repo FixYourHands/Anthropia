@@ -10,7 +10,8 @@ namespace sim::client::test {
 
 /// Headless IRenderBackend that draws nothing and counts render-target work. By default it
 /// reports a screen far larger than any world, so a camera whose offset is half that screen
-/// shows every chunk; follow_camera(true) reports a 1440x900 screen.
+/// shows every chunk; follow_camera(true) reports a 1440x900 screen, or the size given to
+/// set_screen_size.
 class MockRenderBackend final : public IRenderBackend {
 public:
     static constexpr std::int32_t WHOLE_VIEW_SCREEN{1 << 24};
@@ -23,6 +24,12 @@ public:
     [[nodiscard]] std::size_t targets_created() const noexcept { return m_targets_created; }
     void reset_counters() noexcept { m_bakes = 0u; }
     void follow_camera(bool enabled) noexcept { m_follow_camera = enabled; }
+    /// Follows the camera with a screen of the given size.
+    void set_screen_size(std::int32_t width, std::int32_t height) noexcept {
+        m_follow_camera = true;
+        m_screen_w = width;
+        m_screen_h = height;
+    }
 
     [[nodiscard]] bool initialize(const WindowConfig& /*config*/) override { return true; }
     void shutdown() override {}
@@ -31,10 +38,10 @@ public:
     [[nodiscard]] float frame_delta_seconds() const override { return 1.0f / 60.0f; }
     [[nodiscard]] std::int32_t current_fps() const override { return 60; }
     [[nodiscard]] std::int32_t screen_width() const override {
-        return m_follow_camera ? SCREEN_W : WHOLE_VIEW_SCREEN;
+        return m_follow_camera ? m_screen_w : WHOLE_VIEW_SCREEN;
     }
     [[nodiscard]] std::int32_t screen_height() const override {
-        return m_follow_camera ? SCREEN_H : WHOLE_VIEW_SCREEN;
+        return m_follow_camera ? m_screen_h : WHOLE_VIEW_SCREEN;
     }
 
     [[nodiscard]] InputState poll_input() const override { return InputState{}; }
@@ -109,6 +116,8 @@ private:
     std::size_t m_live_targets{0u};
     std::size_t m_peak_live_targets{0u};
     std::size_t m_targets_created{0u};
+    std::int32_t m_screen_w{SCREEN_W};
+    std::int32_t m_screen_h{SCREEN_H};
     bool m_follow_camera{false};
 };
 

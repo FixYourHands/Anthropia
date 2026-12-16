@@ -63,16 +63,7 @@ void IsoCamera::update(const IRenderBackend& backend, const InputState& input,
             m_state.target.y += (world_before.y - world_after.y);
         }
     }
-}
-
-SemanticZoomTier IsoCamera::zoom_tier() const noexcept {
-    if (m_state.zoom >= MICRO_THRESHOLD) {
-        return SemanticZoomTier::Micro;
-    }
-    if (m_state.zoom >= MESO_THRESHOLD) {
-        return SemanticZoomTier::Meso;
-    }
-    return SemanticZoomTier::Macro;
+    m_lod.update(m_state.zoom);
 }
 
 } // namespace sim::client

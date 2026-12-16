@@ -226,7 +226,9 @@ if(SOCIETY_SIM_BUILD_CLIENT)
         add_executable(client_render_tests
             tests/client/test_client_main.cpp
             tests/client/test_iso_camera.cpp
+            tests/client/test_lod_policy.cpp
             tests/client/test_picking.cpp
+            tests/client/test_visual_tracker.cpp
             tests/client/test_world_renderer.cpp
         )
         target_include_directories(client_render_tests

@@ -340,6 +340,29 @@ struct LeaderGroupHighlight {
 
 } // namespace
 
+void WorldRenderer::collect_visible_chunks(const WorldGrid& world, const Rectf& world_bounds) {
+    m_visible_chunk_list.clear();
+    for (std::int32_t cy{0}; cy < world.chunks_y(); ++cy) {
+        for (std::int32_t cx{0}; cx < world.chunks_x(); ++cx) {
+            if (rect_intersects(compute_chunk_world_aabb(world, cx, cy), world_bounds)) {
+                m_visible_chunk_list.push_back(ChunkCoord{cx, cy});
+            }
+        }
+    }
+}
+
+template <typename Storage, typename Grid, typename Fn>
+void WorldRenderer::for_each_visible(const Storage& storage, const Grid& grid, Fn&& fn) {
+    for (const ChunkCoord cc : m_visible_chunk_list) {
+        for (const auto id : grid.chunk_occupants(cc)) {
+            ++m_entity_visits_last_frame;
+            if (const auto idx{storage.dense_index(id)}; idx.has_value()) {
+                fn(*idx);
+            }
+        }
+    }
+}
+
 void WorldRenderer::invalidate_cache() noexcept {
     m_cached_width = 0;
     m_cached_height = 0;
@@ -830,7 +853,9 @@ void WorldRenderer::prepare_frame(IRenderBackend& backend, const WorldGrid& worl
 
 void WorldRenderer::compute_chunk_population_stats(const WorldGrid& world,
                                                    const PersonStorage& people,
-                                                   const WildlifeStorage& wildlife) {
+                                                   const ChunkGrid& people_grid,
+                                                   const WildlifeStorage& wildlife,
+                                                   const WildlifeChunkGrid& wildlife_grid) {
     std::fill(m_chunk_pop.begin(), m_chunk_pop.end(), 0u);
     std::fill(m_chunk_grip.begin(), m_chunk_grip.end(), 0u);
     std::fill(m_chunk_predators.begin(), m_chunk_predators.end(), 0u);
@@ -839,29 +864,30 @@ void WorldRenderer::compute_chunk_population_stats(const WorldGrid& world,
     const std::int32_t chunks_x{world.chunks_x()};
     const std::size_t chunk_total{m_chunk_pop.size()};
 
+    // Only visible chunks are drawn, so only their occupants are read.
     const auto p_pos{people.positions()};
     const auto p_stress{people.stress()};
     const auto p_flags{people.flags()};
-    for (std::size_t i{0u}; i < people.size(); ++i) {
+    for_each_visible(people, people_grid, [&](std::size_t i) {
         const ChunkCoord cc{world.tile_to_chunk(p_pos[i])};
         const std::size_t c_idx{
             static_cast<std::size_t>(cc.y) * static_cast<std::size_t>(chunks_x) +
             static_cast<std::size_t>(cc.x)};
         if (c_idx >= chunk_total) {
-            continue;
+            return;
         }
         ++m_chunk_pop[c_idx];
         m_chunk_stress_sum[c_idx] += p_stress[i];
         if (has_flag(p_flags[i], PersonFlag::InInferiorGrip)) {
             ++m_chunk_grip[c_idx];
         }
-    }
+    });
 
     const auto w_pos{wildlife.positions()};
     const auto w_kinds{wildlife.kinds()};
-    for (std::size_t i{0u}; i < wildlife.size(); ++i) {
+    for_each_visible(wildlife, wildlife_grid, [&](std::size_t i) {
         if (w_kinds[i] != WildlifeKind::Predator) {
-            continue;
+            return;
         }
         const ChunkCoord cc{world.tile_to_chunk(w_pos[i])};
         const std::size_t c_idx{
@@ -870,7 +896,7 @@ void WorldRenderer::compute_chunk_population_stats(const WorldGrid& world,
         if (c_idx < chunk_total) {
             ++m_chunk_predators[c_idx];
         }
-    }
+    });
 }
 
 ColorRgba WorldRenderer::tile_fill_for_mode(const WorldGrid& world, std::size_t tile_idx,
@@ -905,8 +931,10 @@ ColorRgba WorldRenderer::tile_fill_for_mode(const WorldGrid& world, std::size_t 
 }
 
 void WorldRenderer::render(IRenderBackend& backend, const WorldGrid& world,
-                           const PersonStorage& people, const WildlifeStorage& wildlife,
-                           const BandStorage& bands, const SettlementStorage& settlements,
+                           const PersonStorage& people, const ChunkGrid& people_grid,
+                           const WildlifeStorage& wildlife,
+                           const WildlifeChunkGrid& wildlife_grid, const BandStorage& bands,
+                           const SettlementStorage& settlements,
                            const NameTable& name_table, const VisualTracker& tracker,
                            const IsoCamera& camera, MapMode map_mode,
                            std::optional<PersonId> selected_person,
@@ -916,12 +944,15 @@ void WorldRenderer::render(IRenderBackend& backend, const WorldGrid& world,
                            ColorRgba brush_preview_color, bool highlight_group,
                            float dt_seconds) {
     m_anim_time += dt_seconds;
+    m_entity_visits_last_frame = 0u;
+    m_last_lod = camera.lod();
+    const Rectf world_bounds{compute_world_view_bounds(backend, camera.state())};
+    collect_visible_chunks(world, world_bounds);
     if (map_mode == MapMode::PopulationStress) {
-        compute_chunk_population_stats(world, people, wildlife);
+        compute_chunk_population_stats(world, people, people_grid, wildlife, wildlife_grid);
     }
 
-    const Rectf world_bounds{compute_world_view_bounds(backend, camera.state())};
-    const SemanticZoomTier zoom_tier{camera.zoom_tier()};
+    const SemanticZoomTier zoom_tier{m_last_lod.tier};
 
     render_terrain(backend, world, camera, map_mode, world_bounds);
     if (zoom_tier == SemanticZoomTier::Micro && map_mode == MapMode::Terrain) {
@@ -933,13 +964,13 @@ void WorldRenderer::render(IRenderBackend& backend, const WorldGrid& world,
                            brush_preview_color);
 
     if (zoom_tier == SemanticZoomTier::Micro) {
-        build_and_render_micro_scene(backend, world, people, wildlife, bands, settlements,
-                                     name_table, tracker, world_bounds, selected_person,
-                                     hovered_tile, highlight_group);
+        build_and_render_micro_scene(backend, world, people, people_grid, wildlife,
+                                     wildlife_grid, bands, settlements, name_table, tracker,
+                                     world_bounds, selected_person, hovered_tile, highlight_group);
     } else {
-        render_meso_scene(backend, world, people, wildlife, bands, settlements, name_table, tracker,
-                          camera, world_bounds, selected_person, selected_settlement, hovered_tile,
-                          highlight_group);
+        render_meso_scene(backend, world, people, people_grid, wildlife, wildlife_grid, bands,
+                          settlements, name_table, tracker, m_last_lod, world_bounds,
+                          selected_person, selected_settlement, hovered_tile, highlight_group);
     }
 }
 
@@ -1109,27 +1140,35 @@ void WorldRenderer::render_tile_highlights(IRenderBackend& backend, const WorldG
 }
 
 void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& world,
-                                      const PersonStorage& people, const WildlifeStorage& wildlife,
+                                      const PersonStorage& people, const ChunkGrid& people_grid,
+                                      const WildlifeStorage& wildlife,
+                                      const WildlifeChunkGrid& wildlife_grid,
                                       const BandStorage& bands,
                                       const SettlementStorage& settlements,
                                       const NameTable& name_table, const VisualTracker& tracker,
-                                      const IsoCamera& camera, const Rectf& world_bounds,
+                                      const LodState& lod, const Rectf& world_bounds,
                                       std::optional<PersonId> selected_person,
                                       std::optional<SettlementId> selected_settlement,
                                       std::optional<TileCoord> hovered_tile,
                                       bool highlight_group) {
-    const SemanticZoomTier zoom_tier{camera.zoom_tier()};
+    const SemanticZoomTier zoom_tier{lod.tier};
     const LeaderGroupHighlight leader_highlight{
         resolve_leader_group_highlight(people, bands, settlements, selected_person,
                                        highlight_group)};
-    if (zoom_tier == SemanticZoomTier::Macro || m_visible_chunks_last_frame > 36u) {
+    if (lod.entity_detail == EntityDetail::Marker) {
+        // Squares instead of circles when the visible chunks hold a crowd: an on-screen count,
+        // read from bucket sizes, so it never depends on people far off screen.
+        std::size_t people_in_view{0u};
+        for (const ChunkCoord cc : m_visible_chunk_list) {
+            people_in_view += people_grid.chunk_occupants(cc).size();
+        }
+        const bool dense_crowd{people_in_view > 400u};
         const auto w_pos{wildlife.positions()};
         const auto w_kinds{wildlife.kinds()};
-        const bool dense_crowd{people.size() > 400u};
-        for (std::size_t i{0u}; i < wildlife.size(); ++i) {
+        for_each_visible(wildlife, wildlife_grid, [&](std::size_t i) {
             const Vec2f pos{tile_to_world(w_pos[i])};
             if (!point_in_rect(pos, world_bounds)) {
-                continue;
+                return;
             }
             const bool is_pred{w_kinds[i] == WildlifeKind::Predator};
             const ColorRgba col{
@@ -1139,16 +1178,16 @@ void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& 
             } else {
                 backend.draw_filled_circle(pos, 6.0f, col);
             }
-        }
+        });
 
         const auto p_ids{people.ids()};
         const auto p_pos{people.positions()};
         const auto p_types{people.cognitive_types()};
         const auto p_flags{people.flags()};
-        for (std::size_t i{0u}; i < people.size(); ++i) {
+        for_each_visible(people, people_grid, [&](std::size_t i) {
             const Vec2f pos{tile_to_world(p_pos[i])};
             if (!point_in_rect(pos, world_bounds)) {
-                continue;
+                return;
             }
             const bool is_sel{selected_person.has_value() && p_ids[i] == *selected_person};
             const bool is_grp{is_member_of_highlighted_group(
@@ -1174,7 +1213,7 @@ void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& 
                 backend.draw_rect_outline(Rectf{pos.x - 9.0f, pos.y - 9.0f, 18.0f, 18.0f}, 1.6f,
                                           ColorRgba{248u, 168u, 48u, 235u});
             }
-        }
+        });
         draw_band_banners(backend, world, bands, name_table, world_bounds, zoom_tier);
         draw_settlement_banners(backend, world, settlements, name_table, world_bounds, zoom_tier,
                                 selected_settlement);
@@ -1252,15 +1291,16 @@ void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& 
         }
     }
 
-    // Wildlife & people in Meso (use crisp GBA/DS silhouettes when zoom >= 0.85f)
-    const SemanticZoomTier entity_detail{
-        camera.state().zoom >= 0.85f ? SemanticZoomTier::Micro : SemanticZoomTier::Meso};
+    // Wildlife & people in Meso: full sprites when LodPolicy says so, else silhouettes.
+    const SemanticZoomTier entity_detail{lod.entity_detail == EntityDetail::Sprite
+                                             ? SemanticZoomTier::Micro
+                                             : SemanticZoomTier::Meso};
     const auto w_ids{wildlife.ids()};
     const auto w_pos{wildlife.positions()};
-    for (std::size_t i{0u}; i < wildlife.size(); ++i) {
+    for_each_visible(wildlife, wildlife_grid, [&](std::size_t i) {
         const EntityVisualPose pose{tracker.wildlife_pose(w_ids[i], w_pos[i])};
         if (!point_in_rect(pose.world_pos, world_bounds)) {
-            continue;
+            return;
         }
         const float elev{tile_elevation_px(world, w_pos[i])};
         const RenderItem item{
@@ -1268,16 +1308,16 @@ void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& 
             Vec2f{pose.world_pos.x, pose.world_pos.y - elev}, pose.bob_offset_px,
             pose.facing_right, pose.is_moving, false, false};
         draw_wildlife_sprite(backend, wildlife, item, entity_detail);
-    }
+    });
 
     const auto p_ids{people.ids()};
     const auto p_pos{people.positions()};
     std::optional<RenderItem> selected_item{};
     std::optional<RenderItem> hovered_item{};
-    for (std::size_t i{0u}; i < people.size(); ++i) {
+    for_each_visible(people, people_grid, [&](std::size_t i) {
         const EntityVisualPose pose{tracker.person_pose(p_ids[i], p_pos[i])};
         if (!point_in_rect(pose.world_pos, world_bounds)) {
-            continue;
+            return;
         }
         const float elev{tile_elevation_px(world, p_pos[i])};
         const bool is_sel{selected_person.has_value() && p_ids[i] == *selected_person};
@@ -1294,7 +1334,7 @@ void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& 
         } else if (is_hov && !hovered_item.has_value()) {
             hovered_item = item;
         }
-    }
+    });
     if (hovered_item.has_value()) {
         draw_person_nameplate(backend, people, name_table, *hovered_item);
     }
@@ -1308,7 +1348,9 @@ void WorldRenderer::render_meso_scene(IRenderBackend& backend, const WorldGrid& 
 
 void WorldRenderer::build_and_render_micro_scene(IRenderBackend& backend, const WorldGrid& world,
                                                  const PersonStorage& people,
+                                                 const ChunkGrid& people_grid,
                                                  const WildlifeStorage& wildlife,
+                                                 const WildlifeChunkGrid& wildlife_grid,
                                                  const BandStorage& bands,
                                                  const SettlementStorage& settlements,
                                                  const NameTable& name_table,
@@ -1392,26 +1434,26 @@ void WorldRenderer::build_and_render_micro_scene(IRenderBackend& backend, const 
 
     const auto w_ids{wildlife.ids()};
     const auto w_pos{wildlife.positions()};
-    for (std::size_t i{0u}; i < wildlife.size(); ++i) {
+    for_each_visible(wildlife, wildlife_grid, [&](std::size_t i) {
         const EntityVisualPose pose{tracker.wildlife_pose(w_ids[i], w_pos[i])};
         if (!point_in_rect(pose.world_pos, world_bounds)) {
-            continue;
+            return;
         }
         const float elev{tile_elevation_px(world, w_pos[i])};
         const Vec2f pos{pose.world_pos.x, pose.world_pos.y - elev};
         m_render_queue.push_back(RenderItem{
             pose.world_pos.y + 0.35f, RenderItemKind::Wildlife, static_cast<std::uint32_t>(i), 0u,
             pos, pose.bob_offset_px, pose.facing_right, pose.is_moving, false, false});
-    }
+    });
 
     const auto p_ids{people.ids()};
     const auto p_pos{people.positions()};
     std::optional<std::size_t> selected_item_idx{};
     std::optional<std::size_t> hovered_item_idx{};
-    for (std::size_t i{0u}; i < people.size(); ++i) {
+    for_each_visible(people, people_grid, [&](std::size_t i) {
         const EntityVisualPose pose{tracker.person_pose(p_ids[i], p_pos[i])};
         if (!point_in_rect(pose.world_pos, world_bounds)) {
-            continue;
+            return;
         }
         const float elev{tile_elevation_px(world, p_pos[i])};
         const Vec2f pos{pose.world_pos.x, pose.world_pos.y - elev};
@@ -1422,7 +1464,7 @@ void WorldRenderer::build_and_render_micro_scene(IRenderBackend& backend, const 
         m_render_queue.push_back(RenderItem{
             pose.world_pos.y + 0.45f, RenderItemKind::Person, static_cast<std::uint32_t>(i), 0u,
             pos, pose.bob_offset_px, pose.facing_right, pose.is_moving, is_sel, is_hov, is_grp});
-    }
+    });
 
     std::sort(m_render_queue.begin(), m_render_queue.end(),
               [](const RenderItem& a, const RenderItem& b) noexcept {
@@ -1537,7 +1579,7 @@ void WorldRenderer::draw_settlement_territories(
         return;
     }
 
-    if (zoom_tier == SemanticZoomTier::Macro || m_visible_chunks_last_frame > 36u) {
+    if (zoom_tier == SemanticZoomTier::Macro) {
         for (const SettlementData& s : settlements.settlements()) {
             const Vec2f base{tile_to_world(s.center_pos)};
             const float hw{static_cast<float>(s.territory_radius) * ISO_HALF_WIDTH};

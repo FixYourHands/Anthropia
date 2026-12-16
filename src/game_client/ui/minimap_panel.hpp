@@ -36,10 +36,14 @@ public:
     void destroy_resources(IRenderBackend& backend);
 
     /// Renders the minimap window when visible is true and handles click-to-pan interaction.
+    /// sim_revision must change whenever people, wildlife or settlements may have changed
+    /// (ObserverApp uses tick + applied commands). Entities are re-stamped at most every
+    /// ENTITY_REFRESH_FRAMES, and only after the revision moved, so a paused or idle sim costs
+    /// no per-entity work (audit P2-S).
     void draw(IRenderBackend& backend, const WorldGrid& world, const PersonStorage& people,
               const WildlifeStorage& wildlife, const SettlementStorage& settlements,
               IsoCamera& camera, MapMode map_mode, std::optional<PersonId> selected_person,
-              bool& visible);
+              std::uint64_t sim_revision, bool& visible);
 
 private:
     void rebuild_terrain_cache(const WorldGrid& world, MapMode map_mode);
@@ -53,10 +57,9 @@ private:
     std::int32_t m_cached_world_w{0};
     std::int32_t m_cached_world_h{0};
     MapMode m_cached_mode{MapMode::Terrain};
-    std::size_t m_cached_pop_count{0u};
-    std::size_t m_cached_wildlife_count{0u};
-    std::size_t m_cached_settlement_count{0u};
+    std::uint64_t m_stamped_revision{0u};
     std::uint64_t m_last_refresh_frame{0u};
+    std::uint64_t m_last_stamp_frame{0u};
     ViewportLayoutState m_layout{};
     bool m_dirty{true};
 };
