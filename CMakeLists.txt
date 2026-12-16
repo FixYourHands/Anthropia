@@ -29,7 +29,10 @@ add_library(sim_core STATIC
     src/sim_core/knowledge/knowledge_registry.cpp
     src/sim_core/sim_engine.cpp
     src/sim_core/sim_engine_actions.cpp
+    src/sim_core/sim_engine_agents.cpp
+    src/sim_core/sim_engine_civic.cpp
     src/sim_core/sim_engine_diagnostics.cpp
+    src/sim_core/sim_engine_settlement_work.cpp
     src/sim_core/social/band_storage.cpp
     src/sim_core/social/name_table.cpp
     src/sim_core/social/settlement_storage.cpp

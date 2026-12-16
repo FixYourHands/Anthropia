@@ -1,51 +1,24 @@
+// SimEngine core: construction, spawning and despawning, residency, movement, the tick loop,
+// Director commands and dead-entity pruning. The per-tick systems live in sibling translation
+// units: sim_engine_agents.cpp (wildlife and people), sim_engine_actions.cpp (person actions),
+// sim_engine_settlement_work.cpp (Farm, GatherMaterial, Build) and sim_engine_civic.cpp (bands,
+// births, founding, settlements).
+
 #include "sim_core/sim_engine.hpp"
 
-#include "sim_core/agents/utility_ai_tables.hpp"
 #include "sim_core/core/rng_stream.hpp"
 #include "sim_core/core/sim_random.hpp"
-#include "sim_core/sim_engine_internal.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <initializer_list>
-#include <utility>
 
 namespace sim {
 
-using detail::find_with_fallback;
-using detail::LOCAL_SEARCH_RADIUS;
-
 namespace {
 
-// Threat sensing hysteresis: a predator within THREAT_SENSE_RADIUS starts an interrupt, which
-// holds until it is beyond THREAT_RELEASE_RADIUS (its chase range), so a fleeing agent does not
-// re-trigger the fear spike every time the chaser crosses the inner line (audit P1-I).
-constexpr std::int32_t THREAT_SENSE_RADIUS{8};
-constexpr std::int32_t THREAT_RELEASE_RADIUS{10};
-constexpr std::int32_t PREY_HUNT_RADIUS{12};
-constexpr std::int32_t PREDATOR_CHASE_RADIUS{10};
-constexpr std::int32_t PREY_FLEE_RADIUS{5};
-constexpr float PREDATOR_ATTACK_DAMAGE{0.22f};
-constexpr std::int32_t BAND_JOIN_RADIUS{12};
 constexpr float GRIEF_ON_PARTNER_DEATH{0.35f};
 constexpr float GRIEF_ON_KIN_DEATH{0.25f};
-constexpr float BIRTH_CHANCE_PER_TICK{0.15f};
-
-[[nodiscard]] constexpr bool is_threat_response(ActionId action) noexcept {
-    return action == ActionId::Flee || action == ActionId::Defend ||
-           action == ActionId::Attack || action == ActionId::Rally ||
-           action == ActionId::ProtectDependant || action == ActionId::SeekShelter;
-}
-
-/// Copies every live handle, in dense order, so the caller can erase while iterating.
-template <typename Storage, typename Id>
-void snapshot_handles(const Storage& storage, std::vector<Id>& out) {
-    out.clear();
-    for (std::size_t i{0u}; i < storage.size(); ++i) {
-        out.push_back(storage.handle_at(i));
-    }
-}
 
 /// Collects every entity with health <= 0 in dense order, then despawns each.
 template <typename Storage, typename Id, typename Despawn>
@@ -60,11 +33,6 @@ void prune_dead(const Storage& storage, std::vector<Id>& scratch, Despawn&& desp
     for (const Id dead_id : scratch) {
         despawn(dead_id);
     }
-}
-
-/// How many CropPlots a settlement works toward: one per two residents, at least two.
-[[nodiscard]] std::size_t target_crop_plots(const SettlementData& settlement) noexcept {
-    return std::max<std::size_t>(2u, settlement.residents.size() / 2u);
 }
 
 } // namespace
@@ -158,31 +126,9 @@ PersonId SimEngine::spawn_offspring(PersonId parent_a, PersonId parent_b, TileCo
         return PersonId{};
     }
     const TileCoord norm_pos{*maybe_pos};
-    float status_a{0.0f};
-    float status_b{0.0f};
     std::uint32_t settlement_name_id{NameTable::EMPTY_TOKEN_ID};
-
-    auto resolve_status{[this, &settlement_name_id](PersonId pid) -> float {
-        const auto idx{m_people.dense_index(pid)};
-        if (!idx.has_value()) {
-            return 0.0f;
-        }
-        const SettlementId sid{m_people.settlement_ids()[*idx]};
-        if (const SettlementData* s{m_settlements.try_get(sid)}; s != nullptr) {
-            if (settlement_name_id == NameTable::EMPTY_TOKEN_ID) {
-                settlement_name_id = s->name_id;
-            }
-            return s->leader_id == pid ? 1.0f : 0.25f;
-        }
-        const BandId bid{m_people.band_ids()[*idx]};
-        if (const BandData* b{m_bands.try_get(bid)}; b != nullptr) {
-            return b->leader_id == pid ? 1.0f : 0.2f;
-        }
-        return 0.0f;
-    }};
-
-    status_a = resolve_status(parent_a);
-    status_b = resolve_status(parent_b);
+    const float status_a{parent_status(parent_a, settlement_name_id)};
+    const float status_b{parent_status(parent_b, settlement_name_id)};
 
     RngStream rng{stream_key(m_seed, m_tick, handle_bits(parent_a), RngPurpose::Offspring)};
     const PersonId child{m_people.spawn_offspring(parent_a, parent_b, norm_pos, rng,
@@ -202,6 +148,25 @@ PersonId SimEngine::spawn_offspring(PersonId parent_a, PersonId parent_b, TileCo
         (void)transfer_residency(child, inherited_band);
     }
     return child;
+}
+
+float SimEngine::parent_status(PersonId pid, std::uint32_t& settlement_name_id) const {
+    const auto idx{m_people.dense_index(pid)};
+    if (!idx.has_value()) {
+        return 0.0f;
+    }
+    const SettlementId sid{m_people.settlement_ids()[*idx]};
+    if (const SettlementData* s{m_settlements.try_get(sid)}; s != nullptr) {
+        if (settlement_name_id == NameTable::EMPTY_TOKEN_ID) {
+            settlement_name_id = s->name_id;
+        }
+        return s->leader_id == pid ? 1.0f : 0.25f;
+    }
+    const BandId bid{m_people.band_ids()[*idx]};
+    if (const BandData* b{m_bands.try_get(bid)}; b != nullptr) {
+        return b->leader_id == pid ? 1.0f : 0.2f;
+    }
+    return 0.0f;
 }
 
 bool SimEngine::despawn_person(PersonId id) noexcept {
@@ -445,35 +410,8 @@ void SimEngine::apply_spawn_batch(const SpawnBatch& batch, std::uint64_t key,
     RngStream trait_rng{splitmix64(key)};
     m_people.reserve(m_people.size() + batch.count);
 
-    auto spawn_at{[&](TileCoord tile) {
-        const std::uint64_t spawn_index{batch.first_spawn_index + record.spawned_people};
-        const SpawnIdentity identity{director_spawn_identity(spawn_index)};
-        // Ages 18-35 in a cluster, 18-41 when scattered (the client's historical ranges).
-        const std::uint64_t age_span{batch.layout == SpawnLayout::Cluster ? 18u : 24u};
-        const float age{18.0f + static_cast<float>((spawn_index + 1u) % age_span)};
-        const PersonId pid{spawn_person_from(
-            PersonSpawnDesc{tile, identity.cognitive_type, identity.sex, age,
-                            PersonStorage::DEFAULT_TRAIT_JITTER},
-            trait_rng)};
-        if (!pid.is_valid()) {
-            return;
-        }
-        if (!record.first_spawned_person.is_valid()) {
-            record.first_spawned_person = pid;
-        }
-        ++record.spawned_people;
-    }};
-
     if (batch.layout == SpawnLayout::Cluster) {
-        for (std::int32_t dy{-8}; dy <= 8 && record.spawned_people < batch.count; dy += 2) {
-            for (std::int32_t dx{-8}; dx <= 8 && record.spawned_people < batch.count; dx += 2) {
-                const auto tile{
-                    m_world.normalize_coord(TileCoord{batch.anchor.x + dx, batch.anchor.y + dy})};
-                if (tile.has_value() && m_world.is_walkable(*tile)) {
-                    spawn_at(*tile);
-                }
-            }
-        }
+        spawn_batch_cluster(batch, trait_rng, record);
         return;
     }
 
@@ -486,755 +424,44 @@ void SimEngine::apply_spawn_batch(const SpawnBatch& batch, std::uint64_t key,
         const auto y{static_cast<std::int32_t>(uniform_below(position_rng, height))};
         const TileCoord tile{x, y};
         if (m_world.is_walkable(tile)) {
-            spawn_at(tile);
+            spawn_batch_member(batch, tile, trait_rng, record);
         }
     }
 }
 
-void SimEngine::step_wildlife() {
-    const std::size_t count{m_wildlife.size()};
-    for (std::size_t i{0}; i < count; ++i) {
-        if (m_wildlife.health()[i] <= 0.0f) {
-            continue;
-        }
-        const WildlifeId wid{m_wildlife.ids()[i]};
-        const TileCoord pos{m_wildlife.positions()[i]};
-        const WildlifeKind kind{m_wildlife.kinds()[i]};
-
-        PersonId nearest_person{};
-        TileCoord nearest_pos{};
-        std::int32_t nearest_dist{PREDATOR_CHASE_RADIUS + 1};
-
-        // Nearest person in a bounded sample; an adjacent one is as near as it matters (attack
-        // and flee both act on dist <= 1), so the scan stops there.
-        visit_nearby_people(pos, handle_bits(wid), [&](PersonId pid) {
-            const auto p_idx{m_people.dense_index(pid)};
-            if (!p_idx.has_value() || m_people.health()[*p_idx] <= 0.0f) {
-                return false;
-            }
-            const TileCoord p_pos{m_people.positions()[*p_idx]};
-            const std::int32_t dist{m_world.chebyshev_distance(pos, p_pos)};
-            if (dist < nearest_dist) {
-                nearest_dist = dist;
-                nearest_person = pid;
-                nearest_pos = p_pos;
-            }
-            return nearest_dist <= 1;
-        });
-
-        if (kind == WildlifeKind::Predator) {
-            if (nearest_person.is_valid() && nearest_dist <= 1) {
-                if (m_wildlife.attack_cooldowns()[i] == 0u) {
-                    m_people.apply_damage(nearest_person, PREDATOR_ATTACK_DAMAGE);
-                    m_people.apply_threat_interrupt(nearest_person, 0.70f, 0.18f, pos, m_tick);
-                    m_wildlife.set_attack_cooldown(
-                        wid, WildlifeStorage::PREDATOR_ATTACK_COOLDOWN_TICKS);
-                }
-                continue;
-            }
-            if (nearest_person.is_valid() && nearest_dist <= PREDATOR_CHASE_RADIUS) {
-                if (const auto next{m_world.step_toward(pos, nearest_pos)}; next.has_value()) {
-                    move_wildlife(wid, *next);
-                }
-                continue;
-            }
-        } else if (nearest_person.is_valid() && nearest_dist <= PREY_FLEE_RADIUS) {
-            if (const auto next{m_world.step_away(pos, nearest_pos)}; next.has_value()) {
-                move_wildlife(wid, *next);
-            }
-            continue;
-        }
-
-        // Cadence and direction keyed on the animal, not its dense slot (audit P2-J).
-        if ((m_tick + wid.index) % 3u == 0u) {
-            const std::uint64_t key{
-                stream_key(m_seed, m_tick, handle_bits(wid), RngPurpose::WildlifeWander)};
-            if (const auto next{random_walkable_step(pos, key)}; next.has_value()) {
-                move_wildlife(wid, *next);
+void SimEngine::spawn_batch_cluster(const SpawnBatch& batch, RngStream& trait_rng,
+                                    CommandRecord& record) {
+    for (std::int32_t dy{-8}; dy <= 8 && record.spawned_people < batch.count; dy += 2) {
+        for (std::int32_t dx{-8}; dx <= 8 && record.spawned_people < batch.count; dx += 2) {
+            const auto tile{
+                m_world.normalize_coord(TileCoord{batch.anchor.x + dx, batch.anchor.y + dy})};
+            if (tile.has_value() && m_world.is_walkable(*tile)) {
+                spawn_batch_member(batch, *tile, trait_rng, record);
             }
         }
     }
 }
 
-void SimEngine::step_people() {
-    const std::size_t pop{m_people.size()};
-    for (std::size_t i{0}; i < pop; ++i) {
-        if (m_people.health()[i] <= 0.0f) {
-            continue;
-        }
-
-        const PersonId pid{m_people.ids()[i]};
-        const TileCoord pos{m_people.positions()[i]};
-        const bool interrupted{has_flag(m_people.flags()[i], PersonFlag::ThreatInterrupted)};
-        const std::int32_t threat_radius{interrupted ? THREAT_RELEASE_RADIUS
-                                                     : THREAT_SENSE_RADIUS};
-        const NearbyWildlife nearby{
-            scan_nearby_wildlife(pos, PREY_HUNT_RADIUS, threat_radius, m_scratch_wildlife)};
-        const bool threat_nearby{nearby.predator_id.is_valid() &&
-                                 nearby.predator_dist <= threat_radius};
-
-        if (threat_nearby) {
-            if (!interrupted) {
-                // A new threat: spike fear and stress once, break the lock, log the memory.
-                m_people.apply_threat_interrupt(pid, 0.55f, 0.12f, nearby.predator_pos, m_tick);
-            } else if (m_people.action_lock_ticks()[i] > 0u &&
-                       !is_threat_response(m_people.current_actions()[i])) {
-                // Same threat, but the agent locked into something else: re-plan, no new spike.
-                (void)m_people.set_action(pid, m_people.current_actions()[i], 0u);
-            }
-        } else if (interrupted) {
-            m_people.clear_threat_interrupt(pid);
-        }
-
-        if (m_people.action_lock_ticks()[i] == 0u) {
-            const LocalContext ctx{build_local_context(i, nearby, threat_nearby, &m_scan_stats)};
-            const ActionId chosen{m_people.evaluate_utility_action(i, ctx).action};
-            m_people.set_action(pid, chosen, ACTION_METADATA[to_index(chosen)].min_lock_ticks);
-        }
-
-        execute_person_action(i, nearby);
-    }
-}
-
-LocalContext SimEngine::build_local_context(std::size_t dense_idx, const NearbyWildlife& nearby,
-                                            bool threat_nearby,
-                                            NeighborScanStats* stats) const {
-    const std::size_t i{dense_idx};
-    const TileCoord pos{m_people.positions()[i]};
-    const SettlementId sid{m_people.settlement_ids()[i]};
-    const SettlementData* settlement{m_settlements.try_get(sid)};
-    // O(9) from bucket sizes. Everyone in the grid is alive during step_people: deaths so far
-    // this tick were pruned before it, and people cannot kill people in it.
-    // Allies are counted once here, from the same bucket sizes (audit P2-H).
-    const std::size_t people_near{m_chunk_grid.count_chunk_radius(pos, 1)};
-    const bool has_company{people_near > 1u};
-    const bool has_hut{settlement != nullptr &&
-                       m_settlements.has_built_structure(sid, StructureKind::Hut)};
-    const bool has_crop_plots{settlement != nullptr &&
-                              m_settlements.count_structures(sid, StructureKind::CropPlot) > 0u};
-    const bool can_plant_crop{settlement != nullptr &&
-                              m_people.knowledge()[i].level(KnowledgeDomain::Agriculture) >= 1u &&
-                              m_settlements.can_afford(sid, StructureKind::CropPlot)};
-    bool can_build_now{true};
-    if (settlement != nullptr) {
-        const bool has_pending{m_settlements.find_pending_structure(sid).has_value()};
-        const bool can_afford_next{m_settlements.can_afford(sid, StructureKind::CropPlot) ||
-                                   m_settlements.can_afford(sid, StructureKind::Hut) ||
-                                   m_settlements.can_afford(sid, StructureKind::Granary) ||
-                                   m_settlements.can_afford(sid, StructureKind::Workshop)};
-        can_build_now = has_pending || can_afford_next;
-    }
-
-    LocalContext ctx{};
-    ctx.threat_nearby = threat_nearby;
-    ctx.food_nearby = m_world.has_flora_in_chunk_radius(pos, 1) || nearby.prey_id.is_valid() ||
-                      (settlement != nullptr && settlement->stockpile.food >= 0.25f);
-    ctx.water_nearby = m_world.has_water_in_chunk_radius(pos, 1);
-    ctx.shelter_nearby = has_company || has_hut;
-    ctx.can_teach = has_company && has_teachable_peer(i, stats);
-    ctx.can_farm = has_crop_plots || can_plant_crop;
-    ctx.can_gather_material =
-        settlement != nullptr &&
-        (settlement->stockpile.timber < 20.0f || settlement->stockpile.stone < 20.0f ||
-         settlement->stockpile.flint < 20.0f || settlement->stockpile.clay < 20.0f);
-    ctx.can_build_now = can_build_now;
-    ctx.has_company = has_company;
-    ctx.ally_count = static_cast<std::uint16_t>(
-        std::min<std::size_t>(people_near > 0u ? people_near - 1u : 0u, UINT16_MAX));
-    ctx.threat_count = threat_nearby ? nearby.threat_count : std::uint16_t{0u};
-    return ctx;
-}
-
-std::optional<LocalContext> SimEngine::local_context(PersonId id) const {
-    const auto idx{m_people.dense_index(id)};
-    if (!idx.has_value()) {
-        return std::nullopt;
-    }
-    const TileCoord pos{m_people.positions()[*idx]};
-    const bool interrupted{has_flag(m_people.flags()[*idx], PersonFlag::ThreatInterrupted)};
-    const std::int32_t threat_radius{interrupted ? THREAT_RELEASE_RADIUS : THREAT_SENSE_RADIUS};
-    std::vector<WildlifeId> scratch{};
-    const NearbyWildlife nearby{
-        scan_nearby_wildlife(pos, PREY_HUNT_RADIUS, threat_radius, scratch)};
-    const bool threat_nearby{nearby.predator_id.is_valid() &&
-                             nearby.predator_dist <= threat_radius};
-    return build_local_context(*idx, nearby, threat_nearby, nullptr);
-}
-
-SimEngine::NearbyWildlife SimEngine::scan_nearby_wildlife(TileCoord pos, std::int32_t max_radius,
-                                                          std::int32_t threat_radius,
-                                                          std::vector<WildlifeId>& scratch) const {
-    NearbyWildlife result{};
-    result.predator_dist = max_radius + 1;
-    result.prey_dist = max_radius + 1;
-
-    m_wildlife_grid.query_chunk_radius(pos, 1, scratch);
-    for (const WildlifeId wid : scratch) {
-        const auto w_idx{m_wildlife.dense_index(wid)};
-        if (!w_idx.has_value() || m_wildlife.health()[*w_idx] <= 0.0f) {
-            continue;
-        }
-        const TileCoord w_pos{m_wildlife.positions()[*w_idx]};
-        const std::int32_t dist{m_world.chebyshev_distance(pos, w_pos)};
-        if (dist > max_radius) {
-            continue;
-        }
-        if (m_wildlife.kinds()[*w_idx] == WildlifeKind::Predator) {
-            if (dist <= threat_radius && result.threat_count < UINT16_MAX) {
-                ++result.threat_count;
-            }
-            if (dist < result.predator_dist) {
-                result.predator_dist = dist;
-                result.predator_id = wid;
-                result.predator_pos = w_pos;
-            }
-        } else if (dist < result.prey_dist) {
-            result.prey_dist = dist;
-            result.prey_id = wid;
-            result.prey_pos = w_pos;
-        }
-    }
-    return result;
-}
-
-void SimEngine::step_social_and_bands() {
-    if ((m_tick % 4u) != 0u) {
+void SimEngine::spawn_batch_member(const SpawnBatch& batch, TileCoord tile, RngStream& trait_rng,
+                                   CommandRecord& record) {
+    const std::uint64_t spawn_index{batch.first_spawn_index + record.spawned_people};
+    const SpawnIdentity identity{director_spawn_identity(spawn_index)};
+    // Ages 18-35 in a cluster, 18-41 when scattered (the client's historical ranges).
+    const std::uint64_t age_span{batch.layout == SpawnLayout::Cluster ? 18u : 24u};
+    const float age{18.0f + static_cast<float>((spawn_index + 1u) % age_span)};
+    const PersonId pid{spawn_person_from(
+        PersonSpawnDesc{tile, identity.cognitive_type, identity.sex, age,
+                        PersonStorage::DEFAULT_TRAIT_JITTER},
+        trait_rng)};
+    if (!pid.is_valid()) {
         return;
     }
-
-    m_scratch_founded_settlements.clear();
-
-    // 1. Unattached adults immigrate into nearby Settlements, or join/form Tier 1 Bands.
-    // A stale id doesn't count as affiliated, or its holder could never join anything
-    // (audit P2-D).
-    const std::size_t pop{m_people.size()};
-    for (std::size_t i{0u}; i < pop; ++i) {
-        if (m_people.health()[i] <= 0.0f || m_bands.is_alive(m_people.band_ids()[i]) ||
-            m_settlements.is_alive(m_people.settlement_ids()[i])) {
-            continue;
-        }
-        if (m_people.ages()[i] < SocialGraph::MIN_ADULT_AGE_YEARS) {
-            continue;
-        }
-        const PersonId pid{m_people.ids()[i]};
-        const TileCoord pos{m_people.positions()[i]};
-
-        SettlementId nearby_settlement{};
-        for (const SettlementData& s : m_settlements.settlements()) {
-            const std::size_t soft_cap{
-                std::max<std::size_t>(12u, static_cast<std::size_t>(s.housing_capacity) + 4u)};
-            if (s.residents.size() < soft_cap &&
-                m_world.chebyshev_distance(pos, s.center_pos) <=
-                    std::max(BAND_JOIN_RADIUS, s.territory_radius + 4)) {
-                nearby_settlement = s.id;
-                break;
-            }
-        }
-        if (nearby_settlement.is_valid() && transfer_residency(pid, nearby_settlement)) {
-            continue;
-        }
-
-        BandId target_band{};
-        PersonId unbanded_peer{};
-        for_each_peer(pos, pid, BAND_JOIN_RADIUS,
-                      [&](PersonId other, std::size_t o_idx, TileCoord, std::int32_t) {
-            const BandId other_band{m_people.band_ids()[o_idx]};
-            if (m_bands.is_alive(other_band)) {
-                const BandData* b{m_bands.try_get(other_band)};
-                if (b != nullptr && b->members.size() < BandStorage::IDEAL_MAX_SIZE) {
-                    target_band = other_band;
-                    return true;
-                }
-            } else if (!unbanded_peer.is_valid() &&
-                       m_people.ages()[o_idx] >= SocialGraph::MIN_ADULT_AGE_YEARS) {
-                unbanded_peer = other;
-            }
-            return false;
-        });
-
-        if (target_band.is_valid()) {
-            (void)transfer_residency(pid, target_band);
-        } else if (unbanded_peer.is_valid()) {
-            const NameTokens founder_names{m_people.name_tokens(i)};
-            RngStream name_rng{
-                stream_key(m_seed, m_tick, handle_bits(pid), RngPurpose::BandFoundName)};
-            const std::uint32_t band_name{m_name_table.generate_band_name(
-                founder_names.family_name_id, founder_names.given_name_id, name_rng)};
-            const BandId created{m_bands.create_band(band_name, pos, m_tick, m_next_band_color++)};
-            // The peer may be a Settlement resident (only band_ids is checked above), so it
-            // must leave its residents list too (audit P1-9).
-            (void)transfer_residency(pid, created);
-            (void)transfer_residency(unbanded_peer, created);
-            m_social_graph.adjust_mutual(pid, unbanded_peer, 0.10f, 0.10f, 0.0f, 0.05f, m_tick);
-            (void)m_bands.elect_leader(created, m_people, m_social_graph);
-        }
+    if (!record.first_spawned_person.is_valid()) {
+        record.first_spawned_person = pid;
     }
-
-    // 2. Refresh Band metrics, elect leaders, and split low-cohesion or overcrowded Bands.
-    snapshot_handles(m_bands, m_scratch_band_ids);
-
-    for (const BandId bid : m_scratch_band_ids) {
-        m_bands.refresh_metrics(bid, m_people, m_social_graph, m_world, m_delta_hours * 4.0f);
-        const BandData* band{m_bands.try_get(bid)};
-        if (band == nullptr) {
-            continue;
-        }
-        if (band->members.empty()) {
-            (void)m_bands.erase_band(bid);
-            continue;
-        }
-        if (try_found_settlement_from_band(bid)) {
-            continue;
-        }
-        if (m_bands.should_split(bid)) {
-            const TileCoord old_camp{band->camp_pos};
-            const TileCoord offset_target{
-                m_world.normalize_coord(TileCoord{old_camp.x + 24, old_camp.y + 16})
-                    .value_or(old_camp)};
-            const TileCoord new_camp{
-                m_world.find_nearest_flora(offset_target, LOCAL_SEARCH_RADIUS)
-                    .value_or(offset_target)};
-
-            NameTokens split_names{};
-            if (const auto lead_idx{m_people.dense_index(band->members.back())};
-                lead_idx.has_value()) {
-                split_names = m_people.name_tokens(*lead_idx);
-            }
-            RngStream name_rng{
-                stream_key(m_seed, m_tick, handle_bits(bid), RngPurpose::BandSplitName)};
-            const std::uint32_t child_name{m_name_table.generate_band_name(
-                split_names.family_name_id, split_names.given_name_id, name_rng)};
-            const BandId child_band{m_bands.split_band(EngineKey{}, bid, child_name, new_camp,
-                                                       m_tick, m_next_band_color++, m_people,
-                                                       m_social_graph, m_world)};
-            // split_band moved the members; repoint their band_ids to match (audit P1-D).
-            if (const BandData* cb{m_bands.try_get(child_band)}; cb != nullptr) {
-                for (const PersonId mover : cb->members) {
-                    (void)m_people.set_band(EngineKey{}, mover, child_band);
-                    (void)m_people.set_action(mover, ActionId::Migrate, 24u);
-                }
-            }
-        }
-    }
-
-    step_settlements();
-
-    // 3. Compatible partnered couples reproduce deterministically when healthy & nearby.
-    m_scratch_birth_pairs.clear();
-    for (std::size_t i{0u}; i < m_people.size(); ++i) {
-        const PersonId a{m_people.ids()[i]};
-        const KinshipRecord* kin{m_social_graph.kinship(a)};
-        if (kin == nullptr || !kin->partner.is_valid() || a.index >= kin->partner.index) {
-            continue;
-        }
-        const PersonId b{kin->partner};
-        if (!m_social_graph.can_reproduce(m_people, a, b, m_tick)) {
-            continue;
-        }
-        const auto b_idx{m_people.dense_index(b)};
-        if (!b_idx.has_value()) {
-            continue;
-        }
-        if (m_world.chebyshev_distance(m_people.positions()[i], m_people.positions()[*b_idx]) >
-            4) {
-            continue;
-        }
-        RngStream roll{stream_key(m_seed, m_tick, handle_bits(a), RngPurpose::BirthChance)};
-        if (bernoulli(roll, BIRTH_CHANCE_PER_TICK)) {
-            m_scratch_birth_pairs.emplace_back(a, b);
-        }
-    }
-
-    for (const auto& [parent_a, parent_b] : m_scratch_birth_pairs) {
-        const auto a_idx{m_people.dense_index(parent_a)};
-        if (a_idx.has_value()) {
-            (void)spawn_offspring(parent_a, parent_b, m_people.positions()[*a_idx]);
-        }
-    }
+    ++record.spawned_people;
 }
 
-std::optional<TileCoord> SimEngine::find_founding_site(TileCoord origin) const noexcept {
-    constexpr std::int32_t SITE_SEARCH_RADIUS{8};
-    constexpr std::int32_t WATER_SEARCH_RADIUS{6};
-    constexpr float MIN_FOUNDING_FERTILITY{0.45f};
-
-    std::optional<TileCoord> best{};
-    float best_score{-1e9f};
-
-    for (std::int32_t dy{-SITE_SEARCH_RADIUS}; dy <= SITE_SEARCH_RADIUS; ++dy) {
-        for (std::int32_t dx{-SITE_SEARCH_RADIUS}; dx <= SITE_SEARCH_RADIUS; ++dx) {
-            const auto cand{m_world.normalize_coord(TileCoord{origin.x + dx, origin.y + dy})};
-            if (!cand.has_value() || !m_world.is_walkable(*cand) || m_world.is_water(*cand)) {
-                continue;
-            }
-            const BiomeType biome{m_world.biome(*cand)};
-            if (biome == BiomeType::Mountain || biome == BiomeType::Ocean) {
-                continue;
-            }
-            const float fert{m_world.fertility(*cand)};
-            if (fert < MIN_FOUNDING_FERTILITY) {
-                continue;
-            }
-            const auto water{m_world.find_nearest_water(*cand, WATER_SEARCH_RADIUS)};
-            if (!water.has_value()) {
-                continue;
-            }
-            if (!m_world.is_territory_clear(*cand, SettlementStorage::BASE_TERRITORY_RADIUS + 4)) {
-                continue;
-            }
-            const std::int32_t dist_origin{m_world.chebyshev_distance(origin, *cand)};
-            const std::int32_t dist_water{m_world.chebyshev_distance(*cand, *water)};
-            const float score{fert - (0.04f * static_cast<float>(dist_origin)) -
-                              (0.05f * static_cast<float>(dist_water))};
-            if (score > best_score) {
-                best_score = score;
-                best = *cand;
-            }
-        }
-    }
-    return best;
-}
-
-bool SimEngine::try_found_settlement_from_band(BandId band_id) {
-    const BandData* band{m_bands.try_get(band_id)};
-    if (band == nullptr || band->members.size() < SettlementStorage::MIN_FOUNDING_BAND_SIZE ||
-        band->cohesion < SettlementStorage::MIN_FOUNDING_COHESION) {
-        return false;
-    }
-
-    const bool has_agri{
-        band->knowledge_union.level(KnowledgeDomain::Agriculture) >= 1u};
-    const bool has_const{
-        band->knowledge_union.level(KnowledgeDomain::PrimitiveConstruction) >= 1u};
-    if (!has_agri && !has_const) {
-        return false;
-    }
-
-    const auto site{find_founding_site(band->camp_pos)};
-    if (!site.has_value()) {
-        return false;
-    }
-
-    NameTokens founder_names{};
-    const PersonId founder_id{
-        band->leader_id.is_valid() ? band->leader_id : band->members.front()};
-    if (const auto f_idx{m_people.dense_index(founder_id)}; f_idx.has_value()) {
-        founder_names = m_people.name_tokens(*f_idx);
-    }
-
-    const bool near_river{m_world.find_nearest_water(*site, 4).has_value()};
-    RngStream name_rng{
-        stream_key(m_seed, m_tick, handle_bits(band_id), RngPurpose::SettlementName)};
-    const std::uint32_t settlement_name{m_name_table.generate_settlement_name(
-        founder_names.family_name_id, founder_names.given_name_id, m_world.biome(*site),
-        near_river, name_rng)};
-
-    const SettlementId sid{m_settlements.create_settlement(
-        settlement_name, *site, m_tick, m_next_settlement_color++)};
-    if (!sid.is_valid()) {
-        return false;
-    }
-
-    if (m_settlements.place_structure(sid, StructureKind::Hearth, *site, true)) {
-        (void)m_world.set_tile_structure(*site, StructureKind::Hearth);
-    }
-    if (band->pooled_food > 0.0f) {
-        (void)m_settlements.deposit_resource(sid, SettlementResource::Food, band->pooled_food);
-    }
-
-    // Copy first: each transfer removes the member from the band, and the last one erases it.
-    m_scratch_movers.assign(band->members.begin(), band->members.end());
-    band = nullptr;
-    for (const PersonId member : m_scratch_movers) {
-        (void)transfer_residency(member, sid);
-    }
-
-    (void)m_settlements.elect_leader(sid, m_people, m_social_graph);
-    m_settlements.refresh_metrics(sid, m_people, m_social_graph, m_world, 0.0f);
-    // Claim after the refresh, which grows the radius with the residents just moved in.
-    // step_settlements skips this settlement for the rest of the pass, so it is refreshed once
-    // (audit P2-N).
-    if (const SettlementData* s{m_settlements.try_get(sid)}; s != nullptr) {
-        m_world.claim_territory_disc(*site, s->territory_radius, sid);
-    }
-    m_scratch_founded_settlements.push_back(sid);
-    // Still alive only if it held dead members that the transfers skipped.
-    (void)m_bands.erase_band(band_id);
-    return true;
-}
-
-void SimEngine::step_settlements() {
-    snapshot_handles(m_settlements, m_scratch_settlement_ids);
-
-    for (const SettlementId sid : m_scratch_settlement_ids) {
-        // Founding refreshed it already this pass (audit P2-N). Founding is rare, so the list
-        // is short.
-        if (std::find(m_scratch_founded_settlements.begin(), m_scratch_founded_settlements.end(),
-                      sid) != m_scratch_founded_settlements.end()) {
-            continue;
-        }
-        const std::int32_t prev_radius{
-            m_settlements.try_get(sid) != nullptr ? m_settlements.try_get(sid)->territory_radius
-                                                  : 0};
-        m_settlements.refresh_metrics(sid, m_people, m_social_graph, m_world, m_delta_hours * 4.0f);
-        const SettlementData* s{m_settlements.try_get(sid)};
-        if (s == nullptr) {
-            continue;
-        }
-        if (s->residents.empty()) {
-            m_world.clear_settlement_territory(sid);
-            (void)m_settlements.erase_settlement(sid);
-            continue;
-        }
-        if (s->territory_radius > prev_radius) {
-            m_world.claim_territory_disc(s->center_pos, s->territory_radius, sid);
-        } else if (s->territory_radius < prev_radius) {
-            // A shrinking settlement gives up its outer ring, except built tiles (Pass 2A P3).
-            m_world.release_territory_beyond(s->center_pos, s->territory_radius, sid);
-        }
-    }
-}
-
-std::optional<TileCoord> SimEngine::find_settlement_build_tile(const SettlementData& settlement,
-                                                                 bool prefer_fertile) const noexcept {
-    const std::int32_t radius{std::min(settlement.territory_radius, 5)};
-    std::optional<TileCoord> best{};
-    float best_score{-1e9f};
-
-    for (std::int32_t dy{-radius}; dy <= radius; ++dy) {
-        for (std::int32_t dx{-radius}; dx <= radius; ++dx) {
-            const auto cand{m_world.normalize_coord(
-                TileCoord{settlement.center_pos.x + dx, settlement.center_pos.y + dy})};
-            if (!cand.has_value() || !m_world.is_walkable(*cand) || m_world.is_water(*cand)) {
-                continue;
-            }
-            if (m_world.tile_structure(*cand) != StructureKind::None) {
-                continue;
-            }
-            if (m_world.settlement_owner(*cand) != settlement.id) {
-                continue;
-            }
-            const float fert{m_world.fertility(*cand)};
-            if (prefer_fertile && fert < 0.35f) {
-                continue;
-            }
-            const std::int32_t dist{m_world.chebyshev_distance(settlement.center_pos, *cand)};
-            const float score{(prefer_fertile ? fert : 0.0f) -
-                              (0.05f * static_cast<float>(dist))};
-            if (score > best_score) {
-                best_score = score;
-                best = *cand;
-            }
-        }
-    }
-    return best;
-}
-
-void SimEngine::perform_farm(std::size_t dense_idx) {
-    const PersonId pid{m_people.ids()[dense_idx]};
-    const TileCoord pos{m_people.positions()[dense_idx]};
-    const SettlementId sid{m_people.settlement_ids()[dense_idx]};
-    const SettlementData* s{m_settlements.try_get(sid)};
-    if (s == nullptr) {
-        return;
-    }
-
-    const KnowledgeMap& kmap{m_people.knowledge()[dense_idx]};
-    if (const auto ripe{m_settlements.find_ripe_crop_plot(sid)}; ripe.has_value()) {
-        if (m_world.chebyshev_distance(pos, *ripe) <= 1) {
-            const std::uint8_t agri_lv{kmap.level(KnowledgeDomain::Agriculture)};
-            const float mult{1.0f + (0.25f * static_cast<float>(agri_lv))};
-            const float yield{m_settlements.harvest_crop_plot(sid, *ripe, mult)};
-            if (yield > 0.0f) {
-                if (agri_lv < 3u) {
-                    (void)m_world.degrade_fertility(*ripe, 0.015f);
-                }
-                grant_xp_with_memory(pid, KnowledgeDomain::Agriculture, 0.45f, *ripe);
-                if (m_people.hunger()[dense_idx] >= 0.35f) {
-                    const float meal{
-                        m_settlements.withdraw_resource(sid, SettlementResource::Food, 0.40f)};
-                    (void)m_people.relieve_hunger(pid, meal);
-                }
-            }
-        } else {
-            (void)step_person_toward(dense_idx, *ripe);
-        }
-        return;
-    }
-
-    if (kmap.level(KnowledgeDomain::Agriculture) >= 1u &&
-        m_settlements.count_structures(sid, StructureKind::CropPlot) < target_crop_plots(*s) &&
-        m_settlements.can_afford(sid, StructureKind::CropPlot)) {
-        if (const auto plot_tile{find_settlement_build_tile(*s, true)}; plot_tile.has_value()) {
-            if (m_world.chebyshev_distance(pos, *plot_tile) <= 1) {
-                if (m_settlements.consume_structure_cost(sid, StructureKind::CropPlot) &&
-                    m_settlements.place_structure(sid, StructureKind::CropPlot, *plot_tile)) {
-                    (void)m_world.set_tile_structure(*plot_tile, StructureKind::CropPlot);
-                    grant_xp_with_memory(pid, KnowledgeDomain::Agriculture, 0.35f * m_delta_hours,
-                                         *plot_tile);
-                }
-            } else {
-                (void)step_person_toward(dense_idx, *plot_tile);
-            }
-            return;
-        }
-    }
-
-    for (const StructureRecord& rec : s->structures) {
-        if (rec.kind == StructureKind::CropPlot) {
-            if (m_world.chebyshev_distance(pos, rec.pos) <= 1) {
-                grant_xp_with_memory(pid, KnowledgeDomain::Agriculture, 0.25f * m_delta_hours,
-                                     rec.pos);
-            } else {
-                (void)step_person_toward(dense_idx, rec.pos);
-            }
-            return;
-        }
-    }
-}
-
-void SimEngine::perform_gather_material(std::size_t dense_idx) {
-    const PersonId pid{m_people.ids()[dense_idx]};
-    const TileCoord pos{m_people.positions()[dense_idx]};
-    const SettlementId sid{m_people.settlement_ids()[dense_idx]};
-    const SettlementData* s{m_settlements.try_get(sid)};
-    if (s == nullptr) {
-        return;
-    }
-
-    // Select lowest stockpile material below reserve target.
-    SettlementResource target_res{SettlementResource::Timber};
-    float lowest{s->stockpile.timber};
-    if (s->stockpile.stone < lowest) {
-        lowest = s->stockpile.stone;
-        target_res = SettlementResource::Stone;
-    }
-    if (s->stockpile.flint < lowest) {
-        lowest = s->stockpile.flint;
-        target_res = SettlementResource::Flint;
-    }
-    if (s->stockpile.clay < lowest) {
-        target_res = SettlementResource::Clay;
-    }
-
-    std::optional<TileCoord> source{};
-    KnowledgeDomain xp_domain{KnowledgeDomain::Toolmaking};
-
-    constexpr std::int32_t MATERIAL_SEARCH_RADIUS{24};
-    const auto find_mineral{[&](ResourceKind kind) {
-        return find_with_fallback(
-            [&](std::int32_t r) { return m_world.find_nearest_mineral(pos, r, kind); },
-            LOCAL_SEARCH_RADIUS, MATERIAL_SEARCH_RADIUS);
-    }};
-    switch (target_res) {
-    case SettlementResource::Timber:
-        source = find_with_fallback(
-            [&](std::int32_t r) { return m_world.find_nearest_forest_flora(pos, r); },
-            LOCAL_SEARCH_RADIUS, MATERIAL_SEARCH_RADIUS);
-        if (!source.has_value()) {
-            source = m_world.find_nearest_flora(pos, LOCAL_SEARCH_RADIUS);
-        }
-        break;
-    case SettlementResource::Stone:
-        source = find_mineral(ResourceKind::Stone);
-        break;
-    case SettlementResource::Flint:
-        source = find_mineral(ResourceKind::Flint);
-        break;
-    case SettlementResource::Clay:
-        source = find_with_fallback(
-            [&](std::int32_t r) { return m_world.find_nearest_clay_source(pos, r); },
-            LOCAL_SEARCH_RADIUS, MATERIAL_SEARCH_RADIUS);
-        xp_domain = KnowledgeDomain::Pottery;
-        break;
-    case SettlementResource::Food:
-    case SettlementResource::Count:
-        break;
-    }
-
-    if (source.has_value()) {
-        if (m_world.chebyshev_distance(pos, *source) <= 1) {
-            float gathered{0.65f * m_delta_hours};
-            if (target_res == SettlementResource::Timber) {
-                gathered += m_world.harvest_flora(*source, 0.25f);
-            }
-            (void)m_settlements.deposit_resource(sid, target_res, gathered);
-            grant_xp_with_memory(pid, xp_domain, 0.30f * m_delta_hours, *source,
-                                 XpFallback{KnowledgeDomain::Toolmaking, 0.30f * m_delta_hours});
-        } else {
-            (void)step_person_toward(dense_idx, *source);
-        }
-        return;
-    }
-
-    // Surface scavenge fallback when rich deposits are absent in search radius.
-    (void)m_settlements.deposit_resource(sid, target_res, 0.25f * m_delta_hours);
-    grant_xp_with_memory(pid, xp_domain, 0.20f * m_delta_hours, pos,
-                         XpFallback{KnowledgeDomain::Toolmaking, 0.20f * m_delta_hours});
-}
-
-void SimEngine::perform_settlement_build(std::size_t dense_idx) {
-    const PersonId pid{m_people.ids()[dense_idx]};
-    const TileCoord pos{m_people.positions()[dense_idx]};
-    const SettlementId sid{m_people.settlement_ids()[dense_idx]};
-    const SettlementData* s{m_settlements.try_get(sid)};
-
-    // Building without PrimitiveConstruction's prerequisites trains NaturalShelter instead.
-    const XpFallback shelter_xp{KnowledgeDomain::NaturalShelter, 0.30f * m_delta_hours};
-    if (s == nullptr) {
-        grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction, 0.40f * m_delta_hours,
-                             pos, shelter_xp);
-        return;
-    }
-
-    if (const auto pending{m_settlements.find_pending_structure(sid)}; pending.has_value()) {
-        if (m_world.chebyshev_distance(pos, *pending) <= 2) {
-            const float lv_bonus{
-                1.0f + (0.20f * static_cast<float>(
-                                    m_people.knowledge()[dense_idx].level(
-                                        KnowledgeDomain::PrimitiveConstruction)))};
-            (void)m_settlements.advance_structure_work(sid, *pending,
-                                                       0.45f * m_delta_hours * lv_bonus);
-            grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction,
-                                 0.45f * m_delta_hours, *pending, shelter_xp);
-        } else {
-            (void)step_person_toward(dense_idx, *pending);
-        }
-        return;
-    }
-
-    StructureKind desired{StructureKind::None};
-    if (!m_settlements.has_built_structure(sid, StructureKind::Hearth)) {
-        desired = StructureKind::Hearth;
-    } else if (s->housing_capacity < static_cast<std::uint32_t>(s->residents.size())) {
-        desired = StructureKind::Hut;
-    } else if ((s->knowledge_union.level(KnowledgeDomain::Agriculture) >= 1u ||
-                m_people.knowledge()[dense_idx].level(KnowledgeDomain::Agriculture) >= 1u) &&
-               m_settlements.count_structures(sid, StructureKind::CropPlot) <
-                   target_crop_plots(*s)) {
-        desired = StructureKind::CropPlot;
-    } else if (m_settlements.count_structures(sid, StructureKind::Granary) <
-               1u + (s->residents.size() / 12u)) {
-        desired = StructureKind::Granary;
-    } else if (!m_settlements.has_built_structure(sid, StructureKind::Workshop)) {
-        desired = StructureKind::Workshop;
-    }
-
-    if (desired != StructureKind::None && m_settlements.can_afford(sid, desired)) {
-        const bool prefer_fertile{desired == StructureKind::CropPlot};
-        if (const auto tile{find_settlement_build_tile(*s, prefer_fertile)}; tile.has_value()) {
-            if (m_settlements.consume_structure_cost(sid, desired) &&
-                m_settlements.place_structure(sid, desired, *tile)) {
-                (void)m_world.set_tile_structure(*tile, desired);
-                grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction,
-                                     0.35f * m_delta_hours, *tile, shelter_xp);
-                return;
-            }
-        }
-    }
-
-    grant_xp_with_memory(pid, KnowledgeDomain::PrimitiveConstruction, 0.30f * m_delta_hours, pos);
-}
 
 std::optional<TileCoord> SimEngine::random_walkable_step(TileCoord from, std::uint64_t key) {
     static constexpr std::array<TileCoord, 8> OFFSETS{{

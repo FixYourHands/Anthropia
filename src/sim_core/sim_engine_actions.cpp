@@ -1,7 +1,7 @@
 // SimEngine action execution: execute_person_action dispatches the person's locked ActionId to
 // one act_* function (a switch, no virtual dispatch), plus the teach, experiment, XP and
 // movement helpers those functions share. Farm, GatherMaterial and Build are settlement work
-// and stay in sim_engine.cpp.
+// and live in sim_engine_settlement_work.cpp.
 
 #include "sim_core/sim_engine.hpp"
 

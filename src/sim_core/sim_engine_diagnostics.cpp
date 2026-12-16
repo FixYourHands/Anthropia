@@ -194,6 +194,26 @@ void hash_world(Fnv1aHasher& h, const WorldGrid& world) noexcept {
     }
 }
 
+/// Reports each occupant of chunk that is stale, stored outside chunk, or already seen in
+/// another bucket, and marks the live ones seen.
+template <typename Storage, typename Grid>
+void check_chunk_bucket(const Storage& storage, const Grid& grid, ChunkCoord chunk,
+                        InvariantKind kind, std::vector<std::uint8_t>& seen,
+                        InvariantReport& report) {
+    for (const auto id : grid.chunk_occupants(chunk)) {
+        const auto idx{storage.dense_index(id)};
+        if (!idx.has_value()) {
+            report.add(kind, id.index, id.generation);
+            continue;
+        }
+        const bool wrong_bucket{grid.world_to_chunk(storage.positions()[*idx]) != chunk};
+        if (wrong_bucket || seen[*idx] != 0u) {
+            report.add(kind, id.index, id.generation);
+        }
+        seen[*idx] = 1u;
+    }
+}
+
 /// Checks that every grid occupant is a live entity bucketed under its stored position, that
 /// no entity is bucketed twice, and that every live entity is bucketed. O(entities + chunks).
 template <typename Storage, typename Grid>
@@ -202,19 +222,7 @@ void check_grid_sync(const Storage& storage, const Grid& grid, InvariantKind kin
     std::vector<std::uint8_t> seen(storage.size(), std::uint8_t{0u});
     for (std::int32_t cy{0}; cy < grid.chunks_y(); ++cy) {
         for (std::int32_t cx{0}; cx < grid.chunks_x(); ++cx) {
-            const ChunkCoord chunk{cx, cy};
-            for (const auto id : grid.chunk_occupants(chunk)) {
-                const auto idx{storage.dense_index(id)};
-                if (!idx.has_value()) {
-                    report.add(kind, id.index, id.generation);
-                    continue;
-                }
-                const bool wrong_bucket{grid.world_to_chunk(storage.positions()[*idx]) != chunk};
-                if (wrong_bucket || seen[*idx] != 0u) {
-                    report.add(kind, id.index, id.generation);
-                }
-                seen[*idx] = 1u;
-            }
+            check_chunk_bucket(storage, grid, ChunkCoord{cx, cy}, kind, seen, report);
         }
     }
     for (std::size_t i{0}; i < storage.size(); ++i) {

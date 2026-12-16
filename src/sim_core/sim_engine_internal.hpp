@@ -1,7 +1,7 @@
 #pragma once
 
-// Private to SimEngine's translation units (sim_engine.cpp, sim_engine_actions.cpp): the
-// tuning constants and templates more than one of them needs. Not part of sim_core's API.
+// Private to SimEngine's translation units (sim_engine*.cpp): the tuning constants and
+// templates more than one of them needs. Not part of sim_core's API.
 
 #include "sim_core/core/rng_stream.hpp"
 #include "sim_core/sim_engine.hpp"

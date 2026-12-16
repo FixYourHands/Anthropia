@@ -193,15 +193,88 @@ private:
         float gap{0.0f};
     };
 
+    /// The nearest live person a wild animal sees (id invalid if none within its chase range).
+    struct NearestPerson {
+        PersonId id{};
+        TileCoord pos{};
+        std::int32_t dist{0};
+    };
+
+    /// What a person senses of wildlife this tick, with the threat-interrupt hysteresis applied.
+    struct WildlifeSense {
+        NearbyWildlife nearby{};
+        bool threat_nearby{false};
+    };
+
+    // --- sim_engine_agents.cpp ---
     void step_wildlife();
+    /// Nearest live person to pos in the bounded neighbor sample keyed on sampler.
+    [[nodiscard]] NearestPerson find_nearest_person(TileCoord pos, std::uint64_t sampler);
+    /// Attacks an adjacent person or chases one in range. Returns false if it did neither.
+    bool step_predator(std::size_t dense_idx, const NearestPerson& near);
+    /// Steps away from a person within PREY_FLEE_RADIUS. Returns false if none is that close.
+    bool step_prey(std::size_t dense_idx, const NearestPerson& near);
+    /// Every third tick (staggered by id), one random walkable step.
+    void wander_wildlife(std::size_t dense_idx);
     void step_people();
+    /// Scans wildlife around the person at the sense or release radius, by whether a threat
+    /// interrupt is already active. scratch is the query buffer.
+    [[nodiscard]] WildlifeSense sense_wildlife(std::size_t dense_idx,
+                                               std::vector<WildlifeId>& scratch) const;
+    /// Starts a threat interrupt for a new threat, re-plans an agent locked into a non-threat
+    /// action under the same threat, and clears the interrupt once the threat is gone.
+    void refresh_threat_state(std::size_t dense_idx, const WildlifeSense& sense);
+
+    // --- sim_engine_civic.cpp ---
     void step_social_and_bands();
+    /// Each live adult in no live container immigrates to a nearby Settlement, or joins or
+    /// forms a Band.
+    void assign_unaffiliated_adults();
+    /// The first Settlement with room whose reach covers pos, or an invalid id.
+    [[nodiscard]] SettlementId find_settlement_to_join(TileCoord pos) const;
+    void join_or_form_band(std::size_t dense_idx);
+    void form_band(std::size_t founder_idx, PersonId peer);
+    /// Refreshes every Band, erases empty ones, founds Settlements and splits Bands.
+    void update_bands();
+    void split_band_at(BandId bid);
+    /// Rolls a birth for each nearby partnered couple that can reproduce.
+    void schedule_births();
+    void spawn_scheduled_births();
     void step_settlements();
     [[nodiscard]] bool try_found_settlement_from_band(BandId band_id);
+    [[nodiscard]] bool can_found_settlement(const BandData& band) const noexcept;
+    [[nodiscard]] std::uint32_t name_founded_settlement(BandId band_id, const BandData& band,
+                                                        TileCoord site);
+    /// Transfers every band member into sid; the band may be erased by the last transfer.
+    void move_band_into_settlement(const BandData& band, SettlementId sid);
     [[nodiscard]] std::optional<TileCoord> find_founding_site(TileCoord origin) const noexcept;
+
+    // --- sim_engine_settlement_work.cpp ---
     [[nodiscard]] std::optional<TileCoord> find_settlement_build_tile(
         const SettlementData& settlement, bool prefer_fertile) const noexcept;
+    /// Harvests the ripe plot if adjacent, else steps toward it.
+    void harvest_crop_plot(std::size_t dense_idx, TileCoord plot);
+    /// Plants (or walks to) a new CropPlot if the person can and the settlement wants one.
+    /// Returns false if there was nothing to plant.
+    bool try_plant_crop_plot(std::size_t dense_idx, const SettlementData& settlement);
+    /// Tends (or walks to) the settlement's first CropPlot.
+    void tend_crop_plot(std::size_t dense_idx, const SettlementData& settlement);
+    /// The nearest source of material (LOCAL radius, then the material radius).
+    [[nodiscard]] std::optional<TileCoord> find_material_source(
+        TileCoord pos, SettlementResource material) const;
+    /// Works on (or walks to) the settlement's pending structure.
+    void work_pending_structure(std::size_t dense_idx, TileCoord pending,
+                                const XpFallback& shelter_xp);
+    /// The next structure the settlement needs, in priority order, or None.
+    [[nodiscard]] StructureKind choose_next_structure(const SettlementData& settlement,
+                                                      std::size_t dense_idx) const;
+
+    // --- sim_engine.cpp ---
     void prune_dead_entities() noexcept;
+    /// A parent's status for offspring trait inheritance: 1 for a leader, 0.25 for a Settlement
+    /// resident, 0.2 for a Band member, else 0. Sets settlement_name_id from the parent's
+    /// Settlement if it is still EMPTY_TOKEN_ID.
+    [[nodiscard]] float parent_status(PersonId pid, std::uint32_t& settlement_name_id) const;
     void leave_civic_containers(PersonId id, BandId band_id,
                                 SettlementId settlement_id) noexcept;
     /// Nearest predator and prey within max_radius, and the predators within threat_radius;
@@ -302,6 +375,12 @@ private:
     [[nodiscard]] PersonId spawn_person_from(const PersonSpawnDesc& desc, RngStream& rng);
     void apply_command(CommandRecord& record);
     void apply_spawn_batch(const SpawnBatch& batch, std::uint64_t key, CommandRecord& record);
+    /// Cluster layout: walkable tiles on a 2-tile lattice within 8 tiles of the anchor.
+    void spawn_batch_cluster(const SpawnBatch& batch, RngStream& trait_rng,
+                             CommandRecord& record);
+    /// Spawns the batch's next person at tile and records it.
+    void spawn_batch_member(const SpawnBatch& batch, TileCoord tile, RngStream& trait_rng,
+                            CommandRecord& record);
 
     // No sequential engine PRNG (audit P2-K, batch B14): every draw site makes its own
     // RngStream from stream_key(m_seed, m_tick, id, purpose), keyed on a handle, never on a
