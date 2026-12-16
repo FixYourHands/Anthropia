@@ -215,7 +215,32 @@ private:
                                                    const NearbyWildlife& nearby,
                                                    bool threat_nearby,
                                                    NeighborScanStats* stats) const;
+    /// Runs the person's locked action: a switch over ActionId that calls one act_* or
+    /// perform_* function (sim_engine_actions.cpp; audit Pass 2B decomposition, batch B21b).
     void execute_person_action(std::size_t dense_idx, const NearbyWildlife& nearby);
+    void act_drink(std::size_t dense_idx);
+    void act_forage(std::size_t dense_idx);
+    void act_hunt(std::size_t dense_idx, const NearbyWildlife& nearby);
+    void act_rest(std::size_t dense_idx);
+    void act_flee(std::size_t dense_idx, const NearbyWildlife& nearby);
+    /// Defend, Attack and ProtectDependant.
+    void act_combat(std::size_t dense_idx, ActionId action, const NearbyWildlife& nearby);
+    void act_rally(std::size_t dense_idx);
+    void act_socialize(std::size_t dense_idx);
+    void act_migrate(std::size_t dense_idx);
+    void act_share_food(std::size_t dense_idx);
+    void act_craft(std::size_t dense_idx);
+    void act_seek_shelter(std::size_t dense_idx);
+    /// Eats from the Settlement stockpile if inside its territory, else from the Band pool if
+    /// within 6 tiles of camp. Returns true if any food was drawn.
+    [[nodiscard]] bool eat_from_stores(std::size_t dense_idx);
+    /// Harvests the person's tile: hunger relief scaled by Foraging mastery, Foraging and Botany
+    /// XP, surplus to the stores once sated, and a FoodFound memory if they were hungry.
+    void forage_here(std::size_t dense_idx);
+    /// Steps toward the nearest flora (LOCAL radius, then WIDE). Returns true if moved.
+    bool seek_nearest_flora(std::size_t dense_idx);
+    /// step_person_toward if target has a value. Returns true if the person moved.
+    bool step_toward_found(std::size_t dense_idx, std::optional<TileCoord> target);
     /// Moves a person one tile toward target. Takes a greedy step unless the person is following
     /// a detour; when the greedy step is blocked, follows WorldGrid::step_toward_with_detour.
     /// If no reachable tile is nearer the target, drops the action lock and records a
