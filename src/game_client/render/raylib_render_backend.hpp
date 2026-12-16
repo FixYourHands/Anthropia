@@ -64,9 +64,9 @@ public:
                                                           std::int32_t height) override;
     void destroy_render_target(RenderTargetHandle target) override;
     void begin_render_target(RenderTargetHandle target, Vec2f world_origin,
-                             ColorRgba clear_color) override;
+                             std::int32_t texels_per_unit, ColorRgba clear_color) override;
     void end_render_target() override;
-    void draw_render_target(RenderTargetHandle target, Vec2f world_origin) override;
+    void draw_render_target(RenderTargetHandle target, Rectf world_rect) override;
 
     [[nodiscard]] TextureHandle create_rgba_texture(std::int32_t width, std::int32_t height,
                                                     const std::uint8_t* pixels_rgba) override;

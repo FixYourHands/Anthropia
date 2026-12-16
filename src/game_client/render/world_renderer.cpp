@@ -30,6 +30,22 @@ constexpr std::uint8_t EDGE_NE{1u << 3u};
 constexpr float CHUNK_TOP_PAD_PX{36.0f};
 constexpr float CHUNK_BOTTOM_PAD_PX{24.0f};
 constexpr float CHUNK_SIDE_PAD_PX{2.0f};
+constexpr float CHUNK_SPAN{static_cast<float>(WorldGrid::CHUNK_SIZE)};
+/// World-space box of a full chunk (compute_chunk_world_aabb for a 32x32 chunk).
+constexpr float FULL_CHUNK_W{(CHUNK_SPAN * ISO_TILE_WIDTH) + (2.0f * CHUNK_SIDE_PAD_PX)};
+constexpr float FULL_CHUNK_H{(CHUNK_SPAN * ISO_TILE_HEIGHT) + CHUNK_TOP_PAD_PX +
+                             CHUNK_BOTTOM_PAD_PX};
+/// Chunk box centres sit on the lattice (a * STEP_X, b * STEP_Y) with a and b of equal parity.
+constexpr float CHUNK_STEP_X{CHUNK_SPAN * ISO_HALF_WIDTH};
+constexpr float CHUNK_STEP_Y{CHUNK_SPAN * ISO_HALF_HEIGHT};
+
+[[nodiscard]] std::size_t texel_count(std::int32_t w, std::int32_t h) noexcept {
+    return static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+}
+
+[[nodiscard]] std::int32_t scaled_size(float world_size, std::int32_t scale) noexcept {
+    return static_cast<std::int32_t>(std::ceil(world_size * static_cast<float>(scale)));
+}
 
 [[nodiscard]] std::uint8_t clamp_channel(int val) noexcept {
     if (val < 0) {
@@ -589,13 +605,15 @@ void WorldRenderer::bake_chunk_texture(IRenderBackend& backend, const WorldGrid&
     ChunkTextureCache& cache{m_chunk_textures[c_idx]};
 
     const Rectf aabb{compute_chunk_world_aabb(world, cx, cy)};
-    const std::int32_t tex_w{static_cast<std::int32_t>(std::ceil(aabb.w))};
-    const std::int32_t tex_h{static_cast<std::int32_t>(std::ceil(aabb.h))};
+    const std::int32_t scale{m_bake_scale};
+    const std::int32_t tex_w{scaled_size(aabb.w, scale)};
+    const std::int32_t tex_h{scaled_size(aabb.h, scale)};
     cache.world_origin = Vec2f{aabb.x, aabb.y};
 
     if (!acquire_chunk_target(backend, c_idx, tex_w, tex_h)) {
         return; // over budget with every target in view: the chunk keeps its flat fallback
     }
+    cache.bake_scale = scale;
 
     const std::int32_t chunk_sz{WorldGrid::CHUNK_SIZE};
     const std::int32_t start_x{cx * chunk_sz};
@@ -606,7 +624,7 @@ void WorldRenderer::bake_chunk_texture(IRenderBackend& backend, const WorldGrid&
     const std::int32_t span_y{end_y - start_y};
     const std::int32_t local_max{(span_x - 1) + (span_y - 1)};
 
-    backend.begin_render_target(cache.rt, cache.world_origin, ColorRgba{0u, 0u, 0u, 0u});
+    backend.begin_render_target(cache.rt, cache.world_origin, scale, ColorRgba{0u, 0u, 0u, 0u});
 
     for (std::int32_t ld{0}; ld <= local_max; ++ld) {
         const std::int32_t lx_min{std::max(0, ld - (span_y - 1))};
@@ -683,6 +701,7 @@ void WorldRenderer::destroy_all_targets(IRenderBackend& backend) {
     m_resident_chunks.clear();
     m_target_pool.clear();
     m_live_targets = 0u;
+    m_live_texels = 0u;
 }
 
 void WorldRenderer::release_chunk_target(std::size_t resident_pos) {
@@ -693,6 +712,25 @@ void WorldRenderer::release_chunk_target(std::size_t resident_pos) {
     cache.dirty = true;
     m_resident_chunks[resident_pos] = m_resident_chunks.back();
     m_resident_chunks.pop_back();
+}
+
+void WorldRenderer::destroy_pooled_back(IRenderBackend& backend) {
+    const PooledTarget& spare{m_target_pool.back()};
+    backend.destroy_render_target(spare.rt);
+    m_live_texels -= texel_count(spare.tex_width, spare.tex_height);
+    --m_live_targets;
+    m_target_pool.pop_back();
+}
+
+void WorldRenderer::take_pooled_target(std::size_t pool_pos, std::size_t c_idx) {
+    ChunkTextureCache& cache{m_chunk_textures[c_idx]};
+    const PooledTarget spare{m_target_pool[pool_pos]};
+    m_target_pool[pool_pos] = m_target_pool.back();
+    m_target_pool.pop_back();
+    cache.rt = spare.rt;
+    cache.tex_width = spare.tex_width;
+    cache.tex_height = spare.tex_height;
+    m_resident_chunks.push_back(c_idx);
 }
 
 void WorldRenderer::release_idle_targets(IRenderBackend& backend) {
@@ -706,14 +744,11 @@ void WorldRenderer::release_idle_targets(IRenderBackend& backend) {
         }
     }
     while (m_target_pool.size() > MAX_POOLED_TARGETS) {
-        backend.destroy_render_target(m_target_pool.back().rt);
-        m_target_pool.pop_back();
-        --m_live_targets;
+        destroy_pooled_back(backend);
     }
 }
 
-bool WorldRenderer::steal_lru_target(IRenderBackend& backend, std::size_t c_idx,
-                                     std::int32_t tex_w, std::int32_t tex_h) {
+bool WorldRenderer::release_lru_target() {
     // Least recently visible resident that is out of view this frame; ties go to the lowest
     // resident position, so the choice is stable for a given camera path.
     std::size_t victim_pos{m_resident_chunks.size()};
@@ -729,21 +764,6 @@ bool WorldRenderer::steal_lru_target(IRenderBackend& backend, std::size_t c_idx,
         return false;
     }
     release_chunk_target(victim_pos);
-    PooledTarget stolen{m_target_pool.back()};
-    m_target_pool.pop_back();
-    if (stolen.tex_width != tex_w || stolen.tex_height != tex_h) {
-        backend.destroy_render_target(stolen.rt);
-        stolen = PooledTarget{backend.create_render_target(tex_w, tex_h), tex_w, tex_h};
-        if (!stolen.rt.is_valid()) {
-            --m_live_targets;
-            return false;
-        }
-    }
-    ChunkTextureCache& cache{m_chunk_textures[c_idx]};
-    cache.rt = stolen.rt;
-    cache.tex_width = tex_w;
-    cache.tex_height = tex_h;
-    m_resident_chunks.push_back(c_idx);
     return true;
 }
 
@@ -760,24 +780,27 @@ bool WorldRenderer::acquire_chunk_target(IRenderBackend& backend, std::size_t c_
 
     for (std::size_t i{0u}; i < m_target_pool.size(); ++i) {
         if (m_target_pool[i].tex_width == tex_w && m_target_pool[i].tex_height == tex_h) {
-            cache.rt = m_target_pool[i].rt;
-            cache.tex_width = tex_w;
-            cache.tex_height = tex_h;
-            m_target_pool[i] = m_target_pool.back();
-            m_target_pool.pop_back();
-            m_resident_chunks.push_back(c_idx);
+            take_pooled_target(i, c_idx);
             return true;
         }
     }
 
-    if (m_live_targets >= MAX_LIVE_CHUNK_TARGETS && !m_target_pool.empty()) {
-        // Only wrong-sized spares left: trade one for a target of the size needed.
-        backend.destroy_render_target(m_target_pool.back().rt);
-        m_target_pool.pop_back();
-        --m_live_targets;
-    }
-    if (m_live_targets >= MAX_LIVE_CHUNK_TARGETS) {
-        return steal_lru_target(backend, c_idx, tex_w, tex_h);
+    // No spare fits. Make room under both budgets: wrong-sized spares go first, then the least
+    // recently visible chunk out of view, whose target is reused if it has the size needed.
+    const std::size_t texels{texel_count(tex_w, tex_h)};
+    while (m_live_targets >= MAX_LIVE_CHUNK_TARGETS ||
+           m_live_texels + texels > MAX_LIVE_TARGET_TEXELS) {
+        if (m_target_pool.empty()) {
+            if (!release_lru_target()) {
+                return false;
+            }
+            const PooledTarget& victim{m_target_pool.back()};
+            if (victim.tex_width == tex_w && victim.tex_height == tex_h) {
+                take_pooled_target(m_target_pool.size() - 1u, c_idx);
+                return true;
+            }
+        }
+        destroy_pooled_back(backend);
     }
 
     cache.rt = backend.create_render_target(tex_w, tex_h);
@@ -787,8 +810,38 @@ bool WorldRenderer::acquire_chunk_target(IRenderBackend& backend, std::size_t c_
     cache.tex_width = tex_w;
     cache.tex_height = tex_h;
     ++m_live_targets;
+    m_live_texels += texels;
     m_resident_chunks.push_back(c_idx);
     return true;
+}
+
+std::size_t WorldRenderer::max_chunks_in_view(Vec2f view_world_size) noexcept {
+    // A chunk box touches the view only if its centre lies in the view grown by one box. The
+    // centres form a lattice of STEP_X x STEP_Y cells with alternate cells empty, so each row
+    // of the grown view holds at most half its columns (rounded up).
+    const float span_x{std::max(view_world_size.x, 0.0f) + FULL_CHUNK_W};
+    const float span_y{std::max(view_world_size.y, 0.0f) + FULL_CHUNK_H};
+    const std::size_t cols{static_cast<std::size_t>(span_x / CHUNK_STEP_X) + 1u};
+    const std::size_t rows{static_cast<std::size_t>(span_y / CHUNK_STEP_Y) + 1u};
+    return rows * ((cols + 1u) / 2u);
+}
+
+std::size_t WorldRenderer::full_chunk_texels(std::int32_t scale) noexcept {
+    return texel_count(scaled_size(FULL_CHUNK_W, scale), scaled_size(FULL_CHUNK_H, scale));
+}
+
+std::int32_t WorldRenderer::bake_scale_for(SemanticZoomTier tier, float zoom,
+                                           Vec2f view_world_size) noexcept {
+    if (tier != SemanticZoomTier::Micro || !(zoom > 1.0f)) {
+        return 1;
+    }
+    const float capped_zoom{std::min(zoom, static_cast<float>(MAX_BAKE_SCALE))};
+    std::int32_t scale{static_cast<std::int32_t>(std::ceil(capped_zoom))};
+    const std::size_t chunks{max_chunks_in_view(view_world_size)};
+    while (scale > 1 && chunks * full_chunk_texels(scale) > MAX_LIVE_TARGET_TEXELS) {
+        --scale;
+    }
+    return scale;
 }
 
 void WorldRenderer::mark_visible_chunks(const WorldGrid& world, const Rectf& world_bounds) {
@@ -824,11 +877,14 @@ void WorldRenderer::prepare_frame(IRenderBackend& backend, const WorldGrid& worl
     sync_changed_chunks(world);
 
     if (camera.zoom_tier() == SemanticZoomTier::Macro) {
+        m_bake_scale = 1;
         release_idle_targets(backend); // Macro draws flat chunks; textures age out
         return;
     }
 
     const Rectf world_bounds{compute_world_view_bounds(backend, camera.state())};
+    m_bake_scale = bake_scale_for(camera.zoom_tier(), camera.state().zoom,
+                                  Vec2f{world_bounds.w, world_bounds.h});
     mark_visible_chunks(world, world_bounds);
     release_idle_targets(backend);
 
@@ -841,8 +897,11 @@ void WorldRenderer::prepare_frame(IRenderBackend& backend, const WorldGrid& worl
             const std::size_t c_idx{
                 static_cast<std::size_t>(cy) * static_cast<std::size_t>(chunks_x) +
                 static_cast<std::size_t>(cx)};
+            // A chunk baked at another scale keeps drawing (stretched over its world box) until
+            // its turn to rebake comes, so a zoom step never flashes flat fallbacks.
             const ChunkTextureCache& cache{m_chunk_textures[c_idx]};
-            if (!cache.dirty || cache.last_visible_frame != m_frame) {
+            const bool stale{cache.dirty || cache.bake_scale != m_bake_scale};
+            if (!stale || cache.last_visible_frame != m_frame) {
                 continue;
             }
             bake_chunk_texture(backend, world, cx, cy, target_bake_mode);
@@ -1036,7 +1095,11 @@ void WorldRenderer::render_terrain(IRenderBackend& backend, const WorldGrid& wor
 
             const ChunkTextureCache& cache{m_chunk_textures[c_idx]};
             if (cache.rt.is_valid() && !cache.dirty) {
-                backend.draw_render_target(cache.rt, cache.world_origin);
+                const float texel_size{1.0f / static_cast<float>(cache.bake_scale)};
+                backend.draw_render_target(
+                    cache.rt, Rectf{cache.world_origin.x, cache.world_origin.y,
+                                    static_cast<float>(cache.tex_width) * texel_size,
+                                    static_cast<float>(cache.tex_height) * texel_size});
             } else {
                 backend.draw_filled_diamond(chunk_center, half_w, half_h,
                                             m_chunk_macro_colors[c_idx]);

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 namespace sim::client::test {
 
@@ -22,7 +23,19 @@ public:
     [[nodiscard]] std::size_t live_targets() const noexcept { return m_live_targets; }
     [[nodiscard]] std::size_t peak_live_targets() const noexcept { return m_peak_live_targets; }
     [[nodiscard]] std::size_t targets_created() const noexcept { return m_targets_created; }
-    void reset_counters() noexcept { m_bakes = 0u; }
+    /// Texels held by live render targets.
+    [[nodiscard]] std::size_t live_texels() const noexcept { return m_live_texels; }
+    [[nodiscard]] std::int32_t last_target_width() const noexcept { return m_last_target_w; }
+    [[nodiscard]] std::int32_t last_target_height() const noexcept { return m_last_target_h; }
+    /// texels_per_unit of the last begin_render_target.
+    [[nodiscard]] std::int32_t last_bake_scale() const noexcept { return m_last_bake_scale; }
+    /// draw_render_target calls since reset_counters, and the world box of the last one.
+    [[nodiscard]] std::size_t target_draws() const noexcept { return m_target_draws; }
+    [[nodiscard]] Rectf last_draw_rect() const noexcept { return m_last_draw_rect; }
+    void reset_counters() noexcept {
+        m_bakes = 0u;
+        m_target_draws = 0u;
+    }
     void follow_camera(bool enabled) noexcept { m_follow_camera = enabled; }
     /// Follows the camera with a screen of the given size.
     void set_screen_size(std::int32_t width, std::int32_t height) noexcept {
@@ -78,29 +91,45 @@ public:
         return static_cast<float>(text.size()) * font_size * 0.5f;
     }
 
-    [[nodiscard]] RenderTargetHandle create_render_target(std::int32_t /*width*/,
-                                                          std::int32_t /*height*/) override {
+    [[nodiscard]] RenderTargetHandle create_render_target(std::int32_t width,
+                                                          std::int32_t height) override {
         ++m_live_targets;
         ++m_targets_created;
         if (m_live_targets > m_peak_live_targets) {
             m_peak_live_targets = m_live_targets;
         }
+        m_last_target_w = width;
+        m_last_target_h = height;
+        const std::size_t texels{static_cast<std::size_t>(width) *
+                                 static_cast<std::size_t>(height)};
+        m_live_texels += texels;
+        m_target_texels.push_back(texels);
         return RenderTargetHandle{++m_next_id};
     }
     void destroy_render_target(RenderTargetHandle target) override {
         if (target.is_valid() && m_live_targets > 0u) {
             --m_live_targets;
         }
+        if (target.is_valid() && target.id <= m_target_texels.size()) {
+            std::size_t& texels{m_target_texels[target.id - 1u]};
+            m_live_texels -= texels;
+            texels = 0u;
+        }
     }
     void begin_render_target(RenderTargetHandle /*target*/, Vec2f /*origin*/,
-                             ColorRgba /*clear*/) override {
+                             std::int32_t texels_per_unit, ColorRgba /*clear*/) override {
         ++m_bakes;
+        m_last_bake_scale = texels_per_unit;
     }
     void end_render_target() override {}
-    void draw_render_target(RenderTargetHandle /*target*/, Vec2f /*origin*/) override {}
+    void draw_render_target(RenderTargetHandle /*target*/, Rectf world_rect) override {
+        ++m_target_draws;
+        m_last_draw_rect = world_rect;
+    }
 
     [[nodiscard]] TextureHandle create_rgba_texture(std::int32_t /*w*/, std::int32_t /*h*/,
                                                     const std::uint8_t* /*px*/) override {
+        m_target_texels.push_back(0u); // keeps ids and m_target_texels in step
         return TextureHandle{++m_next_id};
     }
     void update_rgba_texture(TextureHandle /*tex*/, std::int32_t /*w*/, std::int32_t /*h*/,
@@ -116,6 +145,13 @@ private:
     std::size_t m_live_targets{0u};
     std::size_t m_peak_live_targets{0u};
     std::size_t m_targets_created{0u};
+    std::size_t m_live_texels{0u};
+    std::vector<std::size_t> m_target_texels{}; // by handle id - 1; 0 once destroyed
+    std::size_t m_target_draws{0u};
+    Rectf m_last_draw_rect{};
+    std::int32_t m_last_target_w{0};
+    std::int32_t m_last_target_h{0};
+    std::int32_t m_last_bake_scale{0};
     std::int32_t m_screen_w{SCREEN_W};
     std::int32_t m_screen_h{SCREEN_H};
     bool m_follow_camera{false};

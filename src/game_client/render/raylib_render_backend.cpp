@@ -6,6 +6,7 @@
 #include <raylib.h>
 #include <rlImGui.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -331,6 +332,8 @@ RenderTargetHandle RaylibRenderBackend::create_render_target(std::int32_t width,
     if (rt.id == 0u) {
         return RenderTargetHandle{};
     }
+    // Chunks are baked at an integer scale at least the Micro zoom (audit P2-T), so drawing
+    // mostly minifies by 1-2x; bilinear filtering keeps that minification smooth.
     SetTextureFilter(rt.texture, TEXTURE_FILTER_BILINEAR);
     for (std::size_t i{0u}; i < m_render_targets.size(); ++i) {
         if (!m_render_targets[i].active) {
@@ -354,7 +357,8 @@ void RaylibRenderBackend::destroy_render_target(RenderTargetHandle target) {
 }
 
 void RaylibRenderBackend::begin_render_target(RenderTargetHandle target, Vec2f world_origin,
-                                                ColorRgba clear_color) {
+                                              std::int32_t texels_per_unit,
+                                              ColorRgba clear_color) {
     if (!target.is_valid()) {
         return;
     }
@@ -368,7 +372,7 @@ void RaylibRenderBackend::begin_render_target(RenderTargetHandle target, Vec2f w
     cam.target = to_raylib_vec2(world_origin);
     cam.offset = Vector2{0.0f, 0.0f};
     cam.rotation = 0.0f;
-    cam.zoom = 1.0f;
+    cam.zoom = static_cast<float>(std::max(texels_per_unit, 1));
     BeginMode2D(cam);
 }
 
@@ -377,7 +381,7 @@ void RaylibRenderBackend::end_render_target() {
     EndTextureMode();
 }
 
-void RaylibRenderBackend::draw_render_target(RenderTargetHandle target, Vec2f world_origin) {
+void RaylibRenderBackend::draw_render_target(RenderTargetHandle target, Rectf world_rect) {
     if (!target.is_valid()) {
         return;
     }
@@ -390,7 +394,8 @@ void RaylibRenderBackend::draw_render_target(RenderTargetHandle target, Vec2f wo
     const float h{static_cast<float>(tex.height)};
     // OpenGL FBO textures are bottom-up, so negate source height to draw upright.
     DrawTexturePro(tex, Rectangle{0.0f, 0.0f, w, -h},
-                   Rectangle{world_origin.x, world_origin.y, w, h}, Vector2{0.0f, 0.0f}, 0.0f,
+                   Rectangle{world_rect.x, world_rect.y, world_rect.w, world_rect.h},
+                   Vector2{0.0f, 0.0f}, 0.0f,
                    WHITE);
 }
 

@@ -149,10 +149,13 @@ public:
     [[nodiscard]] virtual RenderTargetHandle create_render_target(std::int32_t width,
                                                                   std::int32_t height) = 0;
     virtual void destroy_render_target(RenderTargetHandle target) = 0;
+    /// Starts drawing world-space primitives into `target`: `world_origin` lands on texel (0, 0)
+    /// and one world unit spans `texels_per_unit` texels (an integer scale for crisp bakes).
     virtual void begin_render_target(RenderTargetHandle target, Vec2f world_origin,
-                                     ColorRgba clear_color) = 0;
+                                     std::int32_t texels_per_unit, ColorRgba clear_color) = 0;
     virtual void end_render_target() = 0;
-    virtual void draw_render_target(RenderTargetHandle target, Vec2f world_origin) = 0;
+    /// Draws the whole of `target` stretched over `world_rect`.
+    virtual void draw_render_target(RenderTargetHandle target, Rectf world_rect) = 0;
 
     [[nodiscard]] virtual TextureHandle create_rgba_texture(std::int32_t width,
                                                             std::int32_t height,

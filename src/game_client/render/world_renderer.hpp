@@ -53,12 +53,32 @@ enum class MapMode : std::uint8_t {
 class WorldRenderer final {
 public:
     static constexpr std::size_t MAX_CHUNK_BAKES_PER_FRAME{16u};
-    /// Hard cap on chunk render targets alive at once, pooled ones included (~2.35 MB each).
+    /// Hard cap on chunk render targets alive at once, pooled ones included (~2.35 MB each at
+    /// 1x, up to 16x that at Micro's bake scale; see MAX_LIVE_TARGET_TEXELS).
     static constexpr std::size_t MAX_LIVE_CHUNK_TARGETS{48u};
     /// A chunk out of view for more than this many frames returns its target to the pool.
     static constexpr std::uint32_t IDLE_RELEASE_FRAMES{180u};
     /// Spare targets kept for reuse; any beyond this are destroyed.
     static constexpr std::size_t MAX_POOLED_TARGETS{8u};
+    /// Cap on texels across all chunk targets, pooled ones included (384 MB as RGBA8). At 1x
+    /// the target count binds first (48 x 0.59M); at Micro's 3-4x bake scale this one does.
+    /// Sized so 1440x900 and 2560x1600 views reach 4x at zoom 3.11+ (10 chunks x 9.4M).
+    static constexpr std::size_t MAX_LIVE_TARGET_TEXELS{96u * 1024u * 1024u};
+    /// Highest bake scale; matches IsoCamera::MAX_ZOOM.
+    static constexpr std::int32_t MAX_BAKE_SCALE{4};
+
+    /// Texels per world unit for chunk bakes (audit P2-T). Micro bakes at ceil(zoom), so the
+    /// texture is never stretched on screen; other tiers bake at 1. The scale steps down while
+    /// the most chunks a view of `view_world_size` can touch would not fit the texel budget,
+    /// so a huge view never trades texture for flat fallbacks. Pan position plays no part.
+    [[nodiscard]] static std::int32_t bake_scale_for(SemanticZoomTier tier, float zoom,
+                                                     Vec2f view_world_size) noexcept;
+
+    /// Upper bound on how many chunk boxes a padded view of `view_world_size` can intersect.
+    [[nodiscard]] static std::size_t max_chunks_in_view(Vec2f view_world_size) noexcept;
+
+    /// Texture size of a full 32x32 chunk baked at `scale` texels per world unit.
+    [[nodiscard]] static std::size_t full_chunk_texels(std::int32_t scale) noexcept;
 
     /// Re-reads chunks whose ChunkSummary revisions changed since this renderer last saw them,
     /// then bakes visible offscreen chunk textures before begin_frame(). Never writes to the
@@ -101,6 +121,12 @@ public:
     /// The camera's LodState the last render() drew with.
     [[nodiscard]] const LodState& last_lod() const noexcept { return m_last_lod; }
 
+    /// The bake scale the last prepare_frame() chose (1 at Macro, where nothing is baked).
+    [[nodiscard]] std::int32_t bake_scale() const noexcept { return m_bake_scale; }
+
+    /// Texels held by chunk targets, resident and pooled.
+    [[nodiscard]] std::size_t live_target_texels() const noexcept { return m_live_texels; }
+
 private:
     struct CachedTileVisual {
         ColorRgba fill{};
@@ -123,6 +149,7 @@ private:
         Vec2f world_origin{0.0f, 0.0f};
         std::int32_t tex_width{0};
         std::int32_t tex_height{0};
+        std::int32_t bake_scale{1}; // texels per world unit the texture was baked at
         std::uint64_t last_visible_frame{0u};
         bool dirty{true};
     };
@@ -172,8 +199,10 @@ private:
     void mark_visible_chunks(const WorldGrid& world, const Rectf& world_bounds);
     [[nodiscard]] bool acquire_chunk_target(IRenderBackend& backend, std::size_t c_idx,
                                             std::int32_t tex_w, std::int32_t tex_h);
-    [[nodiscard]] bool steal_lru_target(IRenderBackend& backend, std::size_t c_idx,
-                                        std::int32_t tex_w, std::int32_t tex_h);
+    /// Moves the least recently visible out-of-view chunk's target to the pool.
+    [[nodiscard]] bool release_lru_target();
+    void take_pooled_target(std::size_t pool_pos, std::size_t c_idx);
+    void destroy_pooled_back(IRenderBackend& backend);
     void release_chunk_target(std::size_t resident_pos);
     void release_idle_targets(IRenderBackend& backend);
     void destroy_all_targets(IRenderBackend& backend);
@@ -249,6 +278,8 @@ private:
     std::vector<std::size_t> m_resident_chunks{}; // chunks holding a target, at most the budget
     std::vector<PooledTarget> m_target_pool{};
     std::size_t m_live_targets{0u}; // resident + pooled
+    std::size_t m_live_texels{0u};  // resident + pooled
+    std::int32_t m_bake_scale{1};
     std::uint64_t m_frame{0u};
     std::vector<ChunkSyncState> m_chunk_sync{};
     std::vector<std::uint16_t> m_chunk_pop{};

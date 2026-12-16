@@ -7,9 +7,11 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 namespace {
 
@@ -338,4 +340,192 @@ TEST_CASE("The LOD at a fixed zoom does not depend on screen size") {
     CHECK(small_lod == large_lod);
     CHECK(large_lod.tier == sim::client::SemanticZoomTier::Meso);
     CHECK(large_lod.entity_detail == sim::client::EntityDetail::Sprite);
+}
+
+namespace {
+
+/// Zooms in by whole wheel notches around the screen centre (2.35 * 1.15^n, capped at 4).
+void zoom_in(IsoCamera& camera, const MockRenderBackend& backend, int notches) {
+    InputState input{};
+    input.mouse_screen = sim::client::Vec2f{MockRenderBackend::SCREEN_W * 0.5f,
+                                            MockRenderBackend::SCREEN_H * 0.5f};
+    input.wheel_move = 1.0f;
+    for (int i{0}; i < notches; ++i) {
+        camera.update(backend, input, 0.0f);
+    }
+}
+
+/// World size of a full chunk's box (the 1x texture size of an interior chunk).
+constexpr std::int32_t FULL_CHUNK_W{1028};
+constexpr std::int32_t FULL_CHUNK_H{572};
+
+/// Size of the padded view the renderer bakes for, as compute_world_view_bounds gives it.
+sim::client::Vec2f padded_view(std::int32_t screen_w, std::int32_t screen_h, float zoom) {
+    const float pad{3.0f * 32.0f};
+    return sim::client::Vec2f{(static_cast<float>(screen_w) / zoom) + (2.0f * pad),
+                              (static_cast<float>(screen_h) / zoom) + (2.0f * pad)};
+}
+
+} // namespace
+
+TEST_CASE("Micro bakes chunks at ceil(zoom) texels per unit; Meso bakes at 1") {
+    const sim::WorldGrid world{256, 256, false};
+    MockRenderBackend backend{};
+    backend.follow_camera(true);
+    WorldRenderer renderer{};
+    IsoCamera camera{}; // Micro, 2.35
+    look_at(camera, sim::TileCoord{128, 128});
+    settle(renderer, backend, world, camera);
+    CHECK(renderer.bake_scale() == 3);
+    CHECK(backend.last_bake_scale() == 3);
+    CHECK(backend.last_target_width() == 3 * FULL_CHUNK_W);
+    CHECK(backend.last_target_height() == 3 * FULL_CHUNK_H);
+
+    zoom_in(camera, backend, 2); // about 3.11
+    look_at(camera, sim::TileCoord{128, 128});
+    CHECK(bakes_at(renderer, backend, world, camera) > 0u); // the new scale rebakes the view
+    settle(renderer, backend, world, camera);
+    CHECK(renderer.bake_scale() == 4);
+    CHECK(backend.last_target_width() == 4 * FULL_CHUNK_W);
+    CHECK(backend.last_target_height() == 4 * FULL_CHUNK_H);
+
+    zoom_out(camera, backend, 4); // about 1.78, Meso
+    look_at(camera, sim::TileCoord{128, 128});
+    settle(renderer, backend, world, camera);
+    CHECK(renderer.bake_scale() == 1);
+    CHECK(backend.last_bake_scale() == 1);
+    CHECK(backend.last_target_width() == FULL_CHUNK_W);
+    CHECK(backend.last_target_height() == FULL_CHUNK_H);
+    CHECK(renderer.live_target_texels() == backend.live_texels());
+    renderer.destroy_resources(backend);
+    CHECK(backend.live_texels() == 0u);
+}
+
+TEST_CASE("A chunk baked at scale s is drawn over its world box, never stretched") {
+    SceneFixture scene{};
+    scene.backend.set_screen_size(MockRenderBackend::SCREEN_W, MockRenderBackend::SCREEN_H);
+    IsoCamera camera{};
+    zoom_in(camera, scene.backend, 2); // about 3.11
+    look_at(camera, sim::TileCoord{128, 128});
+    for (int frame{0}; frame < 4; ++frame) {
+        scene.draw(camera);
+    }
+    REQUIRE(scene.renderer.bake_scale() == 4);
+    REQUIRE(scene.backend.target_draws() > 0u);
+    const sim::client::Rectf drawn{scene.backend.last_draw_rect()};
+    CHECK(drawn.w == doctest::Approx(static_cast<double>(FULL_CHUNK_W)));
+    CHECK(drawn.h == doctest::Approx(static_cast<double>(FULL_CHUNK_H)));
+    // On screen one texel covers zoom / scale pixels: 3.11 / 4, so the bake never magnifies.
+    const float screen_px_per_texel{camera.state().zoom * drawn.w /
+                                    static_cast<float>(scene.backend.last_target_width())};
+    CHECK(screen_px_per_texel <= 1.0f);
+}
+
+TEST_CASE("Zooming across a bake scale keeps every visible chunk textured") {
+    // A 4K view shows more chunks than one frame may bake, so the rebake spans frames. Its
+    // worst case (21 chunks) does not fit 3x in the texel budget, so it bakes at 2x.
+    SceneFixture scene{};
+    scene.backend.set_screen_size(3840, 2160);
+    IsoCamera camera{};
+    zoom_out(camera, scene.backend, 1); // about 2.04, Meso, scale 1
+    camera.center_on_tile(sim::TileCoord{128, 128}, 3840, 2160);
+    for (int frame{0}; frame < 4; ++frame) {
+        scene.draw(camera);
+    }
+    REQUIRE(scene.renderer.bake_scale() == 1);
+
+    zoom_in(camera, scene.backend, 1); // about 2.35, Micro, scale 2 (budget-capped)
+    camera.center_on_tile(sim::TileCoord{128, 128}, 3840, 2160);
+    REQUIRE(scene.renderer.visible_chunks_last_frame() > WorldRenderer::MAX_CHUNK_BAKES_PER_FRAME);
+    for (int frame{0}; frame < 4; ++frame) {
+        scene.backend.reset_counters();
+        scene.draw(camera);
+        // Chunks waiting for their 2x bake still draw their 1x texture, not a flat fallback.
+        CHECK(scene.backend.target_draws() == scene.renderer.visible_chunks_last_frame());
+    }
+    CHECK(scene.renderer.bake_scale() == 2);
+    CHECK(scene.backend.last_bake_scale() == 2);
+    CHECK(scene.backend.live_texels() <= WorldRenderer::MAX_LIVE_TARGET_TEXELS);
+}
+
+TEST_CASE("Micro on common screens draws every visible chunk from a texture") {
+    for (const auto& [w, h] : {std::pair{1440, 900}, std::pair{2560, 1600}}) {
+        CAPTURE(w);
+        SceneFixture scene{};
+        scene.backend.set_screen_size(w, h);
+        for (int notches{0}; notches <= 4; ++notches) {
+            CAPTURE(notches);
+            IsoCamera camera{};
+            InputState input{};
+            input.mouse_screen = sim::client::Vec2f{static_cast<float>(w) * 0.5f,
+                                                    static_cast<float>(h) * 0.5f};
+            input.wheel_move = 1.0f;
+            for (int i{0}; i < notches; ++i) {
+                camera.update(scene.backend, input, 0.0f);
+            }
+            // Pan in sub-chunk steps so every lattice phase of the chunk boxes is tried.
+            for (std::int32_t step{0}; step < 8; ++step) {
+                camera.center_on_tile(sim::TileCoord{96 + (step * 5), 100 + (step * 3)}, w, h);
+                for (int frame{0}; frame < 3; ++frame) {
+                    scene.backend.reset_counters();
+                    scene.draw(camera);
+                }
+                const std::size_t visible{scene.renderer.visible_chunks_last_frame()};
+                CHECK(visible <= WorldRenderer::max_chunks_in_view(padded_view(
+                                     w, h, camera.state().zoom)));
+                CHECK(scene.backend.target_draws() == visible);
+                CHECK(scene.renderer.bake_scale() ==
+                      static_cast<std::int32_t>(std::ceil(camera.state().zoom)));
+                CHECK(scene.backend.live_texels() <= WorldRenderer::MAX_LIVE_TARGET_TEXELS);
+            }
+        }
+    }
+}
+
+TEST_CASE("bake_scale_for: integer, Micro only, and within the texel budget") {
+    using sim::client::SemanticZoomTier;
+    const sim::client::Vec2f laptop{padded_view(1440, 900, 2.35f)};
+    CHECK(WorldRenderer::bake_scale_for(SemanticZoomTier::Meso, 2.2f, laptop) == 1);
+    CHECK(WorldRenderer::bake_scale_for(SemanticZoomTier::Macro, 0.3f, laptop) == 1);
+    CHECK(WorldRenderer::bake_scale_for(SemanticZoomTier::Micro, 2.35f, laptop) == 3);
+    CHECK(WorldRenderer::bake_scale_for(SemanticZoomTier::Micro, 3.0f,
+                                        padded_view(1440, 900, 3.0f)) == 3);
+    CHECK(WorldRenderer::bake_scale_for(SemanticZoomTier::Micro, 4.0f,
+                                        padded_view(1440, 900, 4.0f)) == 4);
+    CHECK(WorldRenderer::bake_scale_for(SemanticZoomTier::Micro, 9.0f,
+                                        padded_view(1440, 900, 4.0f)) ==
+          WorldRenderer::MAX_BAKE_SCALE);
+
+    // A view too big for the budget steps the scale down instead of losing textures.
+    const sim::client::Vec2f wall{padded_view(7680, 4320, 2.35f)};
+    const std::int32_t wall_scale{
+        WorldRenderer::bake_scale_for(SemanticZoomTier::Micro, 2.35f, wall)};
+    CHECK(wall_scale >= 1);
+    CHECK(wall_scale < 3);
+    CHECK(WorldRenderer::max_chunks_in_view(wall) * WorldRenderer::full_chunk_texels(wall_scale) <=
+          WorldRenderer::MAX_LIVE_TARGET_TEXELS);
+    CHECK(WorldRenderer::bake_scale_for(SemanticZoomTier::Micro, 2.35f,
+                                        sim::client::Vec2f{1.0e7f, 1.0e7f}) == 1);
+    CHECK(WorldRenderer::full_chunk_texels(1) ==
+          static_cast<std::size_t>(FULL_CHUNK_W) * static_cast<std::size_t>(FULL_CHUNK_H));
+}
+
+TEST_CASE("A Micro sweep keeps chunk texels within the budget") {
+    const sim::WorldGrid world{1024, 512, false};
+    MockRenderBackend backend{};
+    backend.set_screen_size(2560, 1600);
+    WorldRenderer renderer{};
+    IsoCamera camera{};
+    zoom_in(camera, backend, 3); // about 3.57, scale 4
+    for (std::int32_t y{0}; y < world.height(); y += 64) {
+        for (std::int32_t x{0}; x < world.width(); x += 64) {
+            camera.center_on_tile(sim::TileCoord{x, y}, 2560, 1600);
+            settle(renderer, backend, world, camera);
+            REQUIRE(backend.live_texels() <= WorldRenderer::MAX_LIVE_TARGET_TEXELS);
+            REQUIRE(renderer.live_target_texels() == backend.live_texels());
+        }
+    }
+    CHECK(renderer.bake_scale() == 4);
+    renderer.destroy_resources(backend);
+    CHECK(backend.live_texels() == 0u);
 }
