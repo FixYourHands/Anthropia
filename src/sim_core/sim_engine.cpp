@@ -1443,6 +1443,9 @@ void SimEngine::step_settlements() {
         }
         if (s->territory_radius > prev_radius) {
             m_world.claim_territory_disc(s->center_pos, s->territory_radius, sid);
+        } else if (s->territory_radius < prev_radius) {
+            // A shrinking settlement gives up its outer ring, except built tiles (Pass 2A P3).
+            m_world.release_territory_beyond(s->center_pos, s->territory_radius, sid);
         }
     }
 }

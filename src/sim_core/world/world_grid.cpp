@@ -149,7 +149,7 @@ namespace {
 } // namespace
 
 WorldGrid::WorldGrid(std::int32_t width, std::int32_t height, bool wrap_x)
-    : m_width{std::max(CHUNK_SIZE, width)},
+    : m_width{grid_width_tiles(width, wrap_x)},
       m_height{std::max(CHUNK_SIZE, height)},
       m_chunks_x{(m_width + CHUNK_SIZE - 1) / CHUNK_SIZE},
       m_chunks_y{(m_height + CHUNK_SIZE - 1) / CHUNK_SIZE},
@@ -185,6 +185,11 @@ void WorldGrid::generate_procedural(std::uint64_t seed) {
         m_wrap_x ? std::max(1, static_cast<std::int32_t>(std::round(
                                    static_cast<float>(m_width) * NOISE_SCALE)))
                  : 0};
+    // The noise period is a whole number of lattice cells, so on a wrapping world x is sampled
+    // at period_x / width per tile: x == width lands exactly on period_x and the seam matches.
+    // Sampling at NOISE_SCALE left a cliff where x wrapped (audit P2-1).
+    const float scale_x{m_wrap_x ? static_cast<float>(period_x) / static_cast<float>(m_width)
+                                 : NOISE_SCALE};
 
     for (std::int32_t y{0}; y < m_height; ++y) {
         const float lat_norm{static_cast<float>(y) / static_cast<float>(std::max(1, m_height - 1))};
@@ -192,7 +197,7 @@ void WorldGrid::generate_procedural(std::uint64_t seed) {
         const float lat_temp{1.0f - std::abs((lat_norm * 2.0f) - 1.0f)};
 
         for (std::int32_t x{0}; x < m_width; ++x) {
-            const float nx{static_cast<float>(x) * NOISE_SCALE};
+            const float nx{static_cast<float>(x) * scale_x};
             const float ny{static_cast<float>(y) * NOISE_SCALE};
             const float elev{fbm_2d(nx, ny, elev_seed, period_x)};
             const float moist{fbm_2d(nx, ny, moist_seed, period_x)};
@@ -224,6 +229,8 @@ void WorldGrid::generate_procedural(std::uint64_t seed) {
         }
     }
 
+    // Every owner was reset above, so no settlement holds any tile.
+    m_territories.clear();
     recompute_all_chunk_summaries();
     for (ChunkSummary& summary : m_chunk_summaries) {
         ++summary.terrain_revision;
@@ -567,7 +574,7 @@ float WorldGrid::harvest_flora(TileCoord pos, float requested_amount) noexcept {
     return harvested;
 }
 
-bool WorldGrid::set_settlement_owner(TileCoord pos, SettlementId owner) noexcept {
+bool WorldGrid::set_settlement_owner(TileCoord pos, SettlementId owner) {
     const auto norm{normalize_coord(pos)};
     if (!norm.has_value()) {
         return false;
@@ -576,7 +583,24 @@ bool WorldGrid::set_settlement_owner(TileCoord pos, SettlementId owner) noexcept
     if (m_settlement_owners[idx] == owner) {
         return true;
     }
-    const bool was_settled{m_settlement_owners[idx].is_valid()};
+    // Look the new owner up first: taking over a slot can release this very tile.
+    TerritoryList* const new_list{owner.is_valid() ? territory_list_for(owner) : nullptr};
+    if (owner.is_valid() && new_list == nullptr) {
+        return false;
+    }
+    const auto tile{static_cast<std::uint32_t>(idx)};
+    const SettlementId previous{m_settlement_owners[idx]};
+    if (TerritoryList* const old_list{find_territory_list(previous)}; old_list != nullptr) {
+        auto& tiles{old_list->tiles};
+        if (const auto it{std::find(tiles.begin(), tiles.end(), tile)}; it != tiles.end()) {
+            *it = tiles.back();
+            tiles.pop_back();
+        }
+    }
+    if (new_list != nullptr) {
+        new_list->tiles.push_back(tile);
+    }
+    const bool was_settled{previous.is_valid()};
     m_settlement_owners[idx] = owner;
     ChunkSummary& summary{summary_of(*norm)};
     if (was_settled && !owner.is_valid()) {
@@ -610,14 +634,18 @@ bool WorldGrid::set_tile_structure(TileCoord pos, StructureKind structure) noexc
     return true;
 }
 
-void WorldGrid::claim_territory_disc(TileCoord center, std::int32_t radius,
-                                     SettlementId owner) noexcept {
+void WorldGrid::claim_territory_disc(TileCoord center, std::int32_t radius, SettlementId owner) {
     if (!owner.is_valid() || radius < 0) {
+        return;
+    }
+    TerritoryList* const list{territory_list_for(owner)};
+    if (list == nullptr) {
         return;
     }
     const std::int64_t r_sq{static_cast<std::int64_t>(radius) * static_cast<std::int64_t>(radius)};
     for (std::int32_t dy{-radius}; dy <= radius; ++dy) {
         for (std::int32_t dx{-radius}; dx <= radius; ++dx) {
+            ++m_territory_tile_visits;
             const std::int64_t d_sq{(static_cast<std::int64_t>(dx) * dx) +
                                     (static_cast<std::int64_t>(dy) * dy)};
             if (d_sq > r_sq) {
@@ -630,33 +658,109 @@ void WorldGrid::claim_territory_disc(TileCoord center, std::int32_t radius,
             const std::size_t idx{flat_tile_index(*norm)};
             if (!m_settlement_owners[idx].is_valid()) {
                 m_settlement_owners[idx] = owner;
-                ++summary_of(*norm).terrain_revision;
+                list->tiles.push_back(static_cast<std::uint32_t>(idx));
+                ChunkSummary& summary{summary_of(*norm)};
+                ++summary.settled_tiles;
+                ++summary.terrain_revision;
             }
         }
     }
-    recompute_all_chunk_summaries();
 }
 
 void WorldGrid::clear_settlement_territory(SettlementId owner) noexcept {
-    if (!owner.is_valid()) {
+    if (TerritoryList* const list{find_territory_list(owner)}; list != nullptr) {
+        release_all_territory(*list);
+    }
+}
+
+void WorldGrid::release_territory_beyond(TileCoord center, std::int32_t radius,
+                                         SettlementId owner) noexcept {
+    TerritoryList* const list{find_territory_list(owner)};
+    if (list == nullptr || radius < 0) {
         return;
     }
-    bool any_changed{false};
-    for (std::int32_t y{0}; y < m_height; ++y) {
-        const std::size_t row{static_cast<std::size_t>(y) * static_cast<std::size_t>(m_width)};
-        for (std::int32_t x{0}; x < m_width; ++x) {
-            const std::size_t i{row + static_cast<std::size_t>(x)};
-            if (m_settlement_owners[i] == owner) {
-                m_settlement_owners[i] = SettlementId{};
-                m_tile_structures[i] = StructureKind::None;
-                ++summary_of(TileCoord{x, y}).terrain_revision;
-                any_changed = true;
-            }
+    const std::int64_t r_sq{static_cast<std::int64_t>(radius) * static_cast<std::int64_t>(radius)};
+    auto& tiles{list->tiles};
+    std::size_t i{0u};
+    while (i < tiles.size()) {
+        ++m_territory_tile_visits;
+        const std::uint32_t tile{tiles[i]};
+        const TileCoord d{shortest_delta(center, tile_coord_of(tile))};
+        const std::int64_t d_sq{(static_cast<std::int64_t>(d.x) * d.x) +
+                                (static_cast<std::int64_t>(d.y) * d.y)};
+        if (d_sq > r_sq && m_tile_structures[tile] == StructureKind::None) {
+            unown_tile(tile, false);
+            tiles[i] = tiles.back();
+            tiles.pop_back();
+        } else {
+            ++i;
         }
     }
-    if (any_changed) {
-        recompute_all_chunk_summaries();
+}
+
+std::span<const std::uint32_t> WorldGrid::territory_tiles(SettlementId owner) const noexcept {
+    const TerritoryList* const list{find_territory_list(owner)};
+    return list != nullptr ? std::span<const std::uint32_t>{list->tiles}
+                           : std::span<const std::uint32_t>{};
+}
+
+WorldGrid::TerritoryList* WorldGrid::territory_list_for(SettlementId owner) {
+    if (!owner.is_valid()) {
+        return nullptr;
     }
+    if (owner.index >= m_territories.size()) {
+        m_territories.resize(static_cast<std::size_t>(owner.index) + 1u);
+    }
+    TerritoryList& list{m_territories[owner.index]};
+    if (list.owner == owner) {
+        return &list;
+    }
+    if (list.owner.is_valid() && owner.generation < list.owner.generation) {
+        return nullptr;
+    }
+    // A newer generation reuses the slot: the old settlement is gone, so its land is too.
+    release_all_territory(list);
+    list.owner = owner;
+    return &list;
+}
+
+bool WorldGrid::has_territory_list(SettlementId owner) const noexcept {
+    return owner.is_valid() && owner.index < m_territories.size() &&
+           m_territories[owner.index].owner == owner;
+}
+
+const WorldGrid::TerritoryList* WorldGrid::find_territory_list(
+    SettlementId owner) const noexcept {
+    return has_territory_list(owner) ? &m_territories[owner.index] : nullptr;
+}
+
+WorldGrid::TerritoryList* WorldGrid::find_territory_list(SettlementId owner) noexcept {
+    return has_territory_list(owner) ? &m_territories[owner.index] : nullptr;
+}
+
+void WorldGrid::release_all_territory(TerritoryList& list) noexcept {
+    for (const std::uint32_t tile : list.tiles) {
+        ++m_territory_tile_visits;
+        unown_tile(tile, true);
+    }
+    list.tiles.clear();
+}
+
+void WorldGrid::unown_tile(std::uint32_t tile, bool clear_structure) noexcept {
+    ChunkSummary& summary{summary_of(tile_coord_of(tile))};
+    m_settlement_owners[tile] = SettlementId{};
+    --summary.settled_tiles;
+    if (clear_structure && m_tile_structures[tile] != StructureKind::None) {
+        m_tile_structures[tile] = StructureKind::None;
+        --summary.structure_tiles;
+    }
+    ++summary.terrain_revision;
+}
+
+TileCoord WorldGrid::tile_coord_of(std::uint32_t tile) const noexcept {
+    const auto width{static_cast<std::uint32_t>(m_width)};
+    return TileCoord{static_cast<std::int32_t>(tile % width),
+                     static_cast<std::int32_t>(tile / width)};
 }
 
 bool WorldGrid::degrade_fertility(TileCoord pos, float amount) noexcept {

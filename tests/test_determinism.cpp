@@ -21,7 +21,8 @@ namespace {
 //
 // Since B14 every draw is keyed and uses sim_random.hpp, and sim_core builds without FP
 // contraction, so the goldens are the same for every compiler and standard library.
-constexpr std::uint64_t GOLDEN_SOAK_BASIC{13394708808194958614ull};
+// B17 re-baselined BASIC: shrinking settlements now release their outer ring.
+constexpr std::uint64_t GOLDEN_SOAK_BASIC{4854628408483391075ull};
 constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{9730817810511856567ull};
 
 constexpr std::uint64_t SOAK_SEED{99u};

@@ -27,7 +27,7 @@ namespace {
 template <typename IdType>
 SpatialChunkGrid<IdType>::SpatialChunkGrid(std::int32_t width_tiles, std::int32_t height_tiles,
                                            bool wrap_x) noexcept
-    : m_width_tiles{std::max(CHUNK_SIZE, width_tiles)},
+    : m_width_tiles{grid_width_tiles(width_tiles, wrap_x)},
       m_height_tiles{std::max(CHUNK_SIZE, height_tiles)},
       m_chunks_x{(m_width_tiles + CHUNK_SIZE - 1) / CHUNK_SIZE},
       m_chunks_y{(m_height_tiles + CHUNK_SIZE - 1) / CHUNK_SIZE},

@@ -10,12 +10,23 @@
 
 namespace sim {
 
+inline constexpr std::int32_t GRID_CHUNK_SIZE{32};
+
+/// The width in tiles that every grid of a world uses for a requested width: at least one chunk,
+/// and on a wrap_x world a whole number of chunks, so that no narrow chunk sits on the seam
+/// (audit Pass 1 P3). WorldGrid, ChunkGrid and WildlifeChunkGrid all size themselves with it.
+[[nodiscard]] constexpr std::int32_t grid_width_tiles(std::int32_t requested,
+                                                      bool wrap_x) noexcept {
+    const std::int32_t width{std::max(GRID_CHUNK_SIZE, requested)};
+    return wrap_x ? ((width + GRID_CHUNK_SIZE - 1) / GRID_CHUNK_SIZE) * GRID_CHUNK_SIZE : width;
+}
+
 /// Fixed-size 32x32 tile spatial hash grid storing live entity handles per chunk.
 /// Eliminates O(N^2) all-agent scans during local Utility AI and threat queries.
 template <typename IdType>
 class SpatialChunkGrid final {
 public:
-    static constexpr std::int32_t CHUNK_SIZE{32};
+    static constexpr std::int32_t CHUNK_SIZE{GRID_CHUNK_SIZE};
     static constexpr std::int32_t DEFAULT_WORLD_TILES{256};
 
     explicit SpatialChunkGrid(std::int32_t width_tiles = DEFAULT_WORLD_TILES,

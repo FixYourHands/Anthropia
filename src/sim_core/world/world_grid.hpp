@@ -152,17 +152,37 @@ public:
     /// Harvests up to requested_amount of wild flora from pos and returns the actual yield.
     [[nodiscard]] float harvest_flora(TileCoord pos, float requested_amount) noexcept;
 
-    /// Sets the Tier 2 settlement owner for a tile and refreshes chunk summary counters.
-    bool set_settlement_owner(TileCoord pos, SettlementId owner) noexcept;
+    /// Sets the Tier 2 settlement owner for a tile and refreshes chunk summary counters and the
+    /// owner's tile index. Returns false for an out-of-bounds tile, or for an owner older than
+    /// the generation that holds its slot in the index (a stale handle).
+    bool set_settlement_owner(TileCoord pos, SettlementId owner);
 
     /// Sets the structure kind on a tile and refreshes chunk summary counters.
     bool set_tile_structure(TileCoord pos, StructureKind structure) noexcept;
 
-    /// Claims unowned walkable tiles within radius of center for owner.
-    void claim_territory_disc(TileCoord center, std::int32_t radius, SettlementId owner) noexcept;
+    /// Claims unowned walkable tiles within radius of center for owner. Visits only the disc's
+    /// (2r+1)^2 bounding square, never the whole world (audit P2-5).
+    void claim_territory_disc(TileCoord center, std::int32_t radius, SettlementId owner);
 
-    /// Releases all territory tiles and clears structures owned by owner.
+    /// Releases all territory tiles and clears structures owned by owner. Visits only the tiles
+    /// owner holds.
     void clear_settlement_territory(SettlementId owner) noexcept;
+
+    /// Releases owner's tiles farther than radius from center (squared Euclidean distance, the
+    /// metric claim_territory_disc uses; seam-aware), so a shrinking settlement gives up its
+    /// outer ring. Tiles holding a structure stay owned. Visits only the tiles owner holds.
+    void release_territory_beyond(TileCoord center, std::int32_t radius,
+                                  SettlementId owner) noexcept;
+
+    /// Flat indices of the tiles owner holds, in no particular order. Empty for an owner that
+    /// holds none or is not the generation the index has for its slot.
+    [[nodiscard]] std::span<const std::uint32_t> territory_tiles(SettlementId owner) const noexcept;
+
+    /// Tiles visited by territory claims, releases and clears since construction. Lets tests
+    /// bound the cost of a territory change; not simulation state.
+    [[nodiscard]] std::uint64_t territory_tile_visits() const noexcept {
+        return m_territory_tile_visits;
+    }
 
     /// Reduces soil fertility on pos (e.g., intensive farming without crop rotation).
     bool degrade_fertility(TileCoord pos, float amount) noexcept;
@@ -242,6 +262,24 @@ private:
     void recompute_all_chunk_summaries() noexcept;
     void recompute_chunk_summary(ChunkCoord chunk) noexcept;
 
+    /// The tiles one settlement owns. Kept exactly equal to the tiles whose m_settlement_owners
+    /// entry is `owner`, so territory changes never scan the world (audit P2-5).
+    struct TerritoryList {
+        SettlementId owner{};
+        std::vector<std::uint32_t> tiles{};
+    };
+    /// The list for owner, or nullptr if owner is older than the generation in its slot. A newer
+    /// owner takes the slot over, and the dead generation's tiles are released first.
+    [[nodiscard]] TerritoryList* territory_list_for(SettlementId owner);
+    [[nodiscard]] bool has_territory_list(SettlementId owner) const noexcept;
+    [[nodiscard]] const TerritoryList* find_territory_list(SettlementId owner) const noexcept;
+    [[nodiscard]] TerritoryList* find_territory_list(SettlementId owner) noexcept;
+    /// Releases every tile in list and clears their structures, then empties it.
+    void release_all_territory(TerritoryList& list) noexcept;
+    /// Unowns one tile and updates its chunk summary. Does not touch any TerritoryList.
+    void unown_tile(std::uint32_t tile, bool clear_structure) noexcept;
+    [[nodiscard]] TileCoord tile_coord_of(std::uint32_t tile) const noexcept;
+
     std::int32_t m_width{DEFAULT_WIDTH};
     std::int32_t m_height{DEFAULT_HEIGHT};
     std::int32_t m_chunks_x{DEFAULT_WIDTH / CHUNK_SIZE};
@@ -262,6 +300,10 @@ private:
 
     // Per-32x32-chunk cached summaries
     std::vector<ChunkSummary> m_chunk_summaries{};
+
+    // Owned tiles per settlement, indexed by SettlementId::index
+    std::vector<TerritoryList> m_territories{};
+    std::uint64_t m_territory_tile_visits{0u};
 };
 
 template <typename Pred>
