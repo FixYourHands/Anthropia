@@ -77,13 +77,8 @@ TEST_CASE("BandStorage handles membership, pooled food, leadership election, and
 }
 
 TEST_CASE("SimEngine forms Tier 1 Bands automatically from nearby unbanded adults") {
-    sim::SimEngine engine{sim::SimConfig{505u, 64, 64, false, 0.25f}};
-    for (std::int32_t y{0}; y < 64; ++y) {
-        for (std::int32_t x{0}; x < 64; ++x) {
-            (void)engine.world_mut().set_biome(
-                sim::TileCoord{x, y}, (x == 32) ? sim::BiomeType::River : sim::BiomeType::Forest);
-        }
-    }
+    sim::SimEngine engine{sim_test::make_config(505u, 64)};
+    sim_test::make_flat_world(engine, sim::BiomeType::Forest, 32);
 
     for (std::size_t i{0u}; i < 6u; ++i) {
         (void)engine.spawn_person(sim::PersonSpawnDesc{

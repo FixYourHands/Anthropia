@@ -49,6 +49,7 @@ inline constexpr std::int32_t BACK_STEPS{
 /// Points over no drawn terrain fall back to the flat `world_to_tile` result, which is
 /// `nullopt` off the map.
 template <typename ElevFn>
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 [[nodiscard]] std::optional<TileCoord> pick_tile(const WorldGrid& world, Vec2f world_pos,
                                                  ElevFn&& elev_px_of) {
     using picking_detail::BACK_STEPS;

@@ -1,0 +1,98 @@
+# Audit B23 (P4-G, P4-J): every push and pull request builds with asserts on, runs the
+# sanitizers, the soak hash gate (sim_cli_soak under ctest), clang-tidy and a format check.
+name: CI
+
+on:
+  push:
+    branches: [main, phase-two-features]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pinned so CI and local runs agree; formatting and tidy output change between releases.
+  CLANG_FORMAT_VERSION: "19.1.7"
+  CLANG_TIDY_VERSION: "19.1.0"
+
+jobs:
+  linux-asan-ubsan:
+    name: Linux clang ASan+UBSan (debug, soak)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang ninja-build
+      - name: Configure
+        run: cmake --preset asan-ubsan
+      - name: Build
+        run: cmake --build --preset asan-ubsan
+      - name: Test
+        run: ctest --preset asan-ubsan
+
+  windows-mingw:
+    name: Windows MinGW (debug, client, soak)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+      - name: Configure
+        run: cmake --preset client-debug
+      - name: Build
+        run: cmake --build --preset client-debug
+      - name: Test
+        run: ctest --preset client-debug
+
+  clang-tidy:
+    name: clang-tidy (sim_core, sim_cli)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+          pipx install "clang-tidy==${CLANG_TIDY_VERSION}"
+      - name: Configure
+        run: cmake --preset tidy
+      - name: Build with clang-tidy
+        run: cmake --build --preset tidy
+
+  clang-format:
+    name: clang-format (changed lines)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install clang-format
+        run: pipx install "clang-format==${CLANG_FORMAT_VERSION}"
+      - name: Check the lines this change touches
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Only changed lines are checked: the tree predates the formatter, and a whole-tree
+          # reformat is a separate decision.
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base="$(git merge-base HEAD "origin/${BASE_REF}")"
+          elif [ -n "$BEFORE" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          else
+            base="$(git merge-base HEAD origin/main)"
+          fi
+          echo "Checking formatting of lines changed since ${base}"
+          git-clang-format --binary clang-format --diff "$base" -- src tests

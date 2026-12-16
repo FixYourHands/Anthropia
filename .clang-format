@@ -27,11 +27,15 @@ Cpp11BracedListStyle: true
 # Includes & Spacing
 SortIncludes: CaseSensitive
 IncludeBlocks: Regroup
+# Four groups (CODING_STANDARDS.md): the matching header (priority 0, found by file name),
+# project headers, third-party headers, then the C++ standard library.
 IncludeCategories:
   - Regex: '^".*"$'
     Priority: 1
-  - Regex: '^<.*>$'
+  - Regex: '^<(raylib|raymath|rlgl|rlImGui|imgui|doctest|entt)'
     Priority: 2
+  - Regex: '^<.*>$'
+    Priority: 3
 AlignConsecutiveAssignments: None
 AlignConsecutiveDeclarations: None
 ...

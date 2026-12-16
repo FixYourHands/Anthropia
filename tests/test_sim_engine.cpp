@@ -8,7 +8,7 @@
 #include <cstdint>
 
 TEST_CASE("SimEngine completes 1000 empty ticks with zero crashes") {
-    sim::SimEngine engine{sim::SimConfig{42u, 256, 256, false, 0.25f}};
+    sim::SimEngine engine{sim_test::make_config(42u, 256)};
     engine.step(1000u);
     sim_test::check_invariants(engine);
 
@@ -62,13 +62,8 @@ TEST_CASE("SimEngine is deterministic across identical seeds and keeps ChunkGrid
 }
 
 TEST_CASE("Phase 1 living loop: 30 humans forage, drink, move, and survive 400 ticks") {
-    sim::SimEngine engine{sim::SimConfig{777u, 64, 64, false, 0.25f}};
-    for (std::int32_t y{0}; y < 64; ++y) {
-        for (std::int32_t x{0}; x < 64; ++x) {
-            (void)engine.world_mut().set_biome(
-                sim::TileCoord{x, y}, (x == 32) ? sim::BiomeType::River : sim::BiomeType::Forest);
-        }
-    }
+    sim::SimEngine engine{sim_test::make_config(777u, 64)};
+    sim_test::make_flat_world(engine, sim::BiomeType::Forest, 32);
 
     std::vector<sim::TileCoord> initial_positions{};
     initial_positions.reserve(30u);
@@ -106,12 +101,8 @@ TEST_CASE("Phase 1 living loop: 30 humans forage, drink, move, and survive 400 t
 }
 
 TEST_CASE("Phase 1 mortality: starved and dehydrated agents die and despawn cleanly") {
-    sim::SimEngine barren{sim::SimConfig{888u, 32, 32, false, 0.25f}};
-    for (std::int32_t y{0}; y < 32; ++y) {
-        for (std::int32_t x{0}; x < 32; ++x) {
-            (void)barren.world_mut().set_biome(sim::TileCoord{x, y}, sim::BiomeType::Desert);
-        }
-    }
+    sim::SimEngine barren{sim_test::make_config(888u, 32)};
+    sim_test::make_flat_world(barren, sim::BiomeType::Desert);
 
     for (std::size_t i{0}; i < 5u; ++i) {
         (void)barren.spawn_person(sim::PersonSpawnDesc{
@@ -131,12 +122,8 @@ TEST_CASE("Phase 1 mortality: starved and dehydrated agents die and despawn clea
 }
 
 TEST_CASE("Phase 1 predator threat interrupts action lock and drives divergent responses") {
-    sim::SimEngine engine{sim::SimConfig{999u, 64, 64, false, 0.25f}};
-    for (std::int32_t y{0}; y < 64; ++y) {
-        for (std::int32_t x{0}; x < 64; ++x) {
-            (void)engine.world_mut().set_biome(sim::TileCoord{x, y}, sim::BiomeType::Grassland);
-        }
-    }
+    sim::SimEngine engine{sim_test::make_config(999u, 64)};
+    sim_test::make_flat_world(engine, sim::BiomeType::Grassland);
 
     const sim::PersonId brave{engine.spawn_person(sim::PersonSpawnDesc{
         sim::TileCoord{30, 30}, sim::CognitiveType::ESTJ, sim::BiologicalSex::Male, 25.0f, 0.0f})};
@@ -188,17 +175,8 @@ TEST_CASE("Phase 2 multi-tick loop: Bands form, couples pair & reproduce determi
     sim::SimEngine engine_a{cfg};
     sim::SimEngine engine_b{cfg};
 
-    auto paint_habitable{[](sim::SimEngine& eng) {
-        for (std::int32_t y{0}; y < 64; ++y) {
-            for (std::int32_t x{0}; x < 64; ++x) {
-                (void)eng.world_mut().set_biome(
-                    sim::TileCoord{x, y},
-                    (x == 32) ? sim::BiomeType::River : sim::BiomeType::Forest);
-            }
-        }
-    }};
-    paint_habitable(engine_a);
-    paint_habitable(engine_b);
+    sim_test::make_flat_world(engine_a, sim::BiomeType::Forest, 32);
+    sim_test::make_flat_world(engine_b, sim::BiomeType::Forest, 32);
 
     for (std::size_t i{0u}; i < 16u; ++i) {
         const sim::PersonSpawnDesc desc{
@@ -330,12 +308,8 @@ TEST_CASE("Phase 3A: Band founds Tier 2 Settlement, migrates residency, builds, 
 namespace {
 
 [[nodiscard]] sim::SimEngine make_grassland_engine(std::uint64_t seed) {
-    sim::SimEngine engine{sim::SimConfig{seed, 64, 64, false, 0.25f}};
-    for (std::int32_t y{0}; y < 64; ++y) {
-        for (std::int32_t x{0}; x < 64; ++x) {
-            (void)engine.world_mut().set_biome(sim::TileCoord{x, y}, sim::BiomeType::Grassland);
-        }
-    }
+    sim::SimEngine engine{sim_test::make_config(seed, 64)};
+    sim_test::make_flat_world(engine, sim::BiomeType::Grassland);
     return engine;
 }
 
@@ -468,7 +442,7 @@ struct TileRect {
 /// Forest. Painting River first would zero the generated flora, so the patch is skipped.
 [[nodiscard]] sim::SimEngine make_river_engine(std::uint64_t seed, std::int32_t size,
                                                TileRect forest = {{-1, -1}, {-1, -1}}) {
-    sim::SimEngine engine{sim::SimConfig{seed, size, size, false, 0.25f}};
+    sim::SimEngine engine{sim_test::make_config(seed, size)};
     for (std::int32_t y{0}; y < size; ++y) {
         for (std::int32_t x{0}; x < size; ++x) {
             const sim::TileCoord t{x, y};
@@ -606,7 +580,7 @@ TEST_CASE("B5 / P1-K: an unreachable target drops the lock and records PathBlock
 }
 
 TEST_CASE("B7b / P1-G: 1,000 people in one chunk cost at most K visits per neighbor scan") {
-    sim::SimEngine engine{sim::SimConfig{7201u, 256, 256, false, 0.25f}};
+    sim::SimEngine engine{sim_test::make_config(7201u, 256)};
     // Every tile of chunk (3, 3): one person each, mixed types so Socialize, Rally, ShareFood
     // and Teach all get chosen; unattached adults also run the band-join scan.
     std::size_t spawned{0u};
@@ -636,7 +610,7 @@ TEST_CASE("B7b / P1-G: 1,000 people in one chunk cost at most K visits per neigh
 }
 
 TEST_CASE("B18b / P2-S: WildlifeStorage keeps prey and predator counts without a scan") {
-    sim::SimEngine engine{sim::SimConfig{99u, 128, 128, false, 0.25f}};
+    sim::SimEngine engine{sim_test::make_config(99u, 128)};
     engine.populate_wildlife(60u, 12u);
     const auto scan{[&engine](sim::WildlifeKind kind) {
         std::size_t n{0u};

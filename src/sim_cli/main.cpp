@@ -109,7 +109,7 @@ struct CliOptions {
     } else if (flag == "--predators") {
         opt.scenario.predators = static_cast<std::size_t>(*number);
     } else if (flag == "--expect-hash") {
-        opt.expected_hash = *number;
+        opt.expected_hash = number;
     } else {
         return false;
     }

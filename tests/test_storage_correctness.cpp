@@ -70,7 +70,7 @@ TEST_CASE("clamp_range maps NaN to the lower bound (audit P2-A)") {
 }
 
 TEST_CASE("apply_damage(NaN) kills the person, who is then pruned (audit P2-A)") {
-    sim::SimEngine engine{sim::SimConfig{77u, 64, 64, false, 0.25f}};
+    sim::SimEngine engine{sim_test::make_config(77u, 64)};
     const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{
         sim::TileCoord{10, 10}, sim::CognitiveType::ISTJ, sim::BiologicalSex::Male, 30.0f, 0.0f})};
     REQUIRE(Access::people(engine).apply_damage(pid, NAN_F));
@@ -212,12 +212,8 @@ TEST_CASE("create_settlement keeps its territory radius through refreshes (audit
 // --- P2-D: a stale band id does not block joining a settlement ---
 
 TEST_CASE("A person holding a stale band id still joins a nearby settlement (audit P2-D)") {
-    sim::SimEngine engine{sim::SimConfig{31u, 64, 64, false, 0.25f}};
-    for (std::int32_t y{0}; y < 64; ++y) {
-        for (std::int32_t x{0}; x < 64; ++x) {
-            (void)engine.world_mut().set_biome(sim::TileCoord{x, y}, sim::BiomeType::Forest);
-        }
-    }
+    sim::SimEngine engine{sim_test::make_config(31u, 64)};
+    sim_test::make_flat_world(engine, sim::BiomeType::Forest);
     // A lone adult, far from anyone who could re-band them.
     const sim::PersonId loner{engine.spawn_person(sim::PersonSpawnDesc{
         sim::TileCoord{5, 5}, sim::CognitiveType::ESTJ, sim::BiologicalSex::Female, 24.0f, 0.0f})};
@@ -243,17 +239,8 @@ TEST_CASE("A person holding a stale band id still joins a nearby settlement (aud
 // --- P2-N: a settlement founded this pass is refreshed once ---
 
 TEST_CASE("A settlement founded this tick is refreshed exactly once (audit P2-N)") {
-    sim::SimEngine engine{sim::SimConfig{3030u, 64, 64, false, 0.25f}};
-    for (std::int32_t y{0}; y < 64; ++y) {
-        for (std::int32_t x{0}; x < 64; ++x) {
-            const sim::TileCoord tile{x, y};
-            if (x == 32) {
-                (void)engine.world_mut().set_biome(tile, sim::BiomeType::River);
-            } else {
-                (void)engine.world_mut().set_biome(tile, sim::BiomeType::Grassland);
-            }
-        }
-    }
+    sim::SimEngine engine{sim_test::make_config(3030u, 64)};
+    sim_test::make_flat_world(engine, sim::BiomeType::Grassland, 32);
     for (std::size_t i{0u}; i < 8u; ++i) {
         const sim::PersonId pid{engine.spawn_person(sim::PersonSpawnDesc{
             sim::TileCoord{28 + static_cast<std::int32_t>(i % 3u),

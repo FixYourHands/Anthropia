@@ -20,6 +20,7 @@ namespace {
 
 } // namespace
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 void apply_anthropia_theme() noexcept {
     ImGuiStyle& style{ImGui::GetStyle()};
     style.WindowPadding = ImVec2{12.0f, 10.0f};
@@ -125,6 +126,7 @@ void draw_pill_badge(std::string_view text, ImU32 bg_col, ImU32 border_col, ImU3
     ImGui::Dummy(ImVec2{w, h});
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 void draw_procedural_portrait(PersonId id, BiologicalSex sex, CognitiveType type, bool gripped,
                               bool threatened, float size_px) {
     const ImVec2 p0{ImGui::GetCursorScreenPos()};
@@ -210,6 +212,7 @@ void draw_procedural_portrait(PersonId id, BiologicalSex sex, CognitiveType type
     ImGui::Dummy(ImVec2{size_px, size_px});
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 void draw_threshold_bar(const char* label, float value, ImVec4 fill_color, float threshold,
                         const char* threshold_label, bool highlight_critical) {
     const float clamped{clamp_unit(value)};
@@ -274,6 +277,7 @@ void draw_threshold_bar(const char* label, float value, ImVec4 fill_color, float
     ImGui::PopID();
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 void draw_skill_progress_bar(std::string_view skill_name, std::uint8_t level, float xp,
                              float max_xp, ImVec4 fill_color) {
     const float ratio{max_xp > 0.0f ? clamp_unit(xp / max_xp) : 0.0f};
@@ -330,6 +334,7 @@ void draw_skill_progress_bar(std::string_view skill_name, std::uint8_t level, fl
     ImGui::PopID();
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 void draw_bipolar_trait_bar(const char* negative_label, std::string_view positive_label,
                             float value, std::optional<float> base_value) {
     const float clamped{clamp_trait(value)};
@@ -396,6 +401,7 @@ void draw_bipolar_trait_bar(const char* negative_label, std::string_view positiv
     ImGui::PopID();
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 void prepare_responsive_window(ViewportLayoutState& state, ImVec2 default_pos,
                                ImVec2 default_size, ImVec2 min_size, ImVec2 max_size) {
     const ImGuiViewport* vp{ImGui::GetMainViewport()};

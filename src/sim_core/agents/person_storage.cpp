@@ -134,6 +134,7 @@ PersonId PersonStorage::spawn(const PersonSpawnDesc& desc, RngStream& rng,
                        std::move(kmap));
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 PersonId PersonStorage::spawn_offspring(PersonId parent_a, PersonId parent_b, TileCoord pos,
                                         RngStream& rng, NameTable* name_table,
                                         float status_a, float status_b,
@@ -454,6 +455,7 @@ PersonStorage::ScoringInputs PersonStorage::scoring_inputs(std::size_t dense_idx
     return in;
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 ScoreBreakdown PersonStorage::score_prepared(const ScoringInputs& in, ActionId action) noexcept {
     const LocalContext& ctx{in.ctx};
     const KnowledgeMap& kmap{*in.kmap};

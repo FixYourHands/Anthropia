@@ -53,13 +53,8 @@ TEST_CASE("KnowledgeMap supports BasicInstincts vs ZeroKnowledge, level threshol
 }
 
 TEST_CASE("SimEngine drips XP from Forage/Experiment and transfers knowledge via face-to-face Teach") {
-    sim::SimEngine engine{sim::SimConfig{606u, 64, 64, false, 0.25f}};
-    for (std::int32_t y{0}; y < 64; ++y) {
-        for (std::int32_t x{0}; x < 64; ++x) {
-            (void)engine.world_mut().set_biome(
-                sim::TileCoord{x, y}, (x == 32) ? sim::BiomeType::River : sim::BiomeType::Forest);
-        }
-    }
+    sim::SimEngine engine{sim_test::make_config(606u, 64)};
+    sim_test::make_flat_world(engine, sim::BiomeType::Forest, 32);
 
     const sim::PersonId mentor{engine.spawn_person(sim::PersonSpawnDesc{
         sim::TileCoord{24, 24}, sim::CognitiveType::INFJ, sim::BiologicalSex::Female, 30.0f, 0.0f})};
@@ -112,7 +107,7 @@ struct LoneResident {
     sim::SettlementId sid{};
 
     explicit LoneResident(sim::KnowledgePreset preset)
-        : engine{sim::SimConfig{6060u, 64, 64, false, 0.25f, preset}} {
+        : engine{sim_test::make_config(6060u, 64, preset)} {
         for (std::int32_t y{0}; y < 64; ++y) {
             for (std::int32_t x{0}; x < 64; ++x) {
                 const sim::TileCoord tile{x, y};

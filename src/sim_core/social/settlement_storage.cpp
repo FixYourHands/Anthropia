@@ -377,6 +377,7 @@ void SettlementStorage::accumulate_respect(SettlementId settlement_id,
     }
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 void SettlementStorage::refresh_metrics(SettlementId settlement_id, const PersonStorage& people,
                                         const SocialGraph& social, const WorldGrid& world,
                                         float delta_hours) {

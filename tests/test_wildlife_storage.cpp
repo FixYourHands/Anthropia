@@ -212,16 +212,8 @@ TEST_CASE("populate_wildlife places every animal on a walkable tile, the grid in
 }
 
 TEST_CASE("populate_wildlife spawns nothing, and does not loop forever, on an all-water world") {
-    sim::SimConfig cfg{};
-    cfg.seed = 19003u;
-    cfg.world_width_tiles = 32;
-    cfg.world_height_tiles = 32;
-    sim::SimEngine engine{cfg};
-    for (std::int32_t y{0}; y < 32; ++y) {
-        for (std::int32_t x{0}; x < 32; ++x) {
-            (void)engine.world_mut().set_biome(sim::TileCoord{x, y}, sim::BiomeType::Ocean);
-        }
-    }
+    sim::SimEngine engine{sim_test::make_config(19003u, 32)};
+    sim_test::make_flat_world(engine, sim::BiomeType::Ocean);
     engine.populate_wildlife(50u, 5u);
     CHECK(engine.wildlife().empty());
     CHECK(engine.wildlife_grid().total_occupants() == 0u);

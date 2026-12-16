@@ -245,6 +245,7 @@ inline constexpr std::array<double, 5> EXP2_WHOLE_TABLE{0.25, 0.5, 1.0, 2.0, 4.0
 /// Computes O(1) AppraisalLens(A) in [0.6f, 1.5f] from the agent's Jungian stack, Inferior
 /// Grip status and two memory affinities in [0.0f, 1.0f]. Si recalls experience: a positive
 /// memory boosts every action, a threat memory only ThreatAction responses (audit P2-I).
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 [[nodiscard]] constexpr float compute_appraisal_lens(CognitiveType type, ActionTag tags,
                                                      bool in_inferior_grip,
                                                      float positive_mem_match = 0.0f,

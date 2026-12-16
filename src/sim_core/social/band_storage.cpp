@@ -185,6 +185,7 @@ void BandStorage::accumulate_respect(BandId band_id, std::span<const PersonId> m
     }
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 void BandStorage::refresh_metrics(BandId band_id, const PersonStorage& people,
                                   const SocialGraph& social, const WorldGrid& world,
                                   float delta_hours) {
@@ -271,6 +272,7 @@ bool BandStorage::should_split(BandId band_id) const noexcept {
     return band->cohesion < SPLIT_COHESION_THRESHOLD || band->members.size() > HARD_SPLIT_SIZE;
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 BandId BandStorage::split_band(EngineKey key, BandId parent_id, std::uint32_t child_name_id,
                                TileCoord new_camp, std::uint64_t tick, std::uint8_t color_index,
                                const PersonStorage& people, const SocialGraph& social,

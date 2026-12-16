@@ -209,6 +209,7 @@ NameTokens NameTable::generate_person_names(BiologicalSex sex, std::uint8_t nami
     return tokens;
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 NameTokens NameTable::inherit_offspring_names(
     const NameTokens& parent_a, BiologicalSex sex_a, float status_a, const NameTokens& parent_b,
     BiologicalSex sex_b, float status_b, BiologicalSex child_sex, std::uint8_t household_rule_id,
@@ -233,9 +234,7 @@ NameTokens NameTable::inherit_offspring_names(
     const NameTokens* father{
         sex_a == BiologicalSex::Male ? &parent_a
                                      : (sex_b == BiologicalSex::Male ? &parent_b : &parent_a)};
-    const NameTokens* mother{
-        sex_a == BiologicalSex::Female ? &parent_a
-                                       : (sex_b == BiologicalSex::Female ? &parent_b : &parent_b)};
+    const NameTokens* mother{sex_a == BiologicalSex::Female ? &parent_a : &parent_b};
 
     const auto fallback_family{[this, &rng](std::uint32_t candidate,
                                             std::uint32_t alt) -> std::uint32_t {
@@ -339,6 +338,7 @@ std::uint32_t NameTable::generate_band_name(std::uint32_t founder_family_id,
     return intern(m_compound_scratch);
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 std::uint32_t NameTable::generate_settlement_name(std::uint32_t founder_family_id,
                                                   std::uint32_t founder_given_id, BiomeType biome,
                                                   bool near_river, RngStream& rng) {

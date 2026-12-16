@@ -173,6 +173,7 @@ WorldGrid::WorldGrid(std::int32_t width, std::int32_t height, bool wrap_x)
     recompute_all_chunk_summaries();
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 void WorldGrid::generate_procedural(std::uint64_t seed) {
     std::mt19937_64 rng{seed};
     const std::uint64_t elev_seed{rng()};
@@ -407,6 +408,7 @@ std::optional<TileCoord> WorldGrid::step_toward(TileCoord from, TileCoord to) co
     return std::nullopt;
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 std::optional<DetourStep> WorldGrid::step_toward_with_detour(TileCoord from,
                                                              TileCoord to) const noexcept {
     constexpr std::int32_t R{DETOUR_RADIUS};

@@ -64,14 +64,6 @@ using Access = sim::StorageTestAccess;
     return cfg;
 }
 
-void paint_forest(sim::SimEngine& engine) {
-    for (std::int32_t y{0}; y < 64; ++y) {
-        for (std::int32_t x{0}; x < 64; ++x) {
-            (void)engine.world_mut().set_biome(sim::TileCoord{x, y}, sim::BiomeType::Forest);
-        }
-    }
-}
-
 [[nodiscard]] bool contains(const std::vector<sim::PersonId>& ids, sim::PersonId pid) {
     return std::find(ids.begin(), ids.end(), pid) != ids.end();
 }
@@ -144,7 +136,7 @@ TEST_CASE("A settlement resident recruited into a new band leaves its residents 
     // Band formation only checked the peer's band id, so a Settlement resident could be pulled
     // into a new Band while staying in SettlementData::residents.
     sim::SimEngine engine{small_config()};
-    paint_forest(engine);
+    sim_test::make_flat_world(engine, sim::BiomeType::Forest);
     const sim::PersonId loner{spawn_adult(engine, {50, 50})};
     const sim::PersonId resident{spawn_adult(engine, {51, 50})};
     // Far from the pair, so the loner does not immigrate into it instead.

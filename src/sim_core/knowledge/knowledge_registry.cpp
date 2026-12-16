@@ -64,6 +64,7 @@ KnowledgeRegistry::KnowledgeRegistry() {
     seed_default_dag();
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 void KnowledgeRegistry::seed_default_dag() {
     auto make_node{[](KnowledgeDomain id, std::string_view name, std::string_view branch,
                       bool starter, std::initializer_list<KnowledgePrerequisite> prereqs) {

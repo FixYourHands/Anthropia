@@ -3,9 +3,15 @@ Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
+  cert-msc50-cpp,
+  cert-msc51-cpp,
+  cppcoreguidelines-avoid-non-const-global-variables,
   cppcoreguidelines-init-variables,
+  cppcoreguidelines-narrowing-conversions,
   cppcoreguidelines-owning-memory,
+  cppcoreguidelines-pro-type-const-cast,
   cppcoreguidelines-pro-type-cstyle-cast,
+  cppcoreguidelines-pro-type-reinterpret-cast,
   modernize-use-auto,
   modernize-use-bool-literals,
   modernize-use-emplace,
@@ -21,12 +27,23 @@ Checks: >
   performance-unnecessary-value-param,
   readability-braces-around-statements,
   readability-const-return-type,
+  readability-function-size,
   readability-identifier-naming,
   readability-redundant-control-flow
 
-WarningsAsErrors: ''
+# Every enabled check is an error: CI and SOCIETY_SIM_CLANG_TIDY=ON fail on any finding.
+WarningsAsErrors: '*'
+# Project headers under src/ only; FetchContent dependencies (_deps/) are not ours to lint.
+HeaderFilterRegex: '.*[/\\]src[/\\].*'
+ExcludeHeaderFilterRegex: '.*[/\\]_deps[/\\].*'
 
 CheckOptions:
+  # CODING_STANDARDS.md: functions <= 50 lines, nesting <= 3 (audit P4-J). clang-tidy counts
+  # the function body as level 1, so three nested blocks inside it is a threshold of 4.
+  - key: readability-function-size.LineThreshold
+    value: 50
+  - key: readability-function-size.NestingThreshold
+    value: 4
   - key: readability-identifier-naming.NamespaceCase
     value: lower_case
   - key: readability-identifier-naming.ClassCase
@@ -41,6 +58,9 @@ CheckOptions:
     value: CamelCase
   - key: readability-identifier-naming.TypeAliasCase
     value: CamelCase
+  # Names the standard library requires (transparent hashers and comparators).
+  - key: readability-identifier-naming.TypeAliasIgnoredRegexp
+    value: '^is_transparent$'
   - key: readability-identifier-naming.TemplateParameterCase
     value: CamelCase
   - key: readability-identifier-naming.FunctionCase

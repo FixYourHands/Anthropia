@@ -1,8 +1,9 @@
-#include <doctest/doctest.h>
-
+#include "engine_test_support.hpp"
 #include "sim_core/core/rng_stream.hpp"
 #include "sim_core/core/sim_random.hpp"
 #include "sim_core/sim_engine.hpp"
+
+#include <doctest/doctest.h>
 
 #include <cstdint>
 
@@ -69,8 +70,8 @@ TEST_CASE("RngStream is reproducible and uniform_below stays in range") {
 TEST_CASE("Keyed draws leave the engine's random sequence untouched") {
     // Two engines with the same seed; one has keyed values drawn alongside it. Their state
     // hashes must still match, since keyed streams never touch the engine's generator.
-    sim::SimEngine plain{sim::SimConfig{SEED, 64, 64}};
-    sim::SimEngine with_draws{sim::SimConfig{SEED, 64, 64}};
+    sim::SimEngine plain{sim_test::make_config(SEED, 64)};
+    sim::SimEngine with_draws{sim_test::make_config(SEED, 64)};
 
     sim::RngStream director{sim::stream_key(SEED, with_draws.tick(), 0u,
                                             sim::RngPurpose::DirectorSpawn)};

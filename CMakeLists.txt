@@ -9,6 +9,26 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(SOCIETY_SIM_BUILD_TESTS "Build sim_core unit tests" ON)
 option(SOCIETY_SIM_BUILD_CLIENT "Build game_client (Phase 0 renderer)" OFF)
+option(SOCIETY_SIM_CLANG_TIDY "Run clang-tidy (.clang-tidy, findings are errors) on project targets"
+       OFF)
+
+# Audit P4-J: lint while compiling. Applied per target, so FetchContent dependencies and the
+# doctest-macro-heavy test sources are not linted.
+if(SOCIETY_SIM_CLANG_TIDY)
+    find_program(SOCIETY_SIM_CLANG_TIDY_EXE NAMES clang-tidy REQUIRED)
+    set(SOCIETY_SIM_CLANG_TIDY_COMMAND ${SOCIETY_SIM_CLANG_TIDY_EXE})
+    if(MINGW)
+        # clang-tidy reads a g++ command line as MSVC unless told the target.
+        list(APPEND SOCIETY_SIM_CLANG_TIDY_COMMAND --extra-arg=--target=x86_64-w64-windows-gnu)
+    endif()
+endif()
+function(society_sim_lint target)
+    if(SOCIETY_SIM_CLANG_TIDY)
+        set_target_properties(${target} PROPERTIES
+            CXX_CLANG_TIDY "${SOCIETY_SIM_CLANG_TIDY_COMMAND}"
+        )
+    endif()
+endfunction()
 
 add_library(sim_strict_warnings INTERFACE)
 if(MSVC)
@@ -54,11 +74,13 @@ else()
     target_compile_options(sim_core PUBLIC -ffp-contract=off)
 endif()
 target_link_libraries(sim_core PRIVATE sim_strict_warnings)
+society_sim_lint(sim_core)
 
 add_executable(sim_cli
     src/sim_cli/main.cpp
 )
 target_link_libraries(sim_cli PRIVATE sim_core sim_strict_warnings)
+society_sim_lint(sim_cli)
 if(MINGW)
     target_link_options(sim_cli PRIVATE -static)
 endif()
@@ -67,6 +89,11 @@ if(SOCIETY_SIM_BUILD_TESTS OR SOCIETY_SIM_BUILD_CLIENT)
     set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL
         "Avoid network checks once dependencies are populated")
     include(FetchContent)
+    # Audit P4-L: dependencies that still declare cmake_minimum_required(VERSION < 3.5)
+    # (doctest v2.4.11) are rejected by CMake 4.x without this. Earlier CMake ignores it.
+    if(NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
+        set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+    endif()
 endif()
 
 if(SOCIETY_SIM_BUILD_TESTS)
@@ -232,6 +259,7 @@ if(SOCIETY_SIM_BUILD_CLIENT)
         PRIVATE
             sim_strict_warnings
     )
+    society_sim_lint(game_client_core)
 
     add_library(client_backend_raylib STATIC
         src/game_client/render/raylib_render_backend.cpp
@@ -244,6 +272,7 @@ if(SOCIETY_SIM_BUILD_CLIENT)
             raylib
             rlimgui
     )
+    society_sim_lint(client_backend_raylib)
 
     add_executable(game_client
         src/game_client/main.cpp
@@ -254,6 +283,7 @@ if(SOCIETY_SIM_BUILD_CLIENT)
             client_backend_raylib
             sim_strict_warnings
     )
+    society_sim_lint(game_client)
     if(MINGW)
         target_link_options(game_client PRIVATE -static)
     endif()

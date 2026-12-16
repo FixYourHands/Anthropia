@@ -22,6 +22,7 @@ inline constexpr std::int32_t SOAK_SPAWN_SEARCH_RADIUS{8};
 
 /// The walkable tile nearest `origin` within SOAK_SPAWN_SEARCH_RADIUS, scanning Chebyshev rings
 /// outward, each ring row by row (y, then x). Returns nullopt if every tile in range is water.
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 [[nodiscard]] inline std::optional<TileCoord> nearest_walkable_spawn(const WorldGrid& world,
                                                                      TileCoord origin) {
     for (std::int32_t r{0}; r <= SOAK_SPAWN_SEARCH_RADIUS; ++r) {

@@ -44,12 +44,8 @@ TEST_CASE("SimCalendar starts at January 1, Year 1 (World Day 1) and rolls month
 }
 
 TEST_CASE("PersonStorage and SimEngine record birth/entry ticks and NativeBorn flag") {
-    sim::SimEngine engine{sim::SimConfig{901u, 64, 64, false, 0.25f}};
-    for (std::int32_t y{0}; y < 64; ++y) {
-        for (std::int32_t x{0}; x < 64; ++x) {
-            (void)engine.world_mut().set_biome(sim::TileCoord{x, y}, sim::BiomeType::Forest);
-        }
-    }
+    sim::SimEngine engine{sim_test::make_config(901u, 64)};
+    sim_test::make_flat_world(engine, sim::BiomeType::Forest);
 
     const sim::PersonId mom{engine.spawn_person(sim::PersonSpawnDesc{
         sim::TileCoord{20, 20}, sim::CognitiveType::INFJ, sim::BiologicalSex::Female, 24.0f, 0.0f})};

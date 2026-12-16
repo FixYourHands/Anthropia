@@ -97,6 +97,7 @@ private:
     std::vector<std::vector<IdType>> m_buckets{};
 };
 
+// NOLINTBEGIN(readability-function-size): pre-B23 size debt, split when next touched
 template <typename IdType>
 template <typename Fn>
 void SpatialChunkGrid<IdType>::for_each_chunk_in_radius(TileCoord center,
@@ -127,6 +128,7 @@ void SpatialChunkGrid<IdType>::for_each_chunk_in_radius(TileCoord center,
         }
     }
 }
+// NOLINTEND(readability-function-size)
 
 template <typename IdType>
 template <typename Visitor>

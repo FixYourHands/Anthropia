@@ -315,12 +315,14 @@ void PersonInspector::draw_kin_row(const SimEngine& engine, InspectorSelection& 
     const int role_len{static_cast<int>(role.size())};
     const auto rel_idx{engine.people().dense_index(relative)};
     if (!rel_idx.has_value()) {
+        // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage): %.*s bounds it
         ImGui::TextDisabled("%.*s: Deceased (#%u)", role_len, role.data(), relative.index);
         return;
     }
     engine.resolve_person_name(relative, m_sub_name_scratch);
     const CalendarDate rel_date{
         calendar_date_from_tick(engine.people().entry_ticks()[*rel_idx], engine.delta_hours())};
+    // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage): %.*s bounds it
     ImGui::Text("%.*s: %s (#%u, Day %llu)", role_len, role.data(), m_sub_name_scratch.c_str(),
                 relative.index, static_cast<unsigned long long>(rel_date.world_day));
     ImGui::SameLine();

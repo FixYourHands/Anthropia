@@ -53,7 +53,7 @@ public:
     /// Cap on texels across all chunk targets, pooled ones included (384 MB as RGBA8). At 1x
     /// the target count binds first (48 x 0.59M); at Micro's 3-4x bake scale this one does.
     /// Sized so 1440x900 and 2560x1600 views reach 4x at zoom 3.11+ (10 chunks x 9.4M).
-    static constexpr std::size_t MAX_LIVE_TARGET_TEXELS{96u * 1024u * 1024u};
+    static constexpr std::size_t MAX_LIVE_TARGET_TEXELS{std::size_t{96u} * 1024u * 1024u};
     /// Highest bake scale; matches IsoCamera::MAX_ZOOM.
     static constexpr std::int32_t MAX_BAKE_SCALE{4};
 

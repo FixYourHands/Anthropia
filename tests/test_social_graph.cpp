@@ -1,10 +1,10 @@
-#include <doctest/doctest.h>
-
-#include "sim_core/core/rng_stream.hpp"
+#include "engine_test_support.hpp"
 #include "sim_core/agents/person_storage.hpp"
+#include "sim_core/core/rng_stream.hpp"
 #include "sim_core/sim_engine.hpp"
 #include "sim_core/social/social_graph.hpp"
 
+#include <doctest/doctest.h>
 
 TEST_CASE("SocialGraph clamps weights and caps sparse edges while protecting kin") {
     sim::RngStream rng{101u};
@@ -82,12 +82,8 @@ TEST_CASE("SocialGraph enforces kinship taboos, pairing compatibility, and repro
 }
 
 TEST_CASE("Aging advances lifespan, triggers natural mortality, and applies partner grief") {
-    sim::SimEngine engine{sim::SimConfig{303u, 64, 64, false, 0.25f}};
-    for (std::int32_t y{0}; y < 64; ++y) {
-        for (std::int32_t x{0}; x < 64; ++x) {
-            (void)engine.world_mut().set_biome(sim::TileCoord{x, y}, sim::BiomeType::Forest);
-        }
-    }
+    sim::SimEngine engine{sim_test::make_config(303u, 64)};
+    sim_test::make_flat_world(engine, sim::BiomeType::Forest);
 
     const sim::PersonId elder{engine.spawn_person(sim::PersonSpawnDesc{
         sim::TileCoord{30, 30}, sim::CognitiveType::ISTJ, sim::BiologicalSex::Male, 94.99f, 0.0f})};

@@ -133,6 +133,7 @@ bool SocialGraph::is_kin_target(const KinshipRecord& kin, PersonId target) const
     return false;
 }
 
+// NOLINTNEXTLINE(readability-function-size): pre-B23 size debt, split when next touched
 void SocialGraph::adjust_link(PersonId from, PersonId to, float d_affection, float d_trust,
                               float d_fear, float d_respect, std::uint64_t tick) {
     if (!from.is_valid() || !to.is_valid() || from == to) {
