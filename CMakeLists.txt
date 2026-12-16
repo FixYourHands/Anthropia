@@ -202,8 +202,10 @@ if(SOCIETY_SIM_BUILD_CLIENT)
     # rlImGui are private to client_backend_raylib.
     add_library(game_client_core STATIC
         src/game_client/app/observer_app.cpp
+        src/game_client/render/chunk_baker.cpp
         src/game_client/render/iso_camera.cpp
         src/game_client/render/iso_picking.cpp
+        src/game_client/render/terrain_cache.cpp
         src/game_client/render/visual_tracker.cpp
         src/game_client/render/world_renderer.cpp
         src/game_client/ui/inspector_panel.cpp

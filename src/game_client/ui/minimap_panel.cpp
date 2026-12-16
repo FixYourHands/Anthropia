@@ -2,6 +2,7 @@
 
 #include "game_client/render/iso_camera.hpp"
 #include "game_client/render/iso_projection.hpp"
+#include "game_client/render/render_palette.hpp"
 #include "sim_core/agents/person_storage.hpp"
 #include "sim_core/social/settlement_storage.hpp"
 #include "sim_core/world/wildlife_storage.hpp"
@@ -18,30 +19,6 @@
 namespace sim::client {
 
 namespace {
-
-[[nodiscard]] ColorRgba minimap_biome_color(BiomeType biome) noexcept {
-    switch (biome) {
-    case BiomeType::Ocean:
-        return ColorRgba{34u, 78u, 134u, 255u};
-    case BiomeType::River:
-        return ColorRgba{62u, 144u, 202u, 255u};
-    case BiomeType::Grassland:
-        return ColorRgba{98u, 158u, 78u, 255u};
-    case BiomeType::Forest:
-        return ColorRgba{52u, 108u, 56u, 255u};
-    case BiomeType::Savanna:
-        return ColorRgba{160u, 154u, 80u, 255u};
-    case BiomeType::Desert:
-        return ColorRgba{200u, 174u, 114u, 255u};
-    case BiomeType::Mountain:
-        return ColorRgba{130u, 128u, 136u, 255u};
-    case BiomeType::Tundra:
-        return ColorRgba{186u, 200u, 208u, 255u};
-    case BiomeType::Count:
-        break;
-    }
-    return ColorRgba{100u, 100u, 100u, 255u};
-}
 
 [[nodiscard]] ColorRgba minimap_cell_color(const WorldGrid& world, TileCoord tile,
                                            MapMode mode) noexcept {
@@ -70,7 +47,7 @@ namespace {
             255u
         };
     }
-    return minimap_biome_color(biome);
+    return base_biome_color(biome);
 }
 
 void stamp_pixel(std::vector<std::uint8_t>& rgba, std::int32_t grid_res, std::int32_t world_w,
