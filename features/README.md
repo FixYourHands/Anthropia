@@ -15,7 +15,8 @@ Keeping each domain in its own file prevents cluttering [game_design_and_archite
 | [knowledge_taxonomy.md](knowledge_taxonomy.md) | Exhaustive hierarchical Knowledge Tree (Root branch + Branches I–IX) & DAG prerequisites |
 | [era_progression.md](era_progression.md) | Power levels, 13-Era progression, occupation unlocks & experience/culture-aware obsolescence |
 | [social_and_hierarchy.md](social_and_hierarchy.md) | Pairing, relationships, bands $\rightarrow$ cities $\rightarrow$ countries, Hybrid LOD |
-| [culture.md](culture.md) | *(Phase 2–5+)* Values, taboos, rituals, language, religion, military subcultures |
+| [culture.md](culture.md) | *(Phase 3C–5+)* Emergent bottom-up culture: learned values, host norms, experience shocks, grievances, schism/syncretism, meme registry, subcultures |
+| [territory.md](territory.md) | *(Phase 3C–5)* Terrain-weighted influence field, contested frontiers, marches, presence, polity union |
 | [naming_and_lineages.md](naming_and_lineages.md) | Cultural naming rules (mononym/2-part/3-part), hybrid phonology/drift, offspring lineages & `NameToken` interning |
 | [combat_and_warfare.md](combat_and_warfare.md) | Skirmishes, raids, armies, supply, armor/weapons, war & peace treaties |
 | [health_and_medicine.md](health_and_medicine.md) | Two-layer SoA 6-region limb health, wound lifecycles, 4-vector diseases & macro SIR LOD |
@@ -23,7 +24,9 @@ Keeping each domain in its own file prevents cluttering [game_design_and_archite
 | [notoriety_and_reputation.md](notoriety_and_reputation.md) | 4-domain notoriety (`Infamy`, `Authority`, `Scholarly`, `Martial`), bounties, security, poaching & group rollups |
 | [crisis_and_collapse.md](crisis_and_collapse.md) | Non-corrupt societal regression, upkeep overload, Dark Ages, succession/plague cascades & fragmentation |
 | [world_and_ecology.md](world_and_ecology.md) | Biomes, weather/seasons, `SpeciesDef` wildlife, prehistoric $\rightarrow$ modern turnover & domestication, resources, map projection |
+| [space_and_offworld.md](space_and_offworld.md) | *(`BodyId` Phase 4; content Phase 7+)* Multi-body worlds (Moon, Mars), transit graph & vessels, habitats/life support, colonies & independence |
 | [director_and_ui.md](director_and_ui.md) | Isometric camera, semantic zoom, inspector, Director tools, Chronicle |
+| [character_appearance.md](character_appearance.md) | *(Planned, client-side)* Indexed-palette person sprites, whole-outfit bodies + head/held-item overlays, one-batch palette shader |
 
 ## Template for New Feature Files
 
