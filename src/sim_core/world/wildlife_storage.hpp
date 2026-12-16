@@ -56,7 +56,8 @@ public:
 
     void clear() noexcept;
 
-    /// Advances wildlife hunger and decrements attack cooldowns for every live animal.
+    /// Advances wildlife hunger and decrements attack cooldowns for every live animal. A zero,
+    /// negative or NaN delta_hours changes nothing.
     void advance_state(float delta_hours) noexcept;
 
     /// Structural: SimEngine only, because WildlifeChunkGrid must follow the position.

@@ -72,7 +72,8 @@ void WildlifeStorage::clear() noexcept {
 }
 
 void WildlifeStorage::advance_state(float delta_hours) noexcept {
-    if (delta_hours <= 0.0f) {
+    // Written as !(dt > 0) so a NaN delta is a no-op too, not a hunger reset (audit P4-D).
+    if (!(delta_hours > 0.0f)) {
         return;
     }
 

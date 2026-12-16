@@ -97,6 +97,7 @@ if(SOCIETY_SIM_BUILD_TESTS)
         tests/test_scorer.cpp
         tests/test_storage_correctness.cpp
         tests/test_utility_ai.cpp
+        tests/test_wildlife_storage.cpp
         tests/test_world_grid.cpp
         tests/test_world_scale.cpp
     )
@@ -114,7 +115,7 @@ if(SOCIETY_SIM_BUILD_TESTS)
     # Regression gate (audit B0): fails on any invariant violation or state_hash drift.
     # Keep the golden in sync with GOLDEN_SOAK_BASIC in tests/test_determinism.cpp.
     # The same on every compiler and standard library since audit B14 (keyed sim_random draws).
-    set(SOCIETY_SIM_SOAK_GOLDEN_HASH 4854628408483391075)
+    set(SOCIETY_SIM_SOAK_GOLDEN_HASH 18221204636496482952)
     # Audit B11 / P1-O: the client must enqueue SimCommands, not call SimEngine's *_mut().
     add_test(NAME client_no_direct_mutation
         COMMAND ${CMAKE_COMMAND} -DCLIENT_SRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src/game_client
@@ -124,6 +125,27 @@ if(SOCIETY_SIM_BUILD_TESTS)
         COMMAND sim_cli --seed 99 --pop 400 --prey 300 --predators 60 --ticks 2000
                 --check-invariants --expect-hash ${SOCIETY_SIM_SOAK_GOLDEN_HASH}
     )
+    # Audit B19 / P4-I: the other world configurations run clean through the CLI too.
+    add_test(NAME sim_cli_wrap_zero_knowledge
+        COMMAND sim_cli --seed 19 --pop 120 --prey 60 --predators 10 --ticks 400
+                --world 160x96 --wrap --preset zero --check-invariants
+    )
+    # Bad arguments exit 2 without simulating. Arguments are '|'-separated.
+    function(add_sim_cli_rejects_test case_name case_args)
+        add_test(NAME sim_cli_rejects_${case_name}
+            COMMAND ${CMAKE_COMMAND} -DSIM_CLI=$<TARGET_FILE:sim_cli> -DARGS=${case_args}
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli_rejects.cmake
+        )
+    endfunction()
+    add_sim_cli_rejects_test(seed_not_a_number "--seed|abc")
+    add_sim_cli_rejects_test(negative_pop "--pop|-1")
+    add_sim_cli_rejects_test(trailing_junk "--ticks|10x")
+    add_sim_cli_rejects_test(missing_value "--ticks")
+    add_sim_cli_rejects_test(unknown_flag "--frobnicate|1")
+    add_sim_cli_rejects_test(unknown_preset "--preset|expert")
+    add_sim_cli_rejects_test(world_too_small "--world|16x64")
+    add_sim_cli_rejects_test(world_malformed "--world|64by64")
+    add_sim_cli_rejects_test(expect_hash_overflow "--expect-hash|18446744073709551616")
 endif()
 
 if(SOCIETY_SIM_BUILD_CLIENT)

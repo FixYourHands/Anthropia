@@ -89,9 +89,11 @@ TEST_CASE("SimEngine drips XP from Forage/Experiment and transfers knowledge via
     const float pupil_lang_after{pupil_k.xp(sim::KnowledgeDomain::SpokenLanguage)};
     const float pupil_forage_after{pupil_k.xp(sim::KnowledgeDomain::Foraging)};
 
-    // Either Agriculture or SpokenLanguage or Foraging XP increased via Teach + Experiment.
-    CHECK((pupil_agri_after > 0.0f || pupil_lang_after > 0.0f ||
-           pupil_forage_after > pupil_forage_before));
+    // Each domain checked on its own (audit P4-F): Teach transfers Agriculture (unlocked by the
+    // mentor's Botany) and SpokenLanguage; the pupil's own Experiment drips Foraging.
+    CHECK(pupil_agri_after > 0.0f);
+    CHECK(pupil_lang_after > 0.0f);
+    CHECK(pupil_forage_after > pupil_forage_before);
 
     const auto teach_link{engine.social_graph().get_link(pupil, mentor)};
     REQUIRE(teach_link.has_value());

@@ -22,8 +22,10 @@ namespace {
 // Since B14 every draw is keyed and uses sim_random.hpp, and sim_core builds without FP
 // contraction, so the goldens are the same for every compiler and standard library.
 // B17 re-baselined BASIC: shrinking settlements now release their outer ring.
-constexpr std::uint64_t GOLDEN_SOAK_BASIC{4854628408483391075ull};
-constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{9730817810511856567ull};
+// B19 re-baselined both: the soak lattice now moves the 28 people it put on water to the
+// nearest walkable tile (audit P4-I).
+constexpr std::uint64_t GOLDEN_SOAK_BASIC{18221204636496482952ull};
+constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{13209587201915197347ull};
 
 constexpr std::uint64_t SOAK_SEED{99u};
 constexpr std::uint64_t SOAK_TICKS{2000u};
@@ -67,11 +69,11 @@ TEST_CASE("state_hash matches across engines and step granularity (BasicInstinct
     }
 
     CHECK(mismatches == 0u);
-    // End counts re-baselined in B16b (binary KnowledgeGate; ally-aware threat responses).
-    CHECK(single_steps.people().size() == 463u);
-    CHECK(single_steps.wildlife().size() == 152u);
+    // End counts re-baselined in B19 (soak spawns on walkable tiles only).
+    CHECK(single_steps.people().size() == 506u);
+    CHECK(single_steps.wildlife().size() == 166u);
     CHECK(single_steps.bands().size() == 64u);
-    CHECK(single_steps.settlements().size() == 24u);
+    CHECK(single_steps.settlements().size() == 29u);
     check_golden(single_steps.state_hash(), GOLDEN_SOAK_BASIC);
 }
 
@@ -82,11 +84,11 @@ TEST_CASE("state_hash golden for the ZeroKnowledge soak") {
         engine.step(CHECKPOINT_TICKS * 4u);
         sim_test::check_invariants(engine);
     }
-    // End counts re-baselined in B16b (binary KnowledgeGate; ally-aware threat responses).
-    CHECK(engine.people().size() == 563u);
-    CHECK(engine.wildlife().size() == 214u);
-    CHECK(engine.bands().size() == 73u);
-    CHECK(engine.settlements().size() == 17u);
+    // End counts re-baselined in B19 (soak spawns on walkable tiles only).
+    CHECK(engine.people().size() == 580u);
+    CHECK(engine.wildlife().size() == 233u);
+    CHECK(engine.bands().size() == 79u);
+    CHECK(engine.settlements().size() == 14u);
     check_golden(engine.state_hash(), GOLDEN_SOAK_ZERO_KNOWLEDGE);
 }
 

@@ -2,6 +2,7 @@
 
 #include "engine_test_support.hpp"
 #include "sim_core/sim_engine.hpp"
+#include "sim_core/sim_scenario.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -43,12 +44,11 @@ TEST_CASE("SimEngine is deterministic across identical seeds and keeps ChunkGrid
     CHECK(engine_a.people().size() == 30u);
     CHECK(engine_a.chunk_grid().total_occupants() == 30u);
 
+    // Bitwise, not approximate: the same seed must give the same floats (audit P4-F).
     for (std::size_t i{0}; i < 30u; ++i) {
         CHECK(engine_a.people().current_actions()[i] == engine_b.people().current_actions()[i]);
-        CHECK(engine_a.people().hunger()[i] ==
-              doctest::Approx(engine_b.people().hunger()[i]));
-        CHECK(engine_a.people().thirst()[i] ==
-              doctest::Approx(engine_b.people().thirst()[i]));
+        CHECK(engine_a.people().hunger()[i] == engine_b.people().hunger()[i]);
+        CHECK(engine_a.people().thirst()[i] == engine_b.people().thirst()[i]);
     }
 
     const sim::PersonId first{engine_a.people().ids()[0]};
@@ -173,12 +173,14 @@ TEST_CASE("Phase 1 predator threat interrupts action lock and drives divergent r
     CHECK(engine.people().current_actions()[brave_idx] != sim::ActionId::Flee);
     CHECK(engine.people().positions()[fearful_idx].x < 31);
 
-    // Run additional ticks so brave combat/predator interaction resolves cleanly without leaks.
+    // On this seed the brave man kills the wounded wolf within 3 ticks. The outcome is fixed, so
+    // the leak check always runs instead of only when the wolf happens to die (audit P4-F).
     engine.step(20u);
     sim_test::check_invariants(engine);
-    if (!engine.wildlife().is_alive(wolf)) {
-        CHECK(engine.wildlife_grid().total_occupants() == 0u);
-    }
+    CHECK_FALSE(engine.wildlife().is_alive(wolf));
+    CHECK(engine.wildlife().empty());
+    CHECK(engine.wildlife_grid().total_occupants() == 0u);
+    CHECK(engine.people().size() == 2u);
 }
 
 TEST_CASE("Phase 2 multi-tick loop: Bands form, couples pair & reproduce deterministically") {
@@ -656,4 +658,96 @@ TEST_CASE("B18b / P2-S: WildlifeStorage keeps prey and predator counts without a
     CHECK(engine.wildlife().count(sim::WildlifeKind::Prey) +
               engine.wildlife().count(sim::WildlifeKind::Predator) ==
           engine.wildlife().size());
+}
+
+// --- Engine smoke tests for the configurations no other engine test covers (audit P4-E) ---
+
+namespace {
+
+constexpr std::uint64_t SMOKE_TICKS{300u};
+
+/// Populates two engines built from cfg, steps both SMOKE_TICKS checking invariants along the
+/// way, and checks that they end bitwise identical with people still alive.
+void run_smoke(const sim::SimConfig& cfg, const sim::SoakScenario& scenario) {
+    sim::SimEngine engine{cfg};
+    sim::SimEngine twin{cfg};
+    sim::populate_soak_scenario(engine, scenario);
+    sim::populate_soak_scenario(twin, scenario);
+    REQUIRE(engine.people().size() == scenario.population);
+    for (const sim::TileCoord pos : engine.people().positions()) {
+        CHECK(engine.world().is_walkable(pos));
+    }
+    sim_test::check_invariants(engine);
+
+    for (std::uint64_t t{0u}; t < SMOKE_TICKS; t += 50u) {
+        engine.step(50u);
+        sim_test::check_invariants(engine);
+    }
+    twin.step(SMOKE_TICKS);
+    CHECK(engine.state_hash() == twin.state_hash());
+    CHECK_FALSE(engine.people().empty());
+    CHECK(engine.chunk_grid().total_occupants() == engine.people().size());
+    CHECK(engine.wildlife_grid().total_occupants() == engine.wildlife().size());
+}
+
+} // namespace
+
+TEST_CASE("Smoke: a wrap_x world keeps every invariant across the seam") {
+    sim::SimConfig cfg{};
+    cfg.seed = 19101u;
+    cfg.world_width_tiles = 96;
+    cfg.world_height_tiles = 64;
+    cfg.wrap_x = true;
+
+    // Agents on both sides of the seam see each other as neighbors.
+    sim::SimEngine engine{cfg};
+    const sim::PersonId west{engine.spawn_person(sim::PersonSpawnDesc{sim::TileCoord{0, 10}})};
+    const sim::PersonId east{engine.spawn_person(sim::PersonSpawnDesc{sim::TileCoord{-1, 10}})};
+    REQUIRE(engine.people().is_alive(west));
+    REQUIRE(engine.people().is_alive(east));
+    CHECK(engine.people().positions()[*engine.people().dense_index(east)] ==
+          sim::TileCoord{95, 10});
+    CHECK(engine.world().chebyshev_distance(sim::TileCoord{0, 10}, sim::TileCoord{95, 10}) == 1);
+    sim_test::check_invariants(engine);
+
+    run_smoke(cfg, sim::SoakScenario{80u, 40u, 6u});
+}
+
+TEST_CASE("Smoke: the ZeroKnowledge preset runs clean and never grants a gated domain") {
+    sim::SimConfig cfg{};
+    cfg.seed = 19102u;
+    cfg.world_width_tiles = 128;
+    cfg.world_height_tiles = 128;
+    cfg.knowledge_preset = sim::KnowledgePreset::ZeroKnowledge;
+    run_smoke(cfg, sim::SoakScenario{80u, 40u, 6u});
+
+    sim::SimEngine engine{cfg};
+    sim::populate_soak_scenario(engine, sim::SoakScenario{80u, 40u, 6u});
+    engine.step(SMOKE_TICKS);
+    // Agriculture needs Botany >= 15 XP, which nobody reaches from zero in 300 ticks, so
+    // under the binary KnowledgeGate (B6, B16b) no one may hold any Agriculture XP.
+    for (const sim::KnowledgeMap& knowledge : engine.people().knowledge()) {
+        CHECK(knowledge.xp(sim::KnowledgeDomain::Agriculture) == 0.0f);
+    }
+}
+
+TEST_CASE("Smoke: a procedural world has land and water and runs clean") {
+    sim::SimConfig cfg{};
+    cfg.seed = 19103u;
+    sim::SimEngine probe{cfg};
+    std::size_t water{0u};
+    std::size_t land{0u};
+    for (std::int32_t y{0}; y < probe.world().height(); ++y) {
+        for (std::int32_t x{0}; x < probe.world().width(); ++x) {
+            if (probe.world().is_walkable(sim::TileCoord{x, y})) {
+                ++land;
+            } else {
+                ++water;
+            }
+        }
+    }
+    CHECK(land > 0u);
+    CHECK(water > 0u);
+
+    run_smoke(cfg, sim::SoakScenario{120u, 60u, 10u});
 }
