@@ -22,7 +22,7 @@ Every `CultureId` (and optional `SubcultureOverlay` for noble houses, religious 
 | **`Order`** | `GivenFirst`, `FamilyFirst` | Controls display ordering (e.g., Western `Given Middle Family` vs. East Asian `Family Given`). |
 | **`FamilySource`** | `Patrilineal`, `Matrilineal`, `HigherStatusParent`, `Patronymic`, `Matronymic`, `Bilateral`, `Toponymic`, `None` | Determines surname passed to offspring: fixed father/mother clan, higher-`Authority`/`Notoriety` parent's house, dynamic parent-derived affix (*Tor-son*, *Tor-dottir*, *ibn Tor*), dual surname, or settlement origin (*"of Red Ford"*). |
 | **`MiddleSource`** | `None`, `RandomPool`, `GrandparentGiven`, `OtherParentClan`, `Patronymic`, `AdultRiteName` | Populates middle name from cultural pool, ancestral honor, second parent's clan, patronymic, or coming-of-age ceremony. |
-| **`Mutations`** | `BirthRiteRename`, `GangAlias`, `NotorietyEpithet`, `RegnalNumeral` | Enables adult rite renames, underworld aliases, earned `Tier 2+` epithets, and ruler numerals. |
+| **`Mutations`** | `BirthRiteRename`, `GangAlias`, `NotorietyEpithet`, `RegnalNumeral` | Enables adult rite renames, underworld aliases, earned `NotorietyTier::Renowned`+ epithets, and ruler numerals. |
 
 - **Mixed-Culture Parents:**
   - When parents come from different cultures/naming styles, offspring inherit the `NamingRule` of the **raising household / dominant settlement culture** (or the higher-`Authority`/`Notoriety` parent if independent).
@@ -32,7 +32,7 @@ Every `CultureId` (and optional `SubcultureOverlay` for noble houses, religious 
 - **Coming-of-Age / Rite Rename:** Cultures with `BirthRiteRename` can swap or append a chosen adult/warrior name at maturation.
 - **Gang & Subculture Aliases (`SubcultureOverlay`):** Street gangs, monastic orders, or secret societies can assign internal aliases/monikers (*"Ash-Blade"*) without erasing legal birth tokens in settlement records.
 - **Notoriety Epithets ([notoriety_and_reputation.md](notoriety_and_reputation.md)):** Reaching `NotorietyTier >= 2` (`Renowned` / `Legendary`) attaches an earned epithet (*"the Red"*, *"Iron-Maker"*, *"Lawgiver"*) reflecting the triggering domain.
-- **Regnal Numerals:** Ascending to `Authority` `Tier 3` (`Sovereign`) within a ruling house increments a `regnal_numeral` per repeating given name (`"Kael II"`, `"Kael III"`).
+- **Regnal Numerals:** Ascending to `Authority` `NotorietyTier::Legendary` (`Sovereign`) within a ruling house increments a `regnal_numeral` per repeating given name (`"Kael II"`, `"Kael III"`).
 
 ### 4. Layer 3 — Zero-Heap-String SoA Storage & Hybrid LOD
 - **Compact `PersonStorage` Columns (~16 bytes/person, zero heap allocations):**
@@ -52,7 +52,7 @@ Every `CultureId` (and optional `SubcultureOverlay` for noble houses, religious 
 ## Connections to Other Systems
 - **Culture & Language ([culture.md](culture.md)):** Supplies `LanguageId` phonetic drift and `SubcultureOverlay` naming overrides (noble dynasties, orders, gang aliases).
 - **Social & Hierarchy ([social_and_hierarchy.md](social_and_hierarchy.md)):** Links pairing/kinship inheritance, mixed-culture household rules, `Toponymic` settlement names, and `Dehydrate`/`Hydrate` clan-frequency conservation.
-- **Notoriety & Renown ([notoriety_and_reputation.md](notoriety_and_reputation.md)):** Drives `HigherStatusParent` clan selection, `Tier 2+` earned epithets, `Authority` Tier 3 regnal numerals, and `Gang` internal aliases.
+- **Notoriety & Renown ([notoriety_and_reputation.md](notoriety_and_reputation.md)):** Drives `HigherStatusParent` clan selection, `NotorietyTier::Renowned`+ earned epithets, `Authority` `NotorietyTier::Legendary` regnal numerals, and `Gang` internal aliases.
 - **Stats & Chronicle ([stats_and_chronicle.md](stats_and_chronicle.md)):** Consumes lazy on-demand formatted names, epithets, and regnal numerals for Notable biographies and `Chronicle` entries.
 - **Era Progression ([era_progression.md](era_progression.md)):** Shifts naming flavor from early Era nature/animal roots toward occupational, civic, and dynastic surnames.
 
@@ -65,7 +65,7 @@ Every `CultureId` (and optional `SubcultureOverlay` for noble houses, religious 
   - `ACCEPTANCE:` `tests/test_names.cpp`: "a full EpithetTable falls back to a curated epithet" + `static_assert(sizeof(NameTokens) == 16)` (ships with whichever of gang aliases or notoriety epithets comes first)
 - [ ] **Phase 4:** Hybrid LOD `family_name_id` frequency conservation across `Dehydrate`/`Hydrate` + `LanguageId` phonetic drift on `Band` splits
   - `ACCEPTANCE:` `tests/test_chronicle.cpp`: "Chronicle formats a dead person's name after despawn and slot reuse"
-- [ ] **Phase 5:** `Notoriety` `Tier 2+` epithets and `Authority` Tier 3 `regnal_numeral` tracking for ruling dynasties
+- [ ] **Phase 5:** `NotorietyTier::Renowned`+ epithets and `Authority` `NotorietyTier::Legendary` `regnal_numeral` tracking for ruling dynasties
 
 ## Brainstorm Notes
 - *(Add patronymic affix tables per language family, noble house motto generation, or historical place-renaming traditions here.)*

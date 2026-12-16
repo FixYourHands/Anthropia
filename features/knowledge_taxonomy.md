@@ -6,8 +6,8 @@ Defines the exhaustive hierarchical **Knowledge Tree (DAG)** spanning from groun
 ## Core Data & Mechanics
 - **DAG Prerequisite Gating:** A person cannot gain XP in or unlock a child field unless **all required parent nodes** meet their minimum threshold (either in the person's own `KnowledgeMap`, via an active nearby `Teach` mentor, or via an accessible `Book` / `Library` / media pool).
 - **Starting Presets:**
-  - **Basic Instincts (Phases 1–4):** Root Tier 0 survival fields start at `Lv 1`.
-  - **Zero Knowledge (Phase 5):** All nodes start at `0.0 XP`; Root Tier 0 nodes are bootstrapped through Curiosity/`Ne`/`Ti` `Experiment` trial-and-error and observation.
+  - **Basic Instincts (Phases 1–4):** Root branch survival fields start at `Lv 1`.
+  - **Zero Knowledge (Phase 5):** All nodes start at `0.0 XP`; Root branch nodes are bootstrapped through Curiosity/`Ne`/`Ti` `Experiment` trial-and-error and observation.
 - **4-Tier Knowledge Aggregation:**
   - **Tier 0 (`Person`):** Sparse `KnowledgeMap` storing `Mastery XP (0.0–100.0)` only for discovered fields.
   - **Tier 1 (`Band`):** Tracks the **union/max** of live members' practical knowledge; lost if all masters perish before `Writing` exists.
@@ -18,7 +18,7 @@ Defines the exhaustive hierarchical **Knowledge Tree (DAG)** spanning from groun
 
 ## Hierarchical Knowledge Tree
 
-### Root Tier 0: Embodied Survival & Pre-Literate Foundations
+### Root Branch (`KnowledgeBranch::Root`): Embodied Survival & Pre-Literate Foundations
 - **Sensory Ecology & Survival**
   - `Danger Avoidance` *(predator & hazard recognition)*
   - `Water Seeking` *(tracks, valleys, springs)*

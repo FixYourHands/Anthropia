@@ -32,7 +32,7 @@ Models **organic societal regression, Dark Ages, and polity collapse**—even wh
   - Even an honest ruler loses citizen legitimacy if food security collapses, raids go unanswered, epidemics rage, or conscription/taxes starve households.
   - Low legitimacy sparks tax strikes, `Mob` riots, `Gang` expansion into state vacuums ([combat_and_warfare.md](combat_and_warfare.md)), and provincial secession.
 - **Succession Vacuums:**
-  - Death or assassination of an `Authority` `Tier 3` Sovereign ([notoriety_and_reputation.md](notoriety_and_reputation.md)) without a secure heir fractures polities into competing honest factions, each believing *it* must seize control to save the realm.
+  - Death or assassination of an `Authority` `NotorietyTier::Legendary` Sovereign ([notoriety_and_reputation.md](notoriety_and_reputation.md)) without a secure heir fractures polities into competing honest factions, each believing *it* must seize control to save the realm.
 - **Multi-Outcome Collapse (No Instant Wipeout):**
   1. **Era Regression:** Polity survives at a lower functional `EraId` after shedding unaffordable systems.
   2. **Fragmentation:** Polity shatters into independent city-states / `Settlement`s or rival warlord successor polities.

@@ -8,7 +8,7 @@ Provides a cache-friendly, data-oriented **Two-Layer Hot/Cold Health System** su
 ## Core Data & Mechanics
 
 ### 1. Two-Layer Hot/Cold Storage (`PersonStorage` SoA)
-- **Hot SoA Columns (~14–16 bytes/person; fits L2 cache at 10,000+ Tier 0 agents):**
+- **Hot SoA Columns (17–20 B/person: `health` 4, `pain` 4, `bleed_rate` 1 or 4, `limb_health` 6, `active_affliction_mask` 2; about 200 KB for 10,000 Tier 0 agents, which fits in L2. `health` already exists in `PersonStorage`, so this system adds 13–16 B):**
   - `health[N]` (`float`, `0.0f..1.0f`): Overall vitality / consciousness floor.
   - `pain[N]` (`float`, `0.0f..1.0f`): Drives movement/work penalties and feeds directly into `stress` (severe untreated injuries can trigger **Inferior Grip**).
   - `bleed_rate[N]` (`float` or quantized `uint8_t`): Continuous `health` drain until bandaged or clotted.
@@ -16,7 +16,8 @@ Provides a cache-friendly, data-oriented **Two-Layer Hot/Cold Health System** su
     - `head`, `torso`, `left_arm`, `right_arm`, `left_leg`, `right_leg`.
   - `active_affliction_mask[N]` (`std::uint16_t` bitmask): conditions that need per-tick work: `Bleeding`, `Fracture`, `Burn`, `Infected`, `Concussed`, `Incubating`, `Symptomatic`.
 - **Cold Permanent Mask (audit P1-5):**
-  - `permanent_trait_mask[N]` (`std::uint32_t` bitmask): `Scarred`, `AmputatedLeftArm`, `AmputatedRightArm`, `AmputatedLeftLeg`, `AmputatedRightLeg`, and one `Immunity` bit per disease archetype (room for 12+). It never enters the hot loop; limb penalties read it only when an amputation or scar changes.
+  - `permanent_trait_mask[N]` (`std::uint32_t` bitmask): `Scarred`, `AmputatedLeftArm`, `AmputatedRightArm`, `AmputatedLeftLeg`, `AmputatedRightLeg`, and one `Immunity` bit per disease archetype. The 5 trait bits leave 27 immunity bits, more than the 8–12 archetypes in §3. It never enters the hot loop; limb penalties read it only when an amputation or scar changes.
+- **Cold budget (12 B/person):** `permanent_trait_mask` (4 B) plus the `affliction_ids` handle column (8 B, a `SlotHandle` of two `std::uint32_t`). The hot loop reads `affliction_ids` only for agents whose `active_affliction_mask` is non-zero.
 - **Zero-Cost Healthy Fast Path:** Any hot injury/disease update skips healthy agents in $O(1)$ via `active_affliction_mask[i] == 0u`. Permanent bits never block it, so a healed amputee with immunities stays on the fast path for life.
 - **Cold / Sparse Affliction Pool (0 bytes for healthy people):**
   - Only agents with active wounds or illnesses hold a sparse `SlotMap` / pool record storing exact wound targets, bandage/treatment quality, incubation timers, and infection progression.

@@ -1,7 +1,7 @@
 # Feature: Notoriety, Infamy & Renown
 
 ## Overview
-Models individual and group **reputation, status tiers, and societal consequences** across four orthogonal domains (**Infamy**, **Authority**, **Scholarly**, **Martial**). Crossing thresholds grants concrete statuses (e.g., *Outlaw*, *Most Wanted*, *Sovereign*, *Grand Luminary*, *War Champion*) that shape interactions, bodyguard security, resource access, bounty hunting, foreign scholar recruitment, and the fallout of killing a notable figure—all updated **strictly on discrete events** with zero per-tick scans.
+Models individual and group **reputation, status tiers (`NotorietyTier`), and societal consequences** across four orthogonal domains (**Infamy**, **Authority**, **Scholarly**, **Martial**). Crossing thresholds grants concrete statuses (e.g., *Outlaw*, *Most Wanted*, *Sovereign*, *Grand Luminary*, *War Champion*) that shape interactions, bodyguard security, resource access, bounty hunting, foreign scholar recruitment, and the fallout of killing a notable figure—all updated **strictly on discrete events** with zero per-tick scans.
 
 ---
 
@@ -10,7 +10,7 @@ Models individual and group **reputation, status tiers, and societal consequence
 ### 1. Four Orthogonal Notoriety Domains
 Rather than collapsing reputation into one scalar, every notable individual (`Person`) and group (`Band`, `Gang`, `MilitaryUnit`, `Settlement`, `Polity`) tracks four independent scores mapped to `NotorietyTier` (`0 = None`, `1 = Notable`, `2 = Renowned`, `3 = Legendary`):
 
-| Domain | Primary Event Inputs | Tier 1 (`Notable`) | Tier 2 (`Renowned`) | Tier 3 (`Legendary`) |
+| Domain | Primary Event Inputs | `NotorietyTier::Recognized` (1) | `NotorietyTier::Renowned` (2) | `NotorietyTier::Legendary` (3) |
 | :--- | :--- | :--- | :--- | :--- |
 | **`Infamy`** *(Crime)* | Witnessed/investigated `known_crimes`, gang raids, civilian kills, jailbreaks | **Suspect / Petty Outlaw** | **Infamous Criminal** | **Most Wanted / Scourge** |
 | **`Authority`** *(Politics)* | Settlement/Polity office rank, command tier, subjects governed | **Local Elder / Official** | **Magistrate / Governor** | **Sovereign / High Ruler** |
@@ -34,13 +34,13 @@ Reputation only triggers external responses inside the geographic/social reach w
 - **Channel Propagation ([knowledge_and_education.md](knowledge_and_education.md)):**
   - *Oral & Travelers:* Spreads `Local` $\rightarrow$ `Regional` slowly along trade/migration paths.
   - *Writing, Books & Couriers:* Spreads `Scholarly`, `Authority`, and `Infamy` across `PolityWide` and neighboring polities.
-  - *Mass Media & Internet:* Propagates major `Tier 2+` statuses toward `Global` reach.
+  - *Mass Media & Internet:* Propagates major `NotorietyTier::Renowned`+ statuses toward `Global` reach.
 
 ### 4. Consequence Matrix (Interactions, Privileges & Killing Fallout)
 
 #### A. Criminal `Infamy` & Bounty Lifecycle
-- **Bounty Issuance:** Crossing `Infamy >= Tier 1/2` sets/scales `bounty_value` in the affected `Settlement`/`Polity` from crime severity.
-- **Bounty Targets Are Notable (audit P1-3):** Issuing a bounty promotes its target to a Notable Individual with a `HistoricalFigureId`, even at `Infamy` Tier 1, and the bounty record keys on that id rather than a `PersonId`, so it still points at the right person after Dehydrate/Hydrate. Capture, death or pardon ends the bounty. If the issuing container is at its Notable cap, the smallest bounty folds into the authority's `wanted_count` aggregate and its record is dropped (`DECISIONS.md` §4, item 3).
+- **Bounty Issuance:** `Infamy` reaching `NotorietyTier::Recognized` or `Renowned` sets/scales `bounty_value` in the affected `Settlement`/`Polity` from crime severity.
+- **Bounty Targets Are Notable (audit P1-3):** Issuing a bounty promotes its target to a Notable Individual with a `HistoricalFigureId`, even at `Infamy` `NotorietyTier::Recognized`, and the bounty record keys on that id rather than a `PersonId`, so it still points at the right person after Dehydrate/Hydrate. Capture, death or pardon ends the bounty. If the issuing container is at its Notable cap, the smallest bounty folds into the authority's `wanted_count` aggregate and its record is dropped (`DECISIONS.md` §4, item 3).
 - **Persistence & Cross-Border Decay:**
   - **Local Persistence:** Bounties **persist indefinitely** inside the issuing `Settlement`/`Polity` until the target is captured, killed, or formally pardoned.
   - **Cross-Border Decay:** When a fugitive operates outside the issuing authority's borders, foreign recognition and bounty urgency **decay slowly over time**—unless `RecognitionScope` reaches `Global` or formal extradition treaties exist.
@@ -84,18 +84,18 @@ Reputation only triggers external responses inside the geographic/social reach w
   - *Renowned `MilitaryUnit`:* Carries unit morale/intimidation modifiers across battles even as individual soldiers rotate.
   - *Renowned `Settlement` / `Polity`:* Amplifies scholar/artisan immigration pull and diplomatic weight.
 - **Hybrid LOD Conservation ([social_and_hierarchy.md](social_and_hierarchy.md)):**
-  - Any person reaching **`Tier 2` (`Renowned`) or `Tier 3` (`Legendary`)** in any domain is automatically flagged as a **Notable Individual** preserved across `Dehydrate` $\rightarrow$ `Hydrate` transitions, along with active bounties and group notoriety profiles.
+  - Any person reaching **`NotorietyTier::Renowned` or `NotorietyTier::Legendary`** in any domain is automatically flagged as a **Notable Individual** preserved across `Dehydrate` $\rightarrow$ `Hydrate` transitions, along with active bounties and group notoriety profiles.
   - **The Notable set is bounded (audit P1-7):** Each container keeps at most `4 + population / 50` Notables. Leaders, bounty targets and commanders are never demoted. Others are ranked by their highest domain score plus a role bonus; when the container is over its cap, or a figure has had no notable event for `NOTABLE_IDLE_TICKS`, the lowest-ranked one is demoted to `Obscured` (it keeps its `HistoricalFigureId` and name record but drops its biography buffer). Dead Notables are archived, not kept in `PersonStorage` (`DECISIONS.md` §4, item 5).
 
 ---
 
 ## Connections to Other Systems
-- **Stats & Chronicle ([stats_and_chronicle.md](stats_and_chronicle.md)):** Supplies discrete event counters (`crimes_committed`, `known_crimes`, `bounty_value`, `kills`, `battles_won`, `discoveries_made`, `books_authored`) and logs `Tier 2+` milestones in the global `Chronicle`.
+- **Stats & Chronicle ([stats_and_chronicle.md](stats_and_chronicle.md)):** Supplies discrete event counters (`crimes_committed`, `known_crimes`, `bounty_value`, `kills`, `battles_won`, `discoveries_made`, `books_authored`) and logs `NotorietyTier::Renowned`+ milestones in the global `Chronicle`.
 - **Combat & Warfare ([combat_and_warfare.md](combat_and_warfare.md)):** Drives guard/bounty-hunter pursuit, gang vendettas, `Authority` bodyguard retinues, assassination `casus_belli`, scholarly abduction fallback raids, and `Martial` unit morale.
 - **Social & Hierarchy ([social_and_hierarchy.md](social_and_hierarchy.md)):** Governs gang-internal `respect`/rank progression, `Authority` resource priority, weighted group rollups, and `Dehydrate`/`Hydrate` Notable preservation.
 - **Knowledge & Education ([knowledge_and_education.md](knowledge_and_education.md)):** Feeds `Scholarly` Mastery XP thresholds, advances `RecognitionScope` across Oral $\rightarrow$ Books $\rightarrow$ Mass Media $\rightarrow$ Internet, and gates foreign scholar recruitment/poaching.
 - **Communication & Media ([communication_and_media.md](communication_and_media.md)):** Governs the active medium, `KnownLocation` reach, and infrastructure availability used to spread `RecognitionScope`, circulate cross-border bounties, and deliver foreign scholar recruitment offers.
-- **Naming & Lineages ([naming_and_lineages.md](naming_and_lineages.md)):** Awards `Tier 2+` earned epithets, increments `Authority` Tier 3 regnal numerals, feeds `HigherStatusParent` clan inheritance, and supports internal `Gang` aliases.
+- **Naming & Lineages ([naming_and_lineages.md](naming_and_lineages.md)):** Awards `NotorietyTier::Renowned`+ earned epithets, increments `Authority` `NotorietyTier::Legendary` regnal numerals, feeds `HigherStatusParent` clan inheritance, and supports internal `Gang` aliases.
 - **Personality & Utility AI ([personality.md](personality.md), [utility_ai_matrix.md](utility_ai_matrix.md)):** Trait profiles (`ambition`, `curiosity`, `conformity`, `paranoia`, `boldness`, `vengefulness`, `deference`) determine how agents pursue renown, accept foreign poaching offers, obey rulers, or hunt bounties.
 
 ---
@@ -103,7 +103,7 @@ Reputation only triggers external responses inside the geographic/social reach w
 ## Implementation Checklist
 - [ ] **Phase 3C:** Base event-driven `NotorietyProfile` tracking for `Martial` feats, early `Band` leadership `Authority`, and `Scholarly` local mastery (`Local`/`Regional` scope)
 - [ ] **Phase 3C:** Witness-gated `Infamy` + `bounty_value` (local persistence, slow cross-border decay), gang-internal respect/power from respected crimes, `SocialLink` grudges and gang vendettas, and weighted `Gang`/`Settlement` rollups
-- [ ] **Phase 4:** Automatic `Tier 2+` **Notable Individual** tagging across `Dehydrate`/`Hydrate` and `RecognitionScope` propagation via `Writing`/Libraries
+- [ ] **Phase 4:** Automatic `NotorietyTier::Renowned`+ **Notable Individual** tagging across `Dehydrate`/`Hydrate` and `RecognitionScope` propagation via `Writing`/Libraries
   - `ACCEPTANCE:` `tests/test_notoriety.cpp`: "bounty target stays addressable across Dehydrate/Hydrate; overflow folds into wanted_count"; `tests/test_lod.cpp`: "Notables per container never exceed the cap and must-keep figures are never demoted"
 - [ ] **Phase 5:** Full `Polity` `Authority` bodyguard retinues & resource multipliers, assassination `casus_belli` / stability shocks, peaceful-to-abduction foreign `Scholarly` poaching, and Mass Media/Internet `Global` reach
 
