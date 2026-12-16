@@ -32,9 +32,15 @@ public:
     /// draw_render_target calls since reset_counters, and the world box of the last one.
     [[nodiscard]] std::size_t target_draws() const noexcept { return m_target_draws; }
     [[nodiscard]] Rectf last_draw_rect() const noexcept { return m_last_draw_rect; }
+    /// Shape and line draw calls (every draw_* but text and render targets) since
+    /// reset_counters, and draw_text calls.
+    [[nodiscard]] std::size_t shape_draws() const noexcept { return m_shape_draws; }
+    [[nodiscard]] std::size_t text_draws() const noexcept { return m_text_draws; }
     void reset_counters() noexcept {
         m_bakes = 0u;
         m_target_draws = 0u;
+        m_shape_draws = 0u;
+        m_text_draws = 0u;
     }
     void follow_camera(bool enabled) noexcept { m_follow_camera = enabled; }
     /// Follows the camera with a screen of the given size.
@@ -72,20 +78,40 @@ public:
     void end_imgui() override {}
     void end_frame() override {}
 
-    void draw_filled_diamond(Vec2f /*c*/, float /*hw*/, float /*hh*/, ColorRgba /*f*/) override {}
+    void draw_filled_diamond(Vec2f /*c*/, float /*hw*/, float /*hh*/, ColorRgba /*f*/) override {
+        ++m_shape_draws;
+    }
     void draw_diamond_outline(Vec2f /*c*/, float /*hw*/, float /*hh*/, float /*t*/,
-                              ColorRgba /*s*/) override {}
-    void draw_filled_circle(Vec2f /*c*/, float /*r*/, ColorRgba /*f*/) override {}
-    void draw_circle_outline(Vec2f /*c*/, float /*r*/, float /*t*/, ColorRgba /*s*/) override {}
-    void draw_filled_rect(Rectf /*rect*/, ColorRgba /*f*/) override {}
-    void draw_rect_outline(Rectf /*rect*/, float /*t*/, ColorRgba /*s*/) override {}
-    void draw_filled_triangle(Vec2f /*a*/, Vec2f /*b*/, Vec2f /*c*/, ColorRgba /*f*/) override {}
+                              ColorRgba /*s*/) override {
+        ++m_shape_draws;
+    }
+    void draw_filled_circle(Vec2f /*c*/, float /*r*/, ColorRgba /*f*/) override {
+        ++m_shape_draws;
+    }
+    void draw_circle_outline(Vec2f /*c*/, float /*r*/, float /*t*/, ColorRgba /*s*/) override {
+        ++m_shape_draws;
+    }
+    void draw_filled_rect(Rectf /*rect*/, ColorRgba /*f*/) override { ++m_shape_draws; }
+    void draw_rect_outline(Rectf /*rect*/, float /*t*/, ColorRgba /*s*/) override {
+        ++m_shape_draws;
+    }
+    void draw_filled_triangle(Vec2f /*a*/, Vec2f /*b*/, Vec2f /*c*/, ColorRgba /*f*/) override {
+        ++m_shape_draws;
+    }
     void draw_filled_quad(Vec2f /*a*/, Vec2f /*b*/, Vec2f /*c*/, Vec2f /*d*/,
-                          ColorRgba /*f*/) override {}
-    void draw_filled_ellipse(Vec2f /*c*/, float /*rx*/, float /*ry*/, ColorRgba /*f*/) override {}
-    void draw_line(Vec2f /*a*/, Vec2f /*b*/, float /*t*/, ColorRgba /*s*/) override {}
+                          ColorRgba /*f*/) override {
+        ++m_shape_draws;
+    }
+    void draw_filled_ellipse(Vec2f /*c*/, float /*rx*/, float /*ry*/, ColorRgba /*f*/) override {
+        ++m_shape_draws;
+    }
+    void draw_line(Vec2f /*a*/, Vec2f /*b*/, float /*t*/, ColorRgba /*s*/) override {
+        ++m_shape_draws;
+    }
     void draw_text(std::string_view /*text*/, Vec2f /*pos*/, float /*size*/,
-                   ColorRgba /*color*/) override {}
+                   ColorRgba /*color*/) override {
+        ++m_text_draws;
+    }
     [[nodiscard]] float measure_text_width(std::string_view text,
                                            float font_size) const override {
         return static_cast<float>(text.size()) * font_size * 0.5f;
@@ -148,6 +174,8 @@ private:
     std::size_t m_live_texels{0u};
     std::vector<std::size_t> m_target_texels{}; // by handle id - 1; 0 once destroyed
     std::size_t m_target_draws{0u};
+    std::size_t m_shape_draws{0u};
+    std::size_t m_text_draws{0u};
     Rectf m_last_draw_rect{};
     std::int32_t m_last_target_w{0};
     std::int32_t m_last_target_h{0};

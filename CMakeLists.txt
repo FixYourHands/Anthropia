@@ -203,9 +203,13 @@ if(SOCIETY_SIM_BUILD_CLIENT)
     add_library(game_client_core STATIC
         src/game_client/app/observer_app.cpp
         src/game_client/render/chunk_baker.cpp
+        src/game_client/render/civic_overlay.cpp
         src/game_client/render/iso_camera.cpp
         src/game_client/render/iso_picking.cpp
+        src/game_client/render/scene_pass.cpp
+        src/game_client/render/sprites.cpp
         src/game_client/render/terrain_cache.cpp
+        src/game_client/render/terrain_pass.cpp
         src/game_client/render/visual_tracker.cpp
         src/game_client/render/world_renderer.cpp
         src/game_client/ui/inspector_panel.cpp
@@ -256,6 +260,7 @@ if(SOCIETY_SIM_BUILD_CLIENT)
             tests/client/test_iso_camera.cpp
             tests/client/test_lod_policy.cpp
             tests/client/test_picking.cpp
+            tests/client/test_scene_draw_counts.cpp
             tests/client/test_visual_tracker.cpp
             tests/client/test_world_renderer.cpp
         )
