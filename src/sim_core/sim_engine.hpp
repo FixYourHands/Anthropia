@@ -185,6 +185,14 @@ private:
         std::uint16_t threat_count{0u};
     };
 
+    /// The student a teacher would teach this tick and the domain with the widest gap.
+    struct TeachPlan {
+        PersonId student{};
+        std::size_t student_idx{0u};
+        KnowledgeDomain domain{KnowledgeDomain::Foraging};
+        float gap{0.0f};
+    };
+
     void step_wildlife();
     void step_people();
     void step_social_and_bands();
@@ -213,8 +221,34 @@ private:
     /// If no reachable tile is nearer the target, drops the action lock and records a
     /// PathBlocked memory at the target. Returns true if the person moved.
     bool step_person_toward(std::size_t dense_idx, TileCoord target);
+    /// The one teach predicate (has_teachable_peer and perform_teach): a live peer within
+    /// TEACH_RADIUS who trails the teacher by more than 5 XP in a domain the teacher has at least
+    /// MIN_TEACHABLE_XP in, and can learn it with the teacher as mentor. Returns the widest gap,
+    /// or with stop_at_first the first match found. Records the scan in stats if not null.
+    [[nodiscard]] std::optional<TeachPlan> find_best_student(std::size_t teacher_idx,
+                                                             bool stop_at_first,
+                                                             NeighborScanStats* stats) const;
     [[nodiscard]] bool has_teachable_peer(std::size_t teacher_idx,
                                           NeighborScanStats* stats) const;
+    /// visit_nearby_people keyed on self, skipping self, the dead, and anyone beyond radius.
+    /// fn(PersonId other, std::size_t other_idx, TileCoord other_pos, std::int32_t dist)
+    /// returns true to stop.
+    template <typename Fn>
+    void for_each_peer(TileCoord pos, PersonId self, std::int32_t radius, Fn&& fn,
+                       NeighborScanStats* stats) const;
+    /// The same scan, recording it in m_scan_stats.
+    template <typename Fn>
+    void for_each_peer(TileCoord pos, PersonId self, std::int32_t radius, Fn&& fn);
+    /// Adds food to the person's Settlement stockpile, otherwise to their Band's pool.
+    void credit_food(std::size_t dense_idx, float amount);
+    /// Takes up to amount from the person's Settlement stockpile, otherwise their Band's pool.
+    [[nodiscard]] float draw_food(std::size_t dense_idx, float amount);
+    /// One random walkable step from the (tick, person) wander stream. Returns true if moved.
+    bool wander(PersonId pid, TileCoord pos);
+    /// The container of type Id that parent a lives in if alive, else parent b's, else Id{}.
+    template <typename Id, typename Storage>
+    [[nodiscard]] Id inherit_civic(const Storage& containers, std::span<const Id> ids,
+                                   PersonId parent_a, PersonId parent_b) const;
     /// Visits at most NEIGHBOR_SCAN_CAP people in the 3x3 chunk block around pos, own chunk
     /// first. Each bucket's start is keyed on (seed, tick, sampler), so the same sampler gets
     /// the same sample for every scan it makes in one tick.

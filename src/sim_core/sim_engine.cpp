@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <initializer_list>
 #include <utility>
 
 namespace sim {
@@ -41,6 +42,45 @@ constexpr float BIRTH_CHANCE_PER_TICK{0.15f};
            action == ActionId::ProtectDependant || action == ActionId::SeekShelter;
 }
 
+/// finder(r_near), and finder(r_far) only if the near search finds nothing.
+template <typename Finder>
+[[nodiscard]] std::optional<TileCoord> find_with_fallback(Finder&& finder, std::int32_t r_near,
+                                                          std::int32_t r_far) {
+    if (auto near{finder(r_near)}; near.has_value()) {
+        return near;
+    }
+    return finder(r_far);
+}
+
+/// Copies every live handle, in dense order, so the caller can erase while iterating.
+template <typename Storage, typename Id>
+void snapshot_handles(const Storage& storage, std::vector<Id>& out) {
+    out.clear();
+    for (std::size_t i{0u}; i < storage.size(); ++i) {
+        out.push_back(storage.handle_at(i));
+    }
+}
+
+/// Collects every entity with health <= 0 in dense order, then despawns each.
+template <typename Storage, typename Id, typename Despawn>
+void prune_dead(const Storage& storage, std::vector<Id>& scratch, Despawn&& despawn) {
+    scratch.clear();
+    const std::size_t count{storage.size()};
+    for (std::size_t i{0u}; i < count; ++i) {
+        if (storage.health()[i] <= 0.0f) {
+            scratch.push_back(storage.ids()[i]);
+        }
+    }
+    for (const Id dead_id : scratch) {
+        despawn(dead_id);
+    }
+}
+
+/// How many CropPlots a settlement works toward: one per two residents, at least two.
+[[nodiscard]] std::size_t target_crop_plots(const SettlementData& settlement) noexcept {
+    return std::max<std::size_t>(2u, settlement.residents.size() / 2u);
+}
+
 } // namespace
 
 template <typename Visitor>
@@ -59,6 +99,73 @@ void SimEngine::visit_nearby_people(TileCoord pos, std::uint64_t sampler, Visito
 template <typename Visitor>
 void SimEngine::visit_nearby_people(TileCoord pos, std::uint64_t sampler, Visitor&& visitor) {
     visit_nearby_people(pos, sampler, std::forward<Visitor>(visitor), &m_scan_stats);
+}
+
+template <typename Fn>
+void SimEngine::for_each_peer(TileCoord pos, PersonId self, std::int32_t radius, Fn&& fn,
+                              NeighborScanStats* stats) const {
+    visit_nearby_people(pos, handle_bits(self), [&](PersonId other) {
+        if (other == self) {
+            return false;
+        }
+        const auto o_idx{m_people.dense_index(other)};
+        if (!o_idx.has_value() || m_people.health()[*o_idx] <= 0.0f) {
+            return false;
+        }
+        const TileCoord o_pos{m_people.positions()[*o_idx]};
+        const std::int32_t dist{m_world.chebyshev_distance(pos, o_pos)};
+        if (dist > radius) {
+            return false;
+        }
+        return static_cast<bool>(fn(other, *o_idx, o_pos, dist));
+    }, stats);
+}
+
+template <typename Fn>
+void SimEngine::for_each_peer(TileCoord pos, PersonId self, std::int32_t radius, Fn&& fn) {
+    for_each_peer(pos, self, radius, std::forward<Fn>(fn), &m_scan_stats);
+}
+
+template <typename Id, typename Storage>
+Id SimEngine::inherit_civic(const Storage& containers, std::span<const Id> ids,
+                            PersonId parent_a, PersonId parent_b) const {
+    for (const PersonId parent : {parent_a, parent_b}) {
+        if (const auto idx{m_people.dense_index(parent)}; idx.has_value()) {
+            if (containers.is_alive(ids[*idx])) {
+                return ids[*idx];
+            }
+        }
+    }
+    return Id{};
+}
+
+void SimEngine::credit_food(std::size_t dense_idx, float amount) {
+    const SettlementId sid{m_people.settlement_ids()[dense_idx]};
+    const BandId band_id{m_people.band_ids()[dense_idx]};
+    if (m_settlements.is_alive(sid)) {
+        (void)m_settlements.deposit_resource(sid, SettlementResource::Food, amount);
+    } else if (m_bands.is_alive(band_id)) {
+        (void)m_bands.deposit_food(band_id, amount);
+    }
+}
+
+float SimEngine::draw_food(std::size_t dense_idx, float amount) {
+    const SettlementId sid{m_people.settlement_ids()[dense_idx]};
+    const BandId band_id{m_people.band_ids()[dense_idx]};
+    if (m_settlements.is_alive(sid)) {
+        return m_settlements.withdraw_resource(sid, SettlementResource::Food, amount);
+    }
+    if (m_bands.is_alive(band_id)) {
+        return m_bands.withdraw_food(band_id, amount);
+    }
+    return 0.0f;
+}
+
+bool SimEngine::wander(PersonId pid, TileCoord pos) {
+    // A person acts once per tick, so one wander stream per (tick, person) (audit P2-J/P2-K).
+    const auto next{random_walkable_step(
+        pos, stream_key(m_seed, m_tick, handle_bits(pid), RngPurpose::PersonWander))};
+    return next.has_value() && move_person(pid, *next);
 }
 
 SimEngine::SimEngine(const SimConfig& config)
@@ -142,33 +249,15 @@ PersonId SimEngine::spawn_offspring(PersonId parent_a, PersonId parent_b, TileCo
     m_chunk_grid.insert(child, norm_pos);
     m_social_graph.register_birth(child, parent_a, parent_b, m_tick);
 
-    SettlementId inherited_settlement{};
-    if (const auto idx_a{m_people.dense_index(parent_a)}; idx_a.has_value()) {
-        inherited_settlement = m_people.settlement_ids()[*idx_a];
-    }
-    if (!m_settlements.is_alive(inherited_settlement)) {
-        if (const auto idx_b{m_people.dense_index(parent_b)}; idx_b.has_value()) {
-            inherited_settlement = m_people.settlement_ids()[*idx_b];
-        }
-    }
-    if (m_settlements.is_alive(inherited_settlement) &&
-        transfer_residency(child, inherited_settlement)) {
+    const SettlementId inherited_settlement{
+        inherit_civic(m_settlements, m_people.settlement_ids(), parent_a, parent_b)};
+    if (inherited_settlement.is_valid() && transfer_residency(child, inherited_settlement)) {
         return child;
     }
-
-    BandId inherited_band{};
-    if (const auto idx_a{m_people.dense_index(parent_a)}; idx_a.has_value()) {
-        inherited_band = m_people.band_ids()[*idx_a];
-    }
-    if (!m_bands.is_alive(inherited_band)) {
-        if (const auto idx_b{m_people.dense_index(parent_b)}; idx_b.has_value()) {
-            inherited_band = m_people.band_ids()[*idx_b];
-        }
-    }
-    if (m_bands.is_alive(inherited_band)) {
+    const BandId inherited_band{inherit_civic(m_bands, m_people.band_ids(), parent_a, parent_b)};
+    if (inherited_band.is_valid()) {
         (void)transfer_residency(child, inherited_band);
     }
-
     return child;
 }
 
@@ -668,11 +757,6 @@ SimEngine::NearbyWildlife SimEngine::scan_nearby_wildlife(TileCoord pos, std::in
 void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlife& nearby) {
     const PersonId pid{m_people.ids()[dense_idx]};
     const TileCoord pos{m_people.positions()[dense_idx]};
-    // A person acts once per tick, so one wander stream per (tick, person) (audit P2-J/P2-K).
-    auto wander_step{[this, pid, pos]() {
-        return random_walkable_step(
-            pos, stream_key(m_seed, m_tick, handle_bits(pid), RngPurpose::PersonWander));
-    }};
     const ActionId action{m_people.current_actions()[dense_idx]};
 
     auto move_toward_opt{[this, dense_idx](std::optional<TileCoord> target) {
@@ -685,11 +769,9 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
             m_people.relieve_thirst(pid, PersonStorage::DRINK_THIRST_RELIEF_PER_HOUR * m_delta_hours);
             grant_xp_with_memory(pid, KnowledgeDomain::WaterSeeking, 0.15f * m_delta_hours, pos);
         } else {
-            auto water{m_world.find_nearest_water(pos, LOCAL_SEARCH_RADIUS)};
-            if (!water.has_value()) {
-                water = m_world.find_nearest_water(pos, WIDE_SEARCH_RADIUS);
-            }
-            (void)move_toward_opt(water);
+            (void)move_toward_opt(find_with_fallback(
+                [&](std::int32_t r) { return m_world.find_nearest_water(pos, r); },
+                LOCAL_SEARCH_RADIUS, WIDE_SEARCH_RADIUS));
         }
         break;
     case ActionId::Forage: {
@@ -728,12 +810,7 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
                 grant_xp_with_memory(pid, KnowledgeDomain::Foraging, 0.35f * m_delta_hours, pos);
                 grant_xp_with_memory(pid, KnowledgeDomain::Botany, 0.22f * m_delta_hours, pos);
                 if (m_people.hunger()[dense_idx] < 0.35f) {
-                    if (m_settlements.is_alive(sid)) {
-                        (void)m_settlements.deposit_resource(sid, SettlementResource::Food,
-                                                             yielded * 0.6f);
-                    } else if (m_bands.is_alive(band_id)) {
-                        (void)m_bands.deposit_food(band_id, yielded * 0.6f);
-                    }
+                    credit_food(dense_idx, yielded * 0.6f);
                 }
                 if (was_hungry) {
                     m_people.record_memory(
@@ -741,11 +818,9 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
                 }
             }
         } else {
-            auto flora{m_world.find_nearest_flora(pos, LOCAL_SEARCH_RADIUS)};
-            if (!flora.has_value()) {
-                flora = m_world.find_nearest_flora(pos, WIDE_SEARCH_RADIUS);
-            }
-            (void)move_toward_opt(flora);
+            (void)move_toward_opt(find_with_fallback(
+                [&](std::int32_t r) { return m_world.find_nearest_flora(pos, r); },
+                LOCAL_SEARCH_RADIUS, WIDE_SEARCH_RADIUS));
         }
         break;
     }
@@ -756,13 +831,7 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
                 const auto p_idx{m_wildlife.dense_index(nearby.prey_id)};
                 if (p_idx.has_value() && m_wildlife.health()[*p_idx] <= 0.0f) {
                     m_people.relieve_hunger(pid, 0.45f);
-                    const BandId band_id{m_people.band_ids()[dense_idx]};
-                    const SettlementId sid{m_people.settlement_ids()[dense_idx]};
-                    if (m_settlements.is_alive(sid)) {
-                        (void)m_settlements.deposit_resource(sid, SettlementResource::Food, 0.40f);
-                    } else if (m_bands.is_alive(band_id)) {
-                        (void)m_bands.deposit_food(band_id, 0.40f);
-                    }
+                    credit_food(dense_idx, 0.40f);
                     grant_xp_with_memory(pid, KnowledgeDomain::HuntingCombat, 0.50f, pos,
                                          XpFallback{KnowledgeDomain::Toolmaking, 0.35f});
                     m_people.record_memory(
@@ -775,11 +844,9 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
             const float yielded{m_world.harvest_flora(pos, FORAGE_HARVEST_REQUEST)};
             m_people.relieve_hunger(pid, yielded * PersonStorage::FORAGE_HUNGER_PER_FLORA);
         } else {
-            auto flora{m_world.find_nearest_flora(pos, LOCAL_SEARCH_RADIUS)};
-            if (!flora.has_value()) {
-                flora = m_world.find_nearest_flora(pos, WIDE_SEARCH_RADIUS);
-            }
-            (void)move_toward_opt(flora);
+            (void)move_toward_opt(find_with_fallback(
+                [&](std::int32_t r) { return m_world.find_nearest_flora(pos, r); },
+                LOCAL_SEARCH_RADIUS, WIDE_SEARCH_RADIUS));
         }
         break;
     case ActionId::Rest: {
@@ -799,8 +866,8 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
             if (const auto next{m_world.step_away(pos, nearby.predator_pos)}; next.has_value()) {
                 move_person(pid, *next);
             }
-        } else if (const auto next{wander_step()}; next.has_value()) {
-            move_person(pid, *next);
+        } else {
+            (void)wander(pid, pos);
         }
         break;
     case ActionId::Defend:
@@ -830,16 +897,8 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
         PersonId nearest_ally{};
         std::optional<TileCoord> nearest_pos{};
         std::int32_t best_dist{LOCAL_SEARCH_RADIUS + 1};
-        visit_nearby_people(pos, handle_bits(pid), [&](PersonId other) {
-            if (other == pid) {
-                return false;
-            }
-            const auto o_idx{m_people.dense_index(other)};
-            if (!o_idx.has_value()) {
-                return false;
-            }
-            const TileCoord o_pos{m_people.positions()[*o_idx]};
-            const std::int32_t d{m_world.chebyshev_distance(pos, o_pos)};
+        for_each_peer(pos, pid, LOCAL_SEARCH_RADIUS,
+                      [&](PersonId other, std::size_t, TileCoord o_pos, std::int32_t d) {
             if (d < best_dist) {
                 best_dist = d;
                 nearest_ally = other;
@@ -865,9 +924,7 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
                         ? m_world.find_nearest_water(pos, WIDE_SEARCH_RADIUS)
                         : m_world.find_nearest_flora(pos, WIDE_SEARCH_RADIUS)};
         if (!move_toward_opt(target)) {
-            if (const auto next{wander_step()}; next.has_value()) {
-                move_person(pid, *next);
-            }
+            (void)wander(pid, pos);
         }
         break;
     }
@@ -881,21 +938,12 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
         const BandId band_id{m_people.band_ids()[dense_idx]};
         const SettlementId sid{m_people.settlement_ids()[dense_idx]};
         if (m_bands.is_alive(band_id) || m_settlements.is_alive(sid)) {
-            visit_nearby_people(pos, handle_bits(pid), [&](PersonId other) {
-                if (other == pid) {
+            for_each_peer(pos, pid, TEACH_RADIUS,
+                          [&](PersonId other, std::size_t o_idx, TileCoord, std::int32_t) {
+                if (m_people.hunger()[o_idx] < 0.30f) {
                     return false;
                 }
-                const auto o_idx{m_people.dense_index(other)};
-                if (!o_idx.has_value() || m_people.hunger()[*o_idx] < 0.30f) {
-                    return false;
-                }
-                if (m_world.chebyshev_distance(pos, m_people.positions()[*o_idx]) > TEACH_RADIUS) {
-                    return false;
-                }
-                const float food{
-                    m_settlements.is_alive(sid)
-                        ? m_settlements.withdraw_resource(sid, SettlementResource::Food, 0.30f)
-                        : m_bands.withdraw_food(band_id, 0.30f)};
+                const float food{draw_food(dense_idx, 0.30f)};
                 if (food <= 0.0f) {
                     return false;
                 }
@@ -930,9 +978,7 @@ void SimEngine::execute_person_action(std::size_t dense_idx, const NearbyWildlif
             s != nullptr && m_world.chebyshev_distance(pos, s->center_pos) > 2) {
             (void)move_toward_opt(s->center_pos);
         } else if ((m_tick + pid.index) % 4u == 0u) {
-            if (const auto next{wander_step()}; next.has_value()) {
-                move_person(pid, *next);
-            }
+            (void)wander(pid, pos);
         }
         break;
     }
@@ -1002,45 +1048,37 @@ std::optional<KnowledgeDomain> SimEngine::grant_xp_with_memory(
     return granted;
 }
 
-bool SimEngine::has_teachable_peer(std::size_t teacher_idx, NeighborScanStats* stats) const {
-    const PersonId teacher_id{m_people.ids()[teacher_idx]};
-    const TileCoord pos{m_people.positions()[teacher_idx]};
+std::optional<SimEngine::TeachPlan> SimEngine::find_best_student(
+    std::size_t teacher_idx, bool stop_at_first, NeighborScanStats* stats) const {
     const KnowledgeMap& teacher_kmap{m_people.knowledge()[teacher_idx]};
-
-    bool has_mastery{false};
-    for (const KnowledgeEntry& entry : teacher_kmap.entries()) {
-        if (entry.xp >= MIN_TEACHABLE_XP) {
-            has_mastery = true;
-            break;
-        }
-    }
-    if (!has_mastery) {
-        return false;
+    const auto& entries{teacher_kmap.entries()};
+    if (std::none_of(entries.begin(), entries.end(), [](const KnowledgeEntry& entry) {
+            return entry.xp >= MIN_TEACHABLE_XP;
+        })) {
+        return std::nullopt;
     }
 
-    // Same sampler as perform_teach(), so in one tick both look at the same sample.
-    bool found{false};
-    visit_nearby_people(pos, handle_bits(teacher_id), [&](PersonId other) {
-        if (other == teacher_id) {
-            return false;
-        }
-        const auto o_idx{m_people.dense_index(other)};
-        if (!o_idx.has_value() ||
-            m_world.chebyshev_distance(pos, m_people.positions()[*o_idx]) > TEACH_RADIUS) {
-            return false;
-        }
-        const KnowledgeMap& student_kmap{m_people.knowledge()[*o_idx]};
-        for (const KnowledgeEntry& entry : teacher_kmap.entries()) {
-            if (entry.xp >= MIN_TEACHABLE_XP &&
-                entry.xp > student_kmap.xp(entry.domain) + 5.0f &&
+    // The sampler is the teacher, so in one tick the decision and the action see one sample.
+    std::optional<TeachPlan> best{};
+    const PersonId teacher_id{m_people.ids()[teacher_idx]};
+    for_each_peer(m_people.positions()[teacher_idx], teacher_id, TEACH_RADIUS,
+                  [&](PersonId other, std::size_t s_idx, TileCoord, std::int32_t) {
+        const KnowledgeMap& student_kmap{m_people.knowledge()[s_idx]};
+        for (const KnowledgeEntry& entry : entries) {
+            const float gap{entry.xp - student_kmap.xp(entry.domain)};
+            if (entry.xp >= MIN_TEACHABLE_XP && gap > 5.0f &&
+                (!best.has_value() || gap > best->gap) &&
                 m_knowledge_registry.can_learn(student_kmap, entry.domain, &teacher_kmap)) {
-                found = true;
-                return true;
+                best = TeachPlan{other, s_idx, entry.domain, gap};
             }
         }
-        return false;
+        return stop_at_first && best.has_value();
     }, stats);
-    return found;
+    return best;
+}
+
+bool SimEngine::has_teachable_peer(std::size_t teacher_idx, NeighborScanStats* stats) const {
+    return find_best_student(teacher_idx, true, stats).has_value();
 }
 
 void SimEngine::perform_experiment(std::size_t dense_idx) {
@@ -1077,60 +1115,29 @@ void SimEngine::perform_experiment(std::size_t dense_idx) {
 }
 
 void SimEngine::perform_teach(std::size_t teacher_idx) {
+    const auto plan{find_best_student(teacher_idx, false, &m_scan_stats)};
+    if (!plan.has_value()) {
+        return;
+    }
     const PersonId teacher_id{m_people.ids()[teacher_idx]};
     const TileCoord pos{m_people.positions()[teacher_idx]};
     const KnowledgeMap& teacher_kmap{m_people.knowledge()[teacher_idx]};
-
-    PersonId best_student{};
-    KnowledgeDomain best_domain{KnowledgeDomain::Foraging};
-    float best_gap{0.0f};
-
-    visit_nearby_people(pos, handle_bits(teacher_id), [&](PersonId other) {
-        if (other == teacher_id) {
-            return false;
-        }
-        const auto s_idx{m_people.dense_index(other)};
-        if (!s_idx.has_value() ||
-            m_world.chebyshev_distance(pos, m_people.positions()[*s_idx]) > TEACH_RADIUS) {
-            return false;
-        }
-        const KnowledgeMap& student_kmap{m_people.knowledge()[*s_idx]};
-        for (const KnowledgeEntry& entry : teacher_kmap.entries()) {
-            if (entry.xp < MIN_TEACHABLE_XP) {
-                continue;
-            }
-            const float gap{entry.xp - student_kmap.xp(entry.domain)};
-            if (gap > 5.0f && gap > best_gap &&
-                m_knowledge_registry.can_learn(student_kmap, entry.domain, &teacher_kmap)) {
-                best_gap = gap;
-                best_student = other;
-                best_domain = entry.domain;
-            }
-        }
-        return false;
-    });
-
-    if (!best_student.is_valid()) {
-        return;
-    }
-
-    const auto s_idx{m_people.dense_index(best_student)};
-    if (!s_idx.has_value()) {
-        return;
-    }
+    const PersonId best_student{plan->student};
+    const KnowledgeDomain best_domain{plan->domain};
+    const std::size_t s_idx{plan->student_idx};
 
     const float teaching_skill{teacher_kmap.xp(KnowledgeDomain::Teaching)};
-    const float student_curiosity{m_people.trait_column(TraitId::Curiosity)[*s_idx]};
+    const float student_curiosity{m_people.trait_column(TraitId::Curiosity)[s_idx]};
     const float transfer{
         (1.40f + (teaching_skill * 0.02f)) * std::max(0.5f, 1.0f + (0.4f * student_curiosity)) *
         m_delta_hours};
 
     const float teacher_cap{teacher_kmap.xp(best_domain)};
-    const float student_cur{m_people.knowledge()[*s_idx].xp(best_domain)};
+    const float student_cur{m_people.knowledge()[s_idx].xp(best_domain)};
     const float capped_delta{std::min(transfer, std::max(0.0f, teacher_cap - student_cur))};
     if (capped_delta > 0.0f) {
         grant_xp_with_memory(best_student, best_domain, capped_delta,
-                             m_people.positions()[*s_idx], std::nullopt, &teacher_kmap);
+                             m_people.positions()[s_idx], std::nullopt, &teacher_kmap);
     }
 
     grant_xp_with_memory(teacher_id, KnowledgeDomain::Teaching, 0.45f * m_delta_hours, pos);
@@ -1178,16 +1185,9 @@ void SimEngine::step_social_and_bands() {
 
         BandId target_band{};
         PersonId unbanded_peer{};
-        visit_nearby_people(pos, handle_bits(pid), [&](PersonId other) {
-            if (other == pid) {
-                return false;
-            }
-            const auto o_idx{m_people.dense_index(other)};
-            if (!o_idx.has_value() || m_people.health()[*o_idx] <= 0.0f ||
-                m_world.chebyshev_distance(pos, m_people.positions()[*o_idx]) > BAND_JOIN_RADIUS) {
-                return false;
-            }
-            const BandId other_band{m_people.band_ids()[*o_idx]};
+        for_each_peer(pos, pid, BAND_JOIN_RADIUS,
+                      [&](PersonId other, std::size_t o_idx, TileCoord, std::int32_t) {
+            const BandId other_band{m_people.band_ids()[o_idx]};
             if (m_bands.is_alive(other_band)) {
                 const BandData* b{m_bands.try_get(other_band)};
                 if (b != nullptr && b->members.size() < BandStorage::IDEAL_MAX_SIZE) {
@@ -1195,7 +1195,7 @@ void SimEngine::step_social_and_bands() {
                     return true;
                 }
             } else if (!unbanded_peer.is_valid() &&
-                       m_people.ages()[*o_idx] >= SocialGraph::MIN_ADULT_AGE_YEARS) {
+                       m_people.ages()[o_idx] >= SocialGraph::MIN_ADULT_AGE_YEARS) {
                 unbanded_peer = other;
             }
             return false;
@@ -1220,10 +1220,7 @@ void SimEngine::step_social_and_bands() {
     }
 
     // 2. Refresh Band metrics, elect leaders, and split low-cohesion or overcrowded Bands.
-    m_scratch_band_ids.clear();
-    for (std::size_t i{0u}; i < m_bands.size(); ++i) {
-        m_scratch_band_ids.push_back(m_bands.handle_at(i));
-    }
+    snapshot_handles(m_bands, m_scratch_band_ids);
 
     for (const BandId bid : m_scratch_band_ids) {
         m_bands.refresh_metrics(bid, m_people, m_social_graph, m_world, m_delta_hours * 4.0f);
@@ -1416,10 +1413,7 @@ bool SimEngine::try_found_settlement_from_band(BandId band_id) {
 }
 
 void SimEngine::step_settlements() {
-    m_scratch_settlement_ids.clear();
-    for (std::size_t i{0u}; i < m_settlements.size(); ++i) {
-        m_scratch_settlement_ids.push_back(m_settlements.handle_at(i));
-    }
+    snapshot_handles(m_settlements, m_scratch_settlement_ids);
 
     for (const SettlementId sid : m_scratch_settlement_ids) {
         // Founding refreshed it already this pass (audit P2-N). Founding is rare, so the list
@@ -1517,10 +1511,8 @@ void SimEngine::perform_farm(std::size_t dense_idx) {
         return;
     }
 
-    const std::size_t target_plots{
-        std::max<std::size_t>(2u, s->residents.size() / 2u)};
     if (kmap.level(KnowledgeDomain::Agriculture) >= 1u &&
-        m_settlements.count_structures(sid, StructureKind::CropPlot) < target_plots &&
+        m_settlements.count_structures(sid, StructureKind::CropPlot) < target_crop_plots(*s) &&
         m_settlements.can_afford(sid, StructureKind::CropPlot)) {
         if (const auto plot_tile{find_settlement_build_tile(*s, true)}; plot_tile.has_value()) {
             if (m_world.chebyshev_distance(pos, *plot_tile) <= 1) {
@@ -1578,33 +1570,30 @@ void SimEngine::perform_gather_material(std::size_t dense_idx) {
     KnowledgeDomain xp_domain{KnowledgeDomain::Toolmaking};
 
     constexpr std::int32_t MATERIAL_SEARCH_RADIUS{24};
+    const auto find_mineral{[&](ResourceKind kind) {
+        return find_with_fallback(
+            [&](std::int32_t r) { return m_world.find_nearest_mineral(pos, r, kind); },
+            LOCAL_SEARCH_RADIUS, MATERIAL_SEARCH_RADIUS);
+    }};
     switch (target_res) {
     case SettlementResource::Timber:
-        source = m_world.find_nearest_forest_flora(pos, LOCAL_SEARCH_RADIUS);
-        if (!source.has_value()) {
-            source = m_world.find_nearest_forest_flora(pos, MATERIAL_SEARCH_RADIUS);
-        }
+        source = find_with_fallback(
+            [&](std::int32_t r) { return m_world.find_nearest_forest_flora(pos, r); },
+            LOCAL_SEARCH_RADIUS, MATERIAL_SEARCH_RADIUS);
         if (!source.has_value()) {
             source = m_world.find_nearest_flora(pos, LOCAL_SEARCH_RADIUS);
         }
         break;
     case SettlementResource::Stone:
-        source = m_world.find_nearest_mineral(pos, LOCAL_SEARCH_RADIUS, ResourceKind::Stone);
-        if (!source.has_value()) {
-            source = m_world.find_nearest_mineral(pos, MATERIAL_SEARCH_RADIUS, ResourceKind::Stone);
-        }
+        source = find_mineral(ResourceKind::Stone);
         break;
     case SettlementResource::Flint:
-        source = m_world.find_nearest_mineral(pos, LOCAL_SEARCH_RADIUS, ResourceKind::Flint);
-        if (!source.has_value()) {
-            source = m_world.find_nearest_mineral(pos, MATERIAL_SEARCH_RADIUS, ResourceKind::Flint);
-        }
+        source = find_mineral(ResourceKind::Flint);
         break;
     case SettlementResource::Clay:
-        source = m_world.find_nearest_clay_source(pos, LOCAL_SEARCH_RADIUS);
-        if (!source.has_value()) {
-            source = m_world.find_nearest_clay_source(pos, MATERIAL_SEARCH_RADIUS);
-        }
+        source = find_with_fallback(
+            [&](std::int32_t r) { return m_world.find_nearest_clay_source(pos, r); },
+            LOCAL_SEARCH_RADIUS, MATERIAL_SEARCH_RADIUS);
         xp_domain = KnowledgeDomain::Pottery;
         break;
     case SettlementResource::Food:
@@ -1671,7 +1660,7 @@ void SimEngine::perform_settlement_build(std::size_t dense_idx) {
     } else if ((s->knowledge_union.level(KnowledgeDomain::Agriculture) >= 1u ||
                 m_people.knowledge()[dense_idx].level(KnowledgeDomain::Agriculture) >= 1u) &&
                m_settlements.count_structures(sid, StructureKind::CropPlot) <
-                   std::max<std::size_t>(2u, s->residents.size() / 2u)) {
+                   target_crop_plots(*s)) {
         desired = StructureKind::CropPlot;
     } else if (m_settlements.count_structures(sid, StructureKind::Granary) <
                1u + (s->residents.size() / 12u)) {
@@ -1713,27 +1702,9 @@ std::optional<TileCoord> SimEngine::random_walkable_step(TileCoord from, std::ui
 }
 
 void SimEngine::prune_dead_entities() noexcept {
-    m_scratch_dead_people.clear();
-    const std::size_t pop{m_people.size()};
-    for (std::size_t i{0}; i < pop; ++i) {
-        if (m_people.health()[i] <= 0.0f) {
-            m_scratch_dead_people.push_back(m_people.ids()[i]);
-        }
-    }
-    for (const PersonId dead_id : m_scratch_dead_people) {
-        despawn_person(dead_id);
-    }
-
-    m_scratch_dead_wildlife.clear();
-    const std::size_t w_count{m_wildlife.size()};
-    for (std::size_t i{0}; i < w_count; ++i) {
-        if (m_wildlife.health()[i] <= 0.0f) {
-            m_scratch_dead_wildlife.push_back(m_wildlife.ids()[i]);
-        }
-    }
-    for (const WildlifeId dead_id : m_scratch_dead_wildlife) {
-        despawn_wildlife(dead_id);
-    }
+    prune_dead(m_people, m_scratch_dead_people, [this](PersonId id) { despawn_person(id); });
+    prune_dead(m_wildlife, m_scratch_dead_wildlife,
+               [this](WildlifeId id) { despawn_wildlife(id); });
 }
 
 } // namespace sim
