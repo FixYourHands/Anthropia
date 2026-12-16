@@ -37,8 +37,20 @@ private:
     /// Applies queued commands at the current tick boundary (the same boundary the next step()
     /// would use), then selects the person a spawn command created.
     void apply_director_commands();
+    /// Input, Director commands, sim steps and camera focus. Returns the hovered tile.
+    [[nodiscard]] std::optional<TileCoord> frame_update(const InputState& input, float dt);
+    void frame_render(std::optional<TileCoord> hovered_tile, float dt);
+    void enqueue_requested_people();
+    void update_camera_focus();
     void handle_shortcuts(const InputState& input);
     void handle_world_interaction(const InputState& input, std::optional<TileCoord> hovered_tile);
+    // Brush helpers: each turns one click into SimCommands (audit P1-O) and updates selection.
+    void inspect_at(Vec2f mouse_world, std::optional<TileCoord> hovered_tile);
+    void spawn_person_at(std::optional<TileCoord> tile);
+    void spawn_wildlife_at(std::optional<TileCoord> tile, WildlifeKind kind, float aggression);
+    void paint_biome_at(std::optional<TileCoord> tile, BiomeType biome);
+    /// SpikeStress or TriggerThreat on the person under the cursor.
+    void apply_person_brush(Vec2f mouse_world, std::optional<TileCoord> hovered_tile);
     void step_simulation(float dt_seconds);
     /// Advances the tracker's clock, and re-reads positions only if the sim changed this frame.
     void update_visual_tracker(float dt_seconds);

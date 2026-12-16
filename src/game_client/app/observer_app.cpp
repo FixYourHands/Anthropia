@@ -59,83 +59,95 @@ int ObserverApp::run() {
     while (!m_backend->should_close()) {
         const float dt{std::min(m_backend->frame_delta_seconds(), 0.1f)};
         const InputState input{m_backend->poll_input()};
-
-        handle_shortcuts(input);
-        m_camera.update(*m_backend, input, dt);
-
-        const Vec2f mouse_world{screen_to_world(input.mouse_screen, m_camera.state())};
-        const std::optional<TileCoord> hovered_tile{
-            pick_tile(m_engine.world(), m_world_renderer, mouse_world)};
-
-        handle_world_interaction(input, hovered_tile);
-        if (m_director.request_spawn_people > 0u) {
-            const auto to_spawn{static_cast<std::uint32_t>(
-                std::min<std::size_t>(m_director.request_spawn_people,
-                                      std::numeric_limits<std::uint32_t>::max()))};
-            m_director.request_spawn_people = 0u;
-            enqueue_command(SpawnBatch{to_spawn, TileCoord{0, 0}, 0u, SpawnLayout::Scatter});
-        }
-        // Commands from this frame's clicks and last frame's Inspector buttons.
-        apply_director_commands();
-        step_simulation(dt);
-
-        if (m_director.request_reseed) {
-            m_director.request_reseed = false;
-            reset_world(m_director.next_seed);
-        }
-
-        update_visual_tracker(dt);
-
-        if (m_director.request_focus_tile.has_value()) {
-            if (!m_selected_person.has_value()) {
-                m_director.follow_selected = false;
-            }
-            m_camera.center_on_tile(*m_director.request_focus_tile, m_backend->screen_width(),
-                                    m_backend->screen_height());
-            m_director.request_focus_tile.reset();
-        }
-
-        if (m_director.follow_selected && m_selected_person.has_value()) {
-            if (const auto idx{m_engine.people().dense_index(*m_selected_person)};
-                idx.has_value()) {
-                m_camera.center_on_tile(m_engine.people().positions()[*idx],
-                                        m_backend->screen_width(), m_backend->screen_height());
-            }
-        }
-
-        const bool show_brush_preview{m_director.brush != DirectorBrush::Inspect};
-
-        m_world_renderer.prepare_frame(*m_backend, m_engine.world(), m_camera,
-                                       m_director.map_mode);
-
-        m_backend->begin_frame(ColorRgba{18u, 24u, 32u, 255u});
-        m_backend->begin_world_2d(m_camera.state());
-        m_world_renderer.render(*m_backend, m_engine.world(), m_engine.people(),
-                                m_engine.chunk_grid(), m_engine.wildlife(),
-                                m_engine.wildlife_grid(), m_engine.bands(), m_engine.settlements(),
-                                m_engine.name_table(), m_visual_tracker, m_camera,
-                                m_director.map_mode, m_selected_person, m_selected_settlement,
-                                m_selected_tile, hovered_tile, show_brush_preview,
-                                brush_preview_color(m_director.brush), m_director.highlight_group,
-                                dt);
-        m_backend->end_world_2d();
-
-        m_backend->begin_imgui();
-        m_inspector.draw(m_engine, m_director, m_selected_person, m_selected_settlement,
-                         m_selected_tile, m_camera.zoom_tier(), m_backend->current_fps(),
-                         m_world_renderer.visible_chunks_last_frame());
-        m_minimap.draw(*m_backend, m_engine.world(), m_engine.people(), m_engine.wildlife(),
-                       m_engine.settlements(), m_camera, m_director.map_mode, m_selected_person,
-                       m_engine.tick() + m_engine.command_log().size(), m_director.show_minimap);
-        m_backend->end_imgui();
-
-        m_backend->end_frame();
+        const std::optional<TileCoord> hovered_tile{frame_update(input, dt)};
+        frame_render(hovered_tile, dt);
     }
 
     m_world_renderer.destroy_resources(*m_backend);
     m_minimap.destroy_resources(*m_backend);
     m_backend->shutdown();
     return 0;
+}
+
+std::optional<TileCoord> ObserverApp::frame_update(const InputState& input, float dt) {
+    handle_shortcuts(input);
+    m_camera.update(*m_backend, input, dt);
+
+    const Vec2f mouse_world{screen_to_world(input.mouse_screen, m_camera.state())};
+    const std::optional<TileCoord> hovered_tile{
+        pick_tile(m_engine.world(), m_world_renderer, mouse_world)};
+
+    handle_world_interaction(input, hovered_tile);
+    enqueue_requested_people();
+    // Commands from this frame's clicks and last frame's Inspector buttons.
+    apply_director_commands();
+    step_simulation(dt);
+
+    if (m_director.request_reseed) {
+        m_director.request_reseed = false;
+        reset_world(m_director.next_seed);
+    }
+
+    update_visual_tracker(dt);
+    update_camera_focus();
+    return hovered_tile;
+}
+
+void ObserverApp::frame_render(std::optional<TileCoord> hovered_tile, float dt) {
+    const bool show_brush_preview{m_director.brush != DirectorBrush::Inspect};
+
+    m_world_renderer.prepare_frame(*m_backend, m_engine.world(), m_camera, m_director.map_mode);
+
+    m_backend->begin_frame(ColorRgba{18u, 24u, 32u, 255u});
+    m_backend->begin_world_2d(m_camera.state());
+    m_world_renderer.render(*m_backend, m_engine.world(), m_engine.people(),
+                            m_engine.chunk_grid(), m_engine.wildlife(), m_engine.wildlife_grid(),
+                            m_engine.bands(), m_engine.settlements(), m_engine.name_table(),
+                            m_visual_tracker, m_camera, m_director.map_mode, m_selected_person,
+                            m_selected_settlement, m_selected_tile, hovered_tile,
+                            show_brush_preview, brush_preview_color(m_director.brush),
+                            m_director.highlight_group, dt);
+    m_backend->end_world_2d();
+
+    m_backend->begin_imgui();
+    m_inspector.draw(m_engine, m_director, m_selected_person, m_selected_settlement,
+                     m_selected_tile, m_camera.zoom_tier(), m_backend->current_fps(),
+                     m_world_renderer.visible_chunks_last_frame());
+    m_minimap.draw(*m_backend, m_engine.world(), m_engine.people(), m_engine.wildlife(),
+                   m_engine.settlements(), m_camera, m_director.map_mode, m_selected_person,
+                   m_engine.tick() + m_engine.command_log().size(), m_director.show_minimap);
+    m_backend->end_imgui();
+
+    m_backend->end_frame();
+}
+
+void ObserverApp::enqueue_requested_people() {
+    if (m_director.request_spawn_people == 0u) {
+        return;
+    }
+    const auto to_spawn{static_cast<std::uint32_t>(std::min<std::size_t>(
+        m_director.request_spawn_people, std::numeric_limits<std::uint32_t>::max()))};
+    m_director.request_spawn_people = 0u;
+    enqueue_command(SpawnBatch{to_spawn, TileCoord{0, 0}, 0u, SpawnLayout::Scatter});
+}
+
+void ObserverApp::update_camera_focus() {
+    if (m_director.request_focus_tile.has_value()) {
+        if (!m_selected_person.has_value()) {
+            m_director.follow_selected = false;
+        }
+        m_camera.center_on_tile(*m_director.request_focus_tile, m_backend->screen_width(),
+                                m_backend->screen_height());
+        m_director.request_focus_tile.reset();
+    }
+
+    if (!m_director.follow_selected || !m_selected_person.has_value()) {
+        return;
+    }
+    if (const auto idx{m_engine.people().dense_index(*m_selected_person)}; idx.has_value()) {
+        m_camera.center_on_tile(m_engine.people().positions()[*idx], m_backend->screen_width(),
+                                m_backend->screen_height());
+    }
 }
 
 void ObserverApp::reset_world(std::uint64_t seed) {
@@ -256,79 +268,91 @@ void ObserverApp::handle_world_interaction(const InputState& input,
     const Vec2f mouse_world{screen_to_world(input.mouse_screen, m_camera.state())};
 
     switch (m_director.brush) {
-    case DirectorBrush::Inspect: {
-        const auto picked{pick_person_at(mouse_world, hovered_tile)};
-        if (picked.has_value()) {
-            m_selected_person = picked;
-            m_selected_settlement.reset();
-            if (const auto idx{m_engine.people().dense_index(*picked)}; idx.has_value()) {
-                m_selected_tile = m_engine.people().positions()[*idx];
-            }
-        } else {
-            m_selected_person.reset();
-            m_selected_tile = hovered_tile;
-            if (hovered_tile.has_value()) {
-                const SettlementId owner{m_engine.world().settlement_owner(*hovered_tile)};
-                if (m_engine.settlements().is_alive(owner)) {
-                    m_selected_settlement = owner;
-                } else {
-                    m_selected_settlement.reset();
-                }
-            } else {
-                m_selected_settlement.reset();
-            }
-        }
+    case DirectorBrush::Inspect:
+        inspect_at(mouse_world, hovered_tile);
         break;
-    }
     case DirectorBrush::SpawnPerson:
-        if (hovered_tile.has_value() && m_engine.world().is_walkable(*hovered_tile)) {
-            std::optional<CognitiveType> forced_type{};
-            if (m_director.spawn_cognitive_type_idx >= 0) {
-                forced_type = static_cast<CognitiveType>(m_director.spawn_cognitive_type_idx);
-            }
-            const SpawnIdentity identity{director_spawn_identity(m_spawn_counter, forced_type)};
-            enqueue_command(SpawnPerson{PersonSpawnDesc{*hovered_tile, identity.cognitive_type,
-                                                        identity.sex, 20.0f,
-                                                        PersonStorage::DEFAULT_TRAIT_JITTER}});
-            m_selected_tile = hovered_tile;
-        }
+        spawn_person_at(hovered_tile);
         break;
     case DirectorBrush::SpawnPrey:
-        if (hovered_tile.has_value() && m_engine.world().is_walkable(*hovered_tile)) {
-            enqueue_command(
-                SpawnWildlife{WildlifeSpawnDesc{*hovered_tile, WildlifeKind::Prey, 1.0f, 0.1f}});
-        }
+        spawn_wildlife_at(hovered_tile, WildlifeKind::Prey, 0.1f);
         break;
     case DirectorBrush::SpawnPredator:
-        if (hovered_tile.has_value() && m_engine.world().is_walkable(*hovered_tile)) {
-            enqueue_command(SpawnWildlife{
-                WildlifeSpawnDesc{*hovered_tile, WildlifeKind::Predator, 1.0f, 0.8f}});
-        }
+        spawn_wildlife_at(hovered_tile, WildlifeKind::Predator, 0.8f);
         break;
     case DirectorBrush::PaintRiver:
-        if (hovered_tile.has_value()) {
-            enqueue_command(PaintBiome{*hovered_tile, BiomeType::River});
-            m_minimap.invalidate();
-        }
+        paint_biome_at(hovered_tile, BiomeType::River);
         break;
     case DirectorBrush::PaintGrassFlora:
-        if (hovered_tile.has_value()) {
-            enqueue_command(PaintBiome{*hovered_tile, BiomeType::Grassland});
-            m_minimap.invalidate();
-        }
+        paint_biome_at(hovered_tile, BiomeType::Grassland);
         break;
     case DirectorBrush::SpikeStress:
-        if (const auto picked{pick_person_at(mouse_world, hovered_tile)}; picked.has_value()) {
-            m_selected_person = picked;
-            enqueue_command(AdjustStress{*picked, DIRECTOR_STRESS_SPIKE});
-        }
-        break;
     case DirectorBrush::TriggerThreat:
-        if (const auto picked{pick_person_at(mouse_world, hovered_tile)}; picked.has_value()) {
-            m_selected_person = picked;
-            enqueue_command(Threaten{*picked, hovered_tile.value_or(TileCoord{0, 0})});
-        }
+        apply_person_brush(mouse_world, hovered_tile);
         break;
+    }
+}
+
+void ObserverApp::inspect_at(Vec2f mouse_world, std::optional<TileCoord> hovered_tile) {
+    if (const auto picked{pick_person_at(mouse_world, hovered_tile)}; picked.has_value()) {
+        m_selected_person = picked;
+        m_selected_settlement.reset();
+        if (const auto idx{m_engine.people().dense_index(*picked)}; idx.has_value()) {
+            m_selected_tile = m_engine.people().positions()[*idx];
+        }
+        return;
+    }
+
+    m_selected_person.reset();
+    m_selected_settlement.reset();
+    m_selected_tile = hovered_tile;
+    if (!hovered_tile.has_value()) {
+        return;
+    }
+    const SettlementId owner{m_engine.world().settlement_owner(*hovered_tile)};
+    if (m_engine.settlements().is_alive(owner)) {
+        m_selected_settlement = owner;
+    }
+}
+
+void ObserverApp::spawn_person_at(std::optional<TileCoord> tile) {
+    if (!tile.has_value() || !m_engine.world().is_walkable(*tile)) {
+        return;
+    }
+    std::optional<CognitiveType> forced_type{};
+    if (m_director.spawn_cognitive_type_idx >= 0) {
+        forced_type = static_cast<CognitiveType>(m_director.spawn_cognitive_type_idx);
+    }
+    const SpawnIdentity identity{director_spawn_identity(m_spawn_counter, forced_type)};
+    enqueue_command(SpawnPerson{PersonSpawnDesc{*tile, identity.cognitive_type, identity.sex,
+                                                20.0f, PersonStorage::DEFAULT_TRAIT_JITTER}});
+    m_selected_tile = tile;
+}
+
+void ObserverApp::spawn_wildlife_at(std::optional<TileCoord> tile, WildlifeKind kind,
+                                    float aggression) {
+    if (tile.has_value() && m_engine.world().is_walkable(*tile)) {
+        enqueue_command(SpawnWildlife{WildlifeSpawnDesc{*tile, kind, 1.0f, aggression}});
+    }
+}
+
+void ObserverApp::paint_biome_at(std::optional<TileCoord> tile, BiomeType biome) {
+    if (tile.has_value()) {
+        enqueue_command(PaintBiome{*tile, biome});
+        m_minimap.invalidate();
+    }
+}
+
+void ObserverApp::apply_person_brush(Vec2f mouse_world, std::optional<TileCoord> hovered_tile) {
+    const auto picked{pick_person_at(mouse_world, hovered_tile)};
+    if (!picked.has_value()) {
+        return;
+    }
+    m_selected_person = picked;
+    if (m_director.brush == DirectorBrush::SpikeStress) {
+        enqueue_command(AdjustStress{*picked, DIRECTOR_STRESS_SPIKE});
+    } else {
+        enqueue_command(Threaten{*picked, hovered_tile.value_or(TileCoord{0, 0})});
     }
 }
 
@@ -385,13 +409,13 @@ TileCoord ObserverApp::find_habitable_anchor() const noexcept {
         return *near_flora;
     }
 
+    // Rings of growing radius; each square is scanned row by row (dy, then dx).
     for (std::int32_t r{0}; r < 128; ++r) {
-        for (std::int32_t dy{-r}; dy <= r; ++dy) {
-            for (std::int32_t dx{-r}; dx <= r; ++dx) {
-                const TileCoord candidate{center.x + dx, center.y + dy};
-                if (world.in_bounds(candidate) && world.is_walkable(candidate)) {
-                    return candidate;
-                }
+        const std::int32_t side{(2 * r) + 1};
+        for (std::int32_t k{0}; k < side * side; ++k) {
+            const TileCoord candidate{center.x + (k % side) - r, center.y + (k / side) - r};
+            if (world.in_bounds(candidate) && world.is_walkable(candidate)) {
+                return candidate;
             }
         }
     }

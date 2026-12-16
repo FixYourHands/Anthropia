@@ -212,8 +212,13 @@ if(SOCIETY_SIM_BUILD_CLIENT)
         src/game_client/render/terrain_pass.cpp
         src/game_client/render/visual_tracker.cpp
         src/game_client/render/world_renderer.cpp
+        src/game_client/ui/director_toolbar.cpp
         src/game_client/ui/inspector_panel.cpp
+        src/game_client/ui/inspector_widgets.cpp
         src/game_client/ui/minimap_panel.cpp
+        src/game_client/ui/person_inspector.cpp
+        src/game_client/ui/person_inspector_tabs.cpp
+        src/game_client/ui/settlement_inspector.cpp
         src/game_client/ui/ui_theme.cpp
     )
     target_include_directories(game_client_core

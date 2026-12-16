@@ -46,10 +46,19 @@ public:
               std::uint64_t sim_revision, bool& visible);
 
 private:
+    /// Rebuilds the terrain layer and re-stamps entities when they are stale.
+    void refresh_texture(IRenderBackend& backend, const WorldGrid& world,
+                         const PersonStorage& people, const WildlifeStorage& wildlife,
+                         const SettlementStorage& settlements, MapMode map_mode,
+                         std::uint64_t sim_revision);
     void rebuild_terrain_cache(const WorldGrid& world, MapMode map_mode);
     void upload_composite_texture(IRenderBackend& backend, const WorldGrid& world,
                                   const PersonStorage& people, const WildlifeStorage& wildlife,
                                   const SettlementStorage& settlements);
+    /// Blends settlement-owned cells of the composite toward the territory gold.
+    void tint_territories(const WorldGrid& world);
+    void stamp_entities(const WorldGrid& world, const PersonStorage& people,
+                        const WildlifeStorage& wildlife, const SettlementStorage& settlements);
 
     std::vector<std::uint8_t> m_terrain_pixels_rgba{};
     std::vector<std::uint8_t> m_composite_pixels_rgba{};
