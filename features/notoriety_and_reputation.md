@@ -49,7 +49,8 @@ Reputation only triggers external responses inside the geographic/social reach w
   - High-`paranoia` citizens flee/avoid; `Gang`s gain recruitment appeal and internal `fear`/`respect` bonuses.
 - **Killing an Infamous Target:**
   - Awards `bounty_payout` if claimed within a recognizing authority, and boosts the killer's `Martial` renown and civic `respect`.
-  - **Vendetta Risk:** If the victim belonged to a `Gang`, loyal gangmates record `AttackedBy` grudge memories and may launch retaliatory vendettas against the killer.
+  - **Vendetta Risk:** If the victim belonged to a `Gang`, loyal gangmates record `AttackedBy` memories and may launch retaliatory vendettas against the killer.
+  - **Grudges outlive the memory buffer (audit P2-9):** The 8-slot `MemoryRingBuffer` holds only recent events, so a gang feud would be overwritten within hours. Each gangmate's lasting grudge is a `grudge` value on their `SocialLink` to the killer, which decays slowly (slower for high `vengefulness`) and counts toward link salience so the 32-edge cap keeps it. The gang's vendetta is a small fixed list on the gang record, keyed by the killer's `HistoricalFigureId`; starting one makes the killer Notable, as a bounty does, and a full list drops its weakest vendetta (`DECISIONS.md` §4, *Spec-Drift Contract*, item 6).
 
 #### B. Political `Authority` (Security, Resources & Assassination Fallout)
 - **High Security & Resource Access:**
@@ -100,8 +101,8 @@ Reputation only triggers external responses inside the geographic/social reach w
 ---
 
 ## Implementation Checklist
-- [ ] **Phase 2:** Base event-driven `NotorietyProfile` tracking for `Martial` feats, early `Band` leadership `Authority`, and `Scholarly` local mastery (`Local`/`Regional` scope)
-- [ ] **Phase 3:** Witness-gated `Infamy` + `bounty_value` (local persistence, slow cross-border decay), gang-internal respect/power from respected crimes, and weighted `Gang`/`Settlement` rollups
+- [ ] **Phase 3C:** Base event-driven `NotorietyProfile` tracking for `Martial` feats, early `Band` leadership `Authority`, and `Scholarly` local mastery (`Local`/`Regional` scope)
+- [ ] **Phase 3C:** Witness-gated `Infamy` + `bounty_value` (local persistence, slow cross-border decay), gang-internal respect/power from respected crimes, `SocialLink` grudges and gang vendettas, and weighted `Gang`/`Settlement` rollups
 - [ ] **Phase 4:** Automatic `Tier 2+` **Notable Individual** tagging across `Dehydrate`/`Hydrate` and `RecognitionScope` propagation via `Writing`/Libraries
   - `ACCEPTANCE:` `tests/test_notoriety.cpp`: "bounty target stays addressable across Dehydrate/Hydrate; overflow folds into wanted_count"; `tests/test_lod.cpp`: "Notables per container never exceed the cap and must-keep figures are never demoted"
 - [ ] **Phase 5:** Full `Polity` `Authority` bodyguard retinues & resource multipliers, assassination `casus_belli` / stability shocks, peaceful-to-abduction foreign `Scholarly` poaching, and Mass Media/Internet `Global` reach

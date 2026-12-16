@@ -12,7 +12,7 @@ Controls moment-to-moment individual human autonomy using biological drives, emo
   - Score = `NeedOrCrisisUrgency * TraitMultiplier * AppraisalLens * LocalContext * KnowledgeGate` (full `19 × 16` weight table and response curves live in [utility_ai_matrix.md](utility_ai_matrix.md)).
   - Reads **only** packed SoA trait columns (`-1.0f..1.0f`), dynamic state arrays (`0.0f..1.0f`), and `32×32` spatial chunk neighbors—no virtual dispatch or string lookups.
   - **Anti-Oscillation & Threat Interrupts:** Staggered evaluation (2–4 decisions per simulated game-second) pairs with a short `action_lock_ticks` commitment window to prevent ping-ponging. Nearby threats or damage immediately break `action_lock_ticks`, spike `fear`, add `stress`, and force re-scoring.
-- **Short-Term Memory Ring Buffer:** Fixed-capacity per-person buffer (`std::array<MemoryEntry, 8>`) storing recent high-impact events with generational `PersonId` / `TileCoord` references (predator/raid sightings, starvation, gifts, attacks) to bias choices and form grudges.
+- **Short-Term Memory Ring Buffer:** Fixed-capacity per-person buffer (`std::array<MemoryEntry, 8>`) storing recent high-impact events with generational `PersonId` / `TileCoord` references (predator/raid sightings, starvation, gifts, attacks) to bias choices. The buffer is short-term: a new event overwrites the oldest. A lasting grudge is written to the `grudge` value of the holder's `SocialLink` instead (planned Phase 3C, audit P2-9; `DECISIONS.md` §4, *Spec-Drift Contract*, item 6).
 - **Action Reasoning String (Debug/Inspector):** Computed on-demand only for the selected entity in the UI, exposing the top 2–3 contributing factors behind the current action.
 
 ## Connections to Other Systems

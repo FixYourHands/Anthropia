@@ -1,4 +1,4 @@
-# Feature: Communication, Media & Information Networks
+# Feature: Communication, Media & Information Networks *(Planned: Phase 3C–5)*
 
 ## Overview
 Governs how individuals (`Person`) and groups (`Band`, `Gang`, `MilitaryUnit`, `Settlement`, `Polity`) exchange warnings, tactical cues, personal letters, trade/supply requests, treaties, and knowledge across distances.
@@ -10,7 +10,10 @@ Communication is strictly constrained by **unlocked technology & Era**, **shared
 ## Core Data & Mechanics
 
 ### 1. Eight-Tier Era & Tech Communication Ladder (`0..7`)
-Every transmission selects the **highest valid medium** supported by both sender and recipient (or sender + courier relay):
+Every transmission selects the **highest valid medium** supported by both sender and recipient (or sender + courier relay).
+
+> [!NOTE]
+> **Knowledge is the gate; the Era is typical (audit P2-2).** Each tier unlocks from the knowledge node named in the table. The Era in parentheses is when that node usually appears, not a requirement, because `EraId` is only a computed label (`DECISIONS.md` §4, *Spec-Drift Contract*, item 1). Tier 4 therefore ships in Phase 3C without metals or `EraId`.
 
 | Tier | Medium / Channel | Required Tech / Era (`knowledge_taxonomy.md` & `era_progression.md`) | Range & Latency | Constraints & Capabilities |
 | :---: | :--- | :--- | :--- | :--- |
@@ -18,7 +21,7 @@ Every transmission selects the **highest valid medium** supported by both sender
 | **`1`** | **Spoken Speech & Shouting** | Vocal / Basic Instincts (`Era 0`) | Same/adjacent `Chunk` (`~0` latency) | Modulated by shared `LanguageId` ([culture.md](culture.md)); unshared tongues reduce clarity until translators or bilingual contact bridge them. |
 | **`2`** | **Long-Range Primitive Signals** *(Drums, Horns, Smoke, Signal Fires)* | `Firecraft` / `Vocal Chant & Percussion` (`Era 0–2`) | Multi-chunk / ridge-to-ridge (`ticks`) | Pre-agreed **low-bandwidth codes only** (`RaidAlarm`, `Rally`, `Help`); cannot convey complex manifests or detailed letters. |
 | **`3`** | **Oral Runners & Envoys** | `Era 0+` (foot), `Animal Husbandry` / `Wheel` (`Era 3–5`) | Regional / cross-map (days–weeks by travel speed) | Requires `KnownLocation` of recipient; prone to memory drift (`honesty`) or ambush en route. |
-| **`4`** | **Written Letters, Scrolls & Dispatches** | `Writing` (`Era 6+`) + writing materials | Anywhere with a `KnownLocation` (courier travel speed) | High fidelity (zero memory drift); requires sender/receiver `Writing` literacy **or** a `scribe_archivist`; interceptable unless encrypted. |
+| **`4`** | **Written Letters, Scrolls & Dispatches** | `PhoneticWriting` (prereqs `SpokenLanguage` + `Counting`, learned in a `Settlement`; typically `Era 5–6`) + writing materials (`clay` tablets first) | Anywhere with a `KnownLocation` (courier travel speed) | High fidelity (zero memory drift); requires sender/receiver `Writing` literacy **or** a `scribe_archivist`; interceptable unless encrypted. |
 | **`5`** | **Organized Postal Relays & Print Media** | `Postal` / `Paved Roads` (`Era 8+`), `Printing Press` (`Era 10+`) | Polity-wide & cross-border (relay-mount / ship / rail speed) | Cuts letter transit `2x–5x`; introduces civic `AddressBook`/registries; `Print` broadcasts news, decrees, and bounties region-wide. |
 | **`6`** | **Telegraph & Telephony** | `Telegraphy & Basic Circuits` (`Era 11`), `Telephony` (`Era 11–12`) | Connected wire network (`1–2` ticks) | Requires wired trunk + `telegraph_operator` / power; vulnerable to line-cutting; transforms remote supply, rail, and army coordination. |
 | **`7`** | **Radio Broadcast & Digital Internet** | `Radio` (`Era 11–12`), `Computer Networking & Internet Protocols` (`Era 12`) | Continental / Global (`0–1` ticks) | Wireless/packet routing; supports encrypted channels (`Cryptography`), global location directories, mass knowledge diffusion, and instant multi-region logistics. |
@@ -62,8 +65,9 @@ $$\text{TotalResupplyTime} = \text{RequestLatency}(\text{CommsTier}, \text{Dist}
 ---
 
 ## Implementation Checklist
-- [ ] **Phase 1–2:** Local `ChunkGrid` `Gesture` / `Speech` comprehension check (`LanguageId` hook) + bounded `ContactMemory` (`KnownLocation`)
-- [ ] **Phase 2–3:** `Tier 2` primitive signals (`Smoke`/`Drums`/`Horns` `RaidAlarm`) + `Tier 3` oral runners & `Tier 4` `Writing` letters with stale-address forwarding trails
+- [ ] **Phase 3C:** Local `ChunkGrid` `Gesture` / `Speech` comprehension check (`LanguageId` hook) + bounded `ContactMemory` (`KnownLocation`)
+- [ ] **Phase 3C:** `Tier 2` primitive signals (`Smoke`/`Drums`/`Horns` `RaidAlarm`) + `Tier 3` oral runners & `Tier 4` `PhoneticWriting` letters with stale-address forwarding trails
+  - `ACCEPTANCE:` `tests/test_knowledge.cpp`: "a settlement with SpokenLanguage and Counting can learn PhoneticWriting with no metals and no EraId"
 - [ ] **Phase 4:** Hybrid LOD macro transit timers for inter-settlement couriers/supply requests + `GeographicKnowledge` maps
 - [ ] **Phase 5:** `Tier 5–7` infrastructure (`Postal`, `Print`, `Telegraph`, `Radio`, `Internet`), alternate-path rerouting, wartime severance fallback, `Cryptography`, and logistics dispatch speedup
 

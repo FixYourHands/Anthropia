@@ -4,11 +4,12 @@
 Governs how individuals bond, reproduce, form informal and institutional groups, settle into cities, unite into countries, and aggregate cleanly across the **4-tier Hybrid LOD simulation**.
 
 ## Core Data & Mechanics
-- **Personal Social Graph:** Pairwise `{ affection, trust, fear, respect }` plus kinship links (parents, partner, children).
+- **Personal Social Graph:** Pairwise `{ affection, trust, fear, respect }` plus kinship links (parents, partner, children), at most 32 links per person (the least salient non-kin link is evicted).
+  - **Persistent grudges (planned Phase 3C, audit P2-9):** A lasting grudge is a fifth link value, `grudge` (`0..1`), raised by being attacked, a killed partner or kin, or a witnessed crime against kin, and decaying slowly (slower for high `vengefulness`). It counts toward salience so the edge cap keeps it. The 8-slot `MemoryRingBuffer` stays short-term. Group vendettas live on the group record keyed by `HistoricalFigureId`, and culture-level grudges in `GrievanceLedger` (`DECISIONS.md` §4, *Spec-Drift Contract*, item 6).
 - **4-Tier Civic Hierarchy:**
   - **Tier 0 (`Person`):** Individual micro simulation (active in zoomed-in camera bubble).
   - **Tier 1 (`Band` — Nomadic/Early Group, ~2–30 people):** Shared camp, pooled food, emergent leader, **Cohesion** score (low cohesion triggers group splits/migration).
-  - **Tier 2 (`Settlement / Village / City`):** Permanent housing (`Hut`), `Hearth`, `Granary` stockpiles (`food`, `timber`, `stone`, `flint`, `clay`), `CropPlot`s, `Workshop`s, territory footprints (`WorldGrid` tile ownership), role specialization (`Farm`, `GatherMaterial`, `Build`, `Craft`), local laws, and `EraId`/`PowerLevel` tracking.
+  - **Tier 2 (`Settlement / Village / City`):** Permanent housing (`Hut`), `Hearth`, `Granary` stockpiles (`food`, `timber`, `stone`, `flint`, `clay`), `CropPlot`s, `Workshop`s, territory footprints (`WorldGrid` tile ownership), and role specialization (`Farm`, `GatherMaterial`, `Build`, `Craft`). Local laws are planned for Phase 3C+, `EraId`/`PowerLevel` tracking for Phase 4.
     - **Phase 3A Founding & Residency Migration:** A nomadic `Band` (`>= 6` members, `cohesion >= 0.55f`) possessing `Agriculture Lv 1` or `PrimitiveConstruction Lv 1` near fresh water and fertile land founds a `Settlement`, migrating its members cleanly from `BandId` to `SettlementId` (mutually exclusive civic residency), transferring `pooled_food` into `StockpileInventory::food`, and retiring the `Band`. Unsettled adults nearby can immigrate into existing settlements with spare capacity.
   - **Tier 3 (`Polity / Country`):** Multi-settlement borders, governance type (emerges from leader traits + social tech), taxation, diplomacy (`trade`, `truce`, `alliance`, `war`).
 - **Decoupled Grouping & Affiliation Model (Civic vs. Informal vs. Military):**
@@ -36,12 +37,12 @@ Governs how individuals bond, reproduce, form informal and institutional groups,
 ## Implementation Checklist
 - [x] Social relationship graph & pair-bonding/reproduction rules
 - [x] Tier 1 `Band` formation, leadership selection, and cohesion splitting
-- [ ] Decoupled `InformalGroupId` (`Pair` / `Mob` / `Gang`) and `MilitaryUnitId` affiliation slots on `PersonStorage`
+- [ ] **Phase 3C:** Decoupled `InformalGroupId` (`Pair` / `Mob` / `Gang`) affiliation slot on `PersonStorage` and `SocialLink::grudge` (`MilitaryUnitId`: Phase 5)
 - [x] Phase 3A: Tier 2 `Settlement` founding (`BandId` -> `SettlementId` migration), territory footprints, multi-resource stockpiles (`food`, `timber`, `stone`, `flint`, `clay`), and early structures (`Hearth`, `Hut`, `Granary`, `CropPlot`, `Workshop`)
-- [ ] Dehydrate / Hydrate round-trip tests (headcount, army, & notable figure conservation)
+- [ ] **Phase 4:** Dehydrate / Hydrate round-trip tests (headcount, army, & notable figure conservation)
   - `ACCEPTANCE:` `tests/test_lod.cpp`: "Dehydrate/Hydrate round trip conserves headcount per container and in the WandererPool", "a container straddling the focus edge is never half-detailed", "Notable keeps its HistoricalFigureId, leader role and kin links across Dehydrate/Hydrate", "Notables per container never exceed the cap and must-keep figures are never demoted"
-- [ ] Tier 3 `Polity` borders, governance emergence, diplomacy, and institutional military linkage
+- [ ] **Phase 5:** Tier 3 `Polity` borders, governance emergence, diplomacy, and institutional military linkage
 
 ## Brainstorm Notes
-- See [culture.md](culture.md) for deferred (Phase 2–5+) culture, language, religion/ideology, and subgroup subculture ideas (including `SubcultureOverlay` for gangs, guilds, and military orders).
+- See [culture.md](culture.md) for planned (Phase 3C–5+) culture, language, religion/ideology, and subgroup subculture ideas (including `SubcultureOverlay` for gangs, guilds, and military orders).
 - *(Add law/crime, gang extortion/turf, or governance emergence ideas here.)*

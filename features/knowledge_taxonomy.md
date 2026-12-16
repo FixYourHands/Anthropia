@@ -38,6 +38,7 @@ Defines the exhaustive hierarchical **Knowledge Tree (DAG)** spanning from groun
   - `Symbolic Tallying & Tokens`
     - `Pictographic / Ideographic Writing`
       - `Phonetic Writing & Literacy` `[Prereq: Spoken Language]`
+        - *Writing gate (audit P2-2):* the first runtime node is `KnowledgeDomain::PhoneticWriting` with prerequisites `SpokenLanguage` + `Counting`, learnable only by `Settlement` members. Until the full taxonomy ships, it stands in for `Symbolic Tallying` and `Pictographic Writing` too. It gates Writing on knowledge alone, never on Era or metals (`DECISIONS.md` §4, *Spec-Drift Contract*, item 1).
         - `Grammar & Philology` $\rightarrow$ `Poetics & Literature`
         - `Linguistics` *(Phonetics $\rightarrow$ Syntax $\rightarrow$ Semantics $\rightarrow$ Historical Linguistics $\rightarrow$ Sociolinguistics)* `[Prereq: Comparative Languages]`
         - `Translation & Multilingualism`
@@ -276,7 +277,7 @@ Defines the exhaustive hierarchical **Knowledge Tree (DAG)** spanning from groun
 - **Knowledge & Education ([knowledge_and_education.md](knowledge_and_education.md)):** Defines Mastery XP thresholds (`Lv 1/2/3`), teaching speed, and Oral $\rightarrow$ Book $\rightarrow$ Mass Media $\rightarrow$ Internet channels over this DAG.
 - **Behavior ([behavior_and_needs.md](behavior_and_needs.md) & [utility_ai_matrix.md](utility_ai_matrix.md)):** `KnowledgeGate(A)` returns `0.0f` when required domain/prerequisite thresholds are unmet; `Experiment` drives breakthrough discoveries weighted by `Curiosity` and `Ne`/`Ti`.
 - **Social & Hierarchy ([social_and_hierarchy.md](social_and_hierarchy.md)):** Aggregates individual `KnowledgeMap`s into Band unions, Settlement specialist histograms/libraries, and Polity institutions.
-- **Culture ([culture.md](culture.md) — Phase 2–5+):** Cultural values and taboos can accelerate or restrict specific branches (e.g., dissecting anatomy, philosophy, or weapons doctrine).
+- **Culture ([culture.md](culture.md) — Phase 3C–5+):** Cultural values and taboos can accelerate or restrict specific branches (e.g., dissecting anatomy, philosophy, or weapons doctrine).
 - **Combat ([combat_and_warfare.md](combat_and_warfare.md)):** Branch VIII and Metallurgy/Logistics directly modify combat power, supply capacity, fortifications, and casualties.
 
 ## Implementation Checklist

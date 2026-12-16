@@ -11,12 +11,13 @@ To support rich informal street/band conflict alongside intricate national milit
 - **Shared Low-Level Tactical Layer (`TacticalUnit` / `Party` Primitive — Tier 0–1 Execution):**
   - Reused by *both* informal groups and military squads whenever agents move and fight together inside the micro camera bubble.
   - Handles group movement cohesion (follow leader/anchor, spacing, basic formation/flanking), shared waypoint/target selection, group morale checks (`Rally` vs. `Flee`/`Rout`), and Tier 0 damage/weapon/`LimbHealth`/`fear` interrupts.
-- **Domain A — Informal & Emergent Conflict Groups (`InformalGroup`, Phases 2–3):**
+- **Domain A — Informal & Emergent Conflict Groups (`InformalGroup`, Planned Phase 3C):**
   - Bottom-up, organic groupings layered *on top of* civic residency (see [social_and_hierarchy.md](social_and_hierarchy.md)):
     - **Pairs & Hunting/Escort Parties:** Small, short-lived trust/affection links (`2–6` people) sharing protection, foraging, or travel.
     - **Mobs & Riot Crowds:** Volatile, temporary crowds sparked by acute crisis, injustice, or `anger`/`fear` contagion around high-`aggression`/`boldness` instigators; dissolve automatically once the crisis, target, or timer decays.
       - **Linear contagion (audit P1-6):** Contagion is never pairwise. Per chunk and per check, one pass sums instigator `anger`/`fear`, and a second pass scores each candidate against that sum, so a 1,000-person chunk costs O(k), not about 1M pair checks. This is the same pattern as disease contagion (`DECISIONS.md` §4, item 7).
     - **Gangs & Raider Bands:** Semi-permanent informal factions organized around a charismatic/feared boss, hideout/turf, extortion/smuggling, or scarcity raids; funded via loot/illicit wealth rather than state taxation, with loyalty governed by `fear`, `respect`, and `wealth` splits.
+      - **Grudges and vendettas (audit P2-9):** A person's lasting grudge is a `grudge` value on their `SocialLink` to the target, not a `MemoryRingBuffer` entry, so 8 newer memories can't erase it. A gang's vendetta is a small fixed list on the gang record keyed by the target's `HistoricalFigureId`; starting one makes the target Notable, so the gang still finds them after Dehydrate/Hydrate (`DECISIONS.md` §4, *Spec-Drift Contract*, item 6).
   - **Characteristics:** Fluid join/leave via Utility AI, ad-hoc personal gear/looting, zero formal rank hierarchy, and fragile morale unless bolstered by high `vengefulness`/`boldness` or boss `fear`.
 - **Domain B — Institutional Country Militaries (`Polity` Forces, Phase 5):**
   - Top-down, state-organized forces tied to a Tier 3 `Polity` and its `Settlement` manpower/economy/laws:
@@ -48,16 +49,16 @@ To support rich informal street/band conflict alongside intricate national milit
 - **Stats & Chronicle ([stats_and_chronicle.md](stats_and_chronicle.md)):** War losses, gang crimes, and Notable commanders/outlaws roll up into Tier 1–3 rates and spawn historical Chronicle entries.
 - **Notoriety & Renown ([notoriety_and_reputation.md](notoriety_and_reputation.md)):** Drives guard/bounty-hunter pursuit of `Infamy` targets (and gang vendettas on kill), `Authority` bodyguard retinues and assassination `casus_belli`/stability shocks, hostile abduction/raid fallbacks for foreign `Scholarly` poaching, and `Martial`/group notoriety morale modifiers.
 - **Communication & Media ([communication_and_media.md](communication_and_media.md)):** Governs tactical `HandSignals`/horns/smoke raid warnings, `KnownLocation` scouting/dispatch latency, supply-convoy coordination speedups, and wartime severance of telegraph/radio/postal infrastructure (forcing alternate-channel rerouting or stepwise fallback to primitive signals).
-- **Culture ([culture.md](culture.md) — Phase 3–5+):** Military subcultures define distinct fighting doctrines, preferred weapons, and rules of engagement per army/society.
+- **Culture ([culture.md](culture.md) — Phase 3C–5+):** Military subcultures define distinct fighting doctrines, preferred weapons, and rules of engagement per army/society.
 - **Health & Medicine ([health_and_medicine.md](health_and_medicine.md)):** Hits target 6 body regions (`LimbHealth`), creating bleeding/fractures/amputations, limb-specific combat penalties, and camp disease attrition.
 - **Power Levels & Eras ([era_progression.md](era_progression.md)):** Unlocks Era weapons based on group/country `PowerLevel` (knowledge + resources) while retiring prior-era arms only when newer tech beats them across effectiveness, supply, experience, and cultural affinity.
 
 ## Implementation Checklist
-- [ ] Tier 0 damage, `LimbHealth` injury, healing, and morale-flee mechanics
-- [ ] Predator & hostile-human threat detection
-- [ ] **Phase 2:** Shared `TacticalUnit` / party movement, follow-leader cohesion, and `Pair`/hunting-party defense
-- [ ] **Phase 3:** Emotion-contagion `Mob` lifecycle + persistent `Gang`/`RaidingParty` turf, looting, and stockpile raids
-  - `ACCEPTANCE:` `tests/test_combat.cpp`: "mob contagion is linear in chunk residents"
+- [x] **Phase 1:** Tier 0 scalar `health` damage from predator attacks, predator threat detection, threat interrupts, and `Flee`/`Defend`/`Rally` responses
+- [ ] **Phase 3C+:** `LimbHealth` injury and healing (see [health_and_medicine.md](health_and_medicine.md)) and hostile-human threat detection
+- [ ] **Phase 3C:** Shared `TacticalUnit` / party movement, follow-leader cohesion, and `Pair`/hunting-party defense
+- [ ] **Phase 3C:** Emotion-contagion `Mob` lifecycle + persistent `Gang`/`RaidingParty` turf, looting, and stockpile raids; `SocialLink` grudges and gang vendettas
+  - `ACCEPTANCE:` `tests/test_combat.cpp`: "mob contagion is linear in chunk residents", "a gang vendetta still finds its target after Dehydrate/Hydrate"; `tests/test_social_graph.cpp`: "a grudge survives 8 newer memories and outranks a weak link at the edge cap"
 - [ ] **Phase 5:** `Polity` military OOB (`Army` $\rightarrow$ `Unit`/`Squad`), conscription/mobilization, martial doctrine, supply lines, macro/micro battle resolver, and peace treaties
 
 ## Brainstorm Notes

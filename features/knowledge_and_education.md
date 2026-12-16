@@ -29,7 +29,7 @@ Models gradual, decentralized learning from ground zero (or basic survival insti
 - [x] Person `KnowledgeMap` + practice XP drip + Curiosity `Experiment` action
 - [x] Face-to-face `Teach` and passive `Observe` actions
 - [x] **Phase 3A:** `Agriculture` (`CropPlot` lifecycle + `Lv 3` fertility preservation) and `PrimitiveConstruction` (`Hearth`/`Hut`/`Granary`/`Workshop`) execution gates
-- [ ] `Book` artifact & Library storage (Phase 3B+)
+- [ ] **Phase 3C:** `PhoneticWriting` domain (`SpokenLanguage` + `Counting`, `Settlement` members only; no Era or metal gate, audit P2-2) + `Book` artifact & Library storage
 - [ ] Mass Media & Internet macro diffusion hooks (Phase 5)
 
 ## Brainstorm Notes

@@ -55,7 +55,7 @@ Models **organic societal regression, Dark Ages, and polity collapse**—even wh
 ---
 
 ## Implementation Checklist
-- [ ] **Phase 3:** Ecological soil depletion, seasonal drought/winter famine triggers, and `Settlement` upkeep deficit & building decay
+- [ ] **Phase 3C+:** Ecological soil depletion, seasonal drought/winter famine triggers, and `Settlement` upkeep deficit & building decay
 - [ ] **Phase 4:** Bidirectional `EraId` / `PowerLevel` regression, `Ruins` + surviving `Book` recovery hooks, and de-urbanization back to `Band`s
 - [ ] **Phase 5:** `Polity` legitimacy & succession-crisis fragmentation, coupled SIR plague + war exhaustion cascades, delayed-comms policy blind spots, and Chronicle Dark Age logging
 

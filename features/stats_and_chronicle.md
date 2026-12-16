@@ -34,6 +34,11 @@ Tracks individual and societal history—combat record, kills, crimes, wealth, d
   - **Tier 2 (`Settlement`):** Local treasury, crime rate, average/median wealth, inequality (Gini), output per occupation.
   - **Tier 3 (`Polity`):** National treasury, tax revenue, total war casualties, historical win/loss record.
 - **Global Chronicle:** Records major milestones (wars, battles, city foundings, Era transitions, breakthroughs, Notable deaths/crimes) without storing routine individual transactions globally.
+- **Tiered Retention (audit P2-6):** The Chronicle has a fixed memory budget and `sim_core` writes no history files (`DECISIONS.md` §4, *Spec-Drift Contract*, item 3):
+  - **Major entries** (war declared or ended, settlement founded or abandoned, Era change, first discovery of a knowledge domain anywhere, Notable death, schism) are kept for the whole run. Their number grows with containers and years, not with people.
+  - **Routine entries** live in a fixed ring of `CHRONICLE_ROUTINE_CAPACITY` entries (start at 65,536, about 3 MB at about 48 B per entry). An evicted entry is added to a `ChronicleDigest` row keyed by (year, container, kind) that keeps a count and a summed value, so the Chronicle panel can still show "14 raids on Red Ford in Year 212".
+  - **Archived Notables** stay whole while a Major entry, a living Notable's lineage link or an active bounty or vendetta refers to them; otherwise they compact to a 32 B stub (`HistoricalFigureId`, `NameTokens`, birth and death ticks).
+  - Exporting the full, uncompacted log to a file is a client feature.
 - **Names Outlive People (audit P1-2):** A Chronicle entry never formats a name from `PersonStorage`, because the person may be dead or dehydrated and the slot reused. It names a Notable by `HistoricalFigureId` (the registry keeps a copy of the figure's `NameTokens`), and anyone else by a 16-byte `NameTokens` copy stored in the entry. `NameTable` never frees tokens, so the copies stay valid (`DECISIONS.md` §4, item 2).
 - **Hybrid LOD Conservation:** Dehydrate $\rightarrow$ Hydrate preserves exact lifetime stats and milestone buffers on **Notable Individuals** and preserves statistical totals/rates on `Band`, `Settlement`, and `Polity`. The Notable set is capped per container, with demotion and archiving of the dead (`DECISIONS.md` §4, item 5).
 
@@ -51,8 +56,8 @@ Tracks individual and societal history—combat record, kills, crimes, wealth, d
 - [ ] Event hooks (`record_battle`, `record_kill`, `record_crime`, `transfer_wealth`) with witness check for `known_crimes`
 - [ ] Fixed-size POD `MilestoneRingBuffer` for Notable Individuals + on-demand Inspector biography formatting
   - `ACCEPTANCE:` `tests/test_lod.cpp`: "a dead Notable is archived and its PersonStorage slot is freed", plus the figure-record owner check from `DECISIONS.md` §4, item 8
-- [ ] Periodic Tier 1–3 macro stat rollups & global `ChronicleLog`
-  - `ACCEPTANCE:` `tests/test_chronicle.cpp`: "Chronicle formats a dead person's name after despawn and slot reuse"
+- [ ] **Phase 4:** Periodic Tier 1–3 macro stat rollups & global `ChronicleLog` with tiered retention (Major entries kept, routine ring + `ChronicleDigest`, archived-Notable stubs)
+  - `ACCEPTANCE:` `tests/test_chronicle.cpp`: "Chronicle formats a dead person's name after despawn and slot reuse", "Chronicle memory stays within budget under a synthetic 2,000-year event stream and every Major entry survives", "an evicted routine entry is counted in the ChronicleDigest"
 
 ## Brainstorm Notes
 - *(Add inheritance/will rules on death, debt-slavery or outlaw exile mechanics, or medal/honor systems here.)*

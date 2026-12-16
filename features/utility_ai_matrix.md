@@ -48,7 +48,7 @@ $$\text{Score}(A) = \text{BaseUrgency}(A) \times \text{TraitMult}(A) \times \tex
 | `SeekShelter` | `max(warmth_def², fear * 0.6f)` | `12` | `ImmediateStimulus` | Shelter/cover tile in chunk; non-combatant raid refuge |
 | `Flee` | `fear * fear` *(threat interrupt)* | `6` | `ThreatAction`, `ImmediateStimulus` | `0.0f` if `local_threat == 0`; scales with `(1 - health)` & outnumbered |
 | `Defend` | `local_threat * 0.9f` *(threat interrupt)* | `8` | `ThreatAction`, `GroupNorm` | Threat near camp/allies; scales with nearby ally count |
-| `Attack` | `max(anger², grudge_mem, hunger * 0.5f)` | `8` | `ThreatAction`, `Risky` | Hostile/rival in range; boosted by negative `MemoryRingBuffer` entry |
+| `Attack` | `max(anger², grudge_mem, hunger * 0.5f)` | `8` | `ThreatAction`, `Risky` | Hostile/rival in range; boosted by negative `MemoryRingBuffer` entry (from Phase 3C also by `SocialLink::grudge`, audit P2-9) |
 | `Rally` | `local_threat * 0.8f` *(threat interrupt)* | `6` | `ThreatAction`, `GroupNorm` | Allies in chunk; warns neighbors & boosts ally morale |
 | `ProtectDependant` | `local_threat * dependant_danger` | `10` | `ThreatAction`, `GroupNorm` | Kin/child in threat radius; escorts toward safety |
 | `Experiment` | `0.15f * calm_needs_factor` | `20` | `Novel` | Suppressed if `hunger > 0.5f` or `fear > 0.2f` |

@@ -13,6 +13,11 @@ Provides the isometric 2D physical world—terrain, climate, regenerating wild f
   - Mineral: Surface flint/stone, clay, copper, tin, iron, coal, oil.
   - Civilizational: Structures, farms, roads, territory owner ID.
 - **Seasons & Weather:** Temperature/rainfall shifts alter plant regrowth, crop yields, and exposure/warmth needs.
+- **Ecology LOD (planned Phase 4, audit P2-7):** Today `WorldGrid::advance_ecology` visits every tile every tick and every animal is a live `WildlifeStorage` entry. That costs about 2.6 ns per tile per tick: about 0.17 ms per tick on the 256×256 map, but about 1.4 ms per tick on a 1024×512 planet, or 27% of one core at 50× speed, before any person is simulated. From Phase 4 (`DECISIONS.md` §4, *Spec-Drift Contract*, item 4):
+  - **Step only disturbed flora.** Each chunk counts its tiles below `flora_max`; a chunk at zero is skipped, so untouched wilderness costs nothing.
+  - **Lower cadence outside the focus set.** Chunks outside the recorded focus set step every `ECOLOGY_FAR_CADENCE_TICKS` (start at 24, one game day) with the elapsed hours, staggered by chunk index so the work spreads evenly. The focus set is a recorded input, so this stays deterministic.
+  - **Herds become counts outside focus.** Out-of-focus animals dehydrate into the per-chunk `WandererPool` as prey and predator counts per kind, stepped daily with a logistic prey/predator model, and hydrate back into `WildlifeStorage` when the chunk enters focus.
+  - Cost then scales with disturbed tiles and focus chunks, not world size.
 
 ### 2. Wildlife Species Catalog & Prehistoric $\rightarrow$ Modern Transitions
 - **Compact `SpeciesDef` Catalog (`WildlifeStorage` SoA):**
@@ -37,6 +42,8 @@ Provides the isometric 2D physical world—terrain, climate, regenerating wild f
 - [ ] Data-driven `SpeciesDef` catalog + `species_id` column in `WildlifeStorage`
 - [ ] Climate/over-hunting megafauna niche replacement, domestication variants (`WildAncestor` $\rightarrow$ `DomesticatedVariant`), and optional `successor_species_id` turnover
 - [ ] Seasonal cycle affecting temperature & crop growth
+- [ ] **Phase 4:** Ecology LOD (disturbed-tile flora stepping, far-chunk daily cadence, per-chunk herd counts in the `WandererPool`)
+  - `ACCEPTANCE:` `tests/test_ecology.cpp`: "ecology work per tick is proportional to disturbed tiles and focus chunks, not world tiles", "far-cadence flora regrowth stays within 1% of per-tick stepping", "wildlife dehydrate/hydrate conserves prey and predator counts per chunk"
 
 ## Brainstorm Notes
 - *(Add natural disasters, disease/plague vectors, or ocean/sailing ideas here.)*

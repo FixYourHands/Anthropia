@@ -43,7 +43,7 @@ Concise reference for finalized design and technical architecture decisions in *
 4. **Phase 3 — Settlements & Raids:**
    - **Phase 3A (Headless Foundation):** Tier 2 `SettlementStorage`, `BandId -> SettlementId` civic residency migration, territory footprints on `WorldGrid`, `Toponymic` naming, separate multi-resource stockpiles (`food`, `timber`, `stone`, `flint`, `clay`), early structures (`Hearth`, `Hut`, `Granary`, `CropPlot`, `Workshop`), and `Farm` / `GatherMaterial` Utility AI actions.
    - **Phase 3B (Client Settlements):** `WorldRenderer` territory footprints, structure sprites (`Hearth`, `Hut`, `Granary`, `CropPlot`, `Workshop`), settlement banners/minimap markers, and `InspectorPanel` Settlement Inspector.
-   - **Phase 3C+:** `Writing` + Books/Libraries, `Mob`/`Gang` scarcity raids.
-5. **Phase 4 — Hybrid LOD & Director:** Active micro bubble, macro statistical ticks, Dehydrate/Hydrate, map modes, Chronicle, wrapping planet.
+   - **Phase 3C+:** `Writing` (gated by the `PhoneticWriting` knowledge node alone, not by Era or metals) + Books/Libraries, `Mob`/`Gang` scarcity raids, persistent grudges as social-graph edges.
+5. **Phase 4 — Hybrid LOD & Director:** Active micro bubble, macro statistical ticks, Dehydrate/Hydrate, ecology LOD (only disturbed tiles stepped; daily cadence and per-chunk herd counts outside focus), map modes, Chronicle with tiered retention (Major entries kept, routine entries in a fixed ring), metals + `EraId`/`PowerLevel`, wrapping planet.
 6. **Phase 5 — Countries, War & Zero Knowledge:** Tier 3 `Polity`, diplomacy, armies/supply/treaties, Mass Media & Internet diffusion, Zero Knowledge preset.
 7. **Phase 6 — Extra Player Modes:** Guided Lineage/Nation and Possess/Command modes.

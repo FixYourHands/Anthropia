@@ -1,7 +1,10 @@
-# Feature: Power Levels, Era Progression & Tech Obsolescence
+# Feature: Power Levels, Era Progression & Tech Obsolescence *(Planned: Phase 4)*
 
 ## Overview
 Tracks **Power Levels** and **Technological & Occupational Eras** (`0..12`, from Early Paleolithic to Information & Digital Era) independently per **Band (Tier 1)**, **Settlement (Tier 2)**, and **Polity (Tier 3)**. Reaching an Era unlocks its weapons, infrastructure, and occupations, while phasing out obsolete prior-era gear only when replacement tech is genuinely superior in **effectiveness, local supply, user experience, and cultural fit**.
+
+> [!IMPORTANT]
+> **Knowledge gates features; Era only describes them (audit P2-2, `DECISIONS.md` §4, *Spec-Drift Contract*, item 1).** Any feature that needs a technology checks the knowledge node for it (for example `PhoneticWriting` for letters, scrolls and Books), never `EraId`. `EraId` is a label computed from knowledge and resources for display, `PowerLevel`, AI flavor and obsolescence. The Era column in the table below gives the era in which a technology *typically* appears, not a gate. This is why Writing can ship in Phase 3C, before metals (`copper`, `tin`) and `EraId` exist in Phase 4; historically, proto-writing (Uruk, about 3300 BCE) also came before bronze.
 
 ---
 
@@ -28,7 +31,7 @@ Tracks **Power Levels** and **Technological & Occupational Eras** (`0..12`, from
 ---
 
 ## 3. Era & Occupation Progression Table
-*(Approximate historical spans for flavor only; transitions in `sim_core` are driven strictly by local knowledge, resource, and power thresholds.)*
+*(Approximate historical spans for flavor only; transitions in `sim_core` are driven strictly by local knowledge, resource, and power thresholds. A technology listed under an Era is unlocked by its knowledge node, not by reaching that Era.)*
 
 | `EraId` | Era | Key Tech & Weapons Unlocked | Unlocked Occupations / Roles | Phased-Out / Obsoleted (When Replaced) |
 | :---: | :--- | :--- | :--- | :--- |
@@ -56,15 +59,15 @@ Tracks **Power Levels** and **Technological & Occupational Eras** (`0..12`, from
 ## Connections to Other Systems
 - **Knowledge & Taxonomy ([knowledge_and_education.md](knowledge_and_education.md), [knowledge_taxonomy.md](knowledge_taxonomy.md)):** Supplies the prerequisite DAG and Mastery XP thresholds feeding into group/country `PowerLevel` and Era promotion.
 - **Combat & Warfare ([combat_and_warfare.md](combat_and_warfare.md)):** Determines available weapon/armor classes per Era and evaluates `TechUtility(T)` so armies adopt superior Era weapons or retain experienced/culturally favored legacy arms.
-- **Culture ([culture.md](culture.md) — Phase 2–5+):** Traditionalism (`Si`), taboos, and `SubcultureOverlay` martial doctrines bias which prior-era tools/weapons persist vs. retire.
+- **Culture ([culture.md](culture.md) — Phase 3C–5+):** Traditionalism (`Si`), taboos, and `SubcultureOverlay` martial doctrines bias which prior-era tools/weapons persist vs. retire.
 - **Social & Hierarchy ([social_and_hierarchy.md](social_and_hierarchy.md)):** Tracks per-Band, per-Settlement, and per-Polity `EraId`, `PowerLevel`, and occupation specialization ratios across Micro and Macro LOD.
 - **Crisis & Collapse ([crisis_and_collapse.md](crisis_and_collapse.md)):** Governs facility upkeep triage, single-point resource bottlenecks (`SupplyFactor`), and bidirectional Era regression during Dark Ages.
 
 ## Implementation Checklist
-- [ ] `EraId` (`std::uint8_t`, `0..12`) + `data/eras.json` definitions (knowledge gates, resource gates, unlocked weapons/occupations)
-- [ ] Per-Band / Settlement / Polity `PowerLevel` evaluator and local `EraId` promotion
-- [ ] `TechUtility(T)` gear/weapon selector factoring `BasePower × Supply × Experience × CulturalAffinity`
-- [ ] Gradual occupation transition & transitional coexistence rules in Utility AI and Tier 2 labor allocation
+- [ ] **Phase 4:** `EraId` (`std::uint8_t`, `0..12`) as a computed label + `data/eras.json` definitions (knowledge and resource thresholds, typical weapons/occupations); metal resources (`copper`, `tin`) in `SettlementResource`
+- [ ] **Phase 4:** Per-Band / Settlement / Polity `PowerLevel` evaluator and local `EraId` promotion
+- [ ] **Phase 5:** `TechUtility(T)` gear/weapon selector factoring `BasePower × Supply × Experience × CulturalAffinity`
+- [ ] **Phase 5:** Gradual occupation transition & transitional coexistence rules in Utility AI and Tier 2 labor allocation
 
 ## Brainstorm Notes
 - *(Add transitional edge cases, asymmetrical Era warfare modifiers, or cargo-cult/captured-weapon adoption rules here.)*
