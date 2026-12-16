@@ -24,9 +24,27 @@ public:
         m_dense_to_slot.reserve(capacity);
     }
 
+    /// Returns a capacity at least one past `size`, growing geometrically.
+    [[nodiscard]] static constexpr std::size_t grown_capacity(std::size_t size) noexcept {
+        return size < 8u ? 8u : size * 2u;
+    }
+
+    /// Makes room for one more allocate_dense() without reallocating. On failure the table is
+    /// unchanged, so callers can reserve here before they touch their own payload.
+    void reserve_one_more() {
+        if (m_free_head == FREE_SENTINEL && m_slots.size() == m_slots.capacity()) {
+            m_slots.reserve(grown_capacity(m_slots.size()));
+        }
+        if (m_dense_to_slot.size() == m_dense_to_slot.capacity()) {
+            m_dense_to_slot.reserve(grown_capacity(m_dense_to_slot.size()));
+        }
+    }
+
     /// Allocates a new handle pointing to the next dense index (equal to current size()).
-    /// Caller must append its corresponding dense payload immediately afterward.
+    /// Caller must append its corresponding dense payload immediately afterward. All growth
+    /// happens before any state changes, so a failed allocation leaves no live slot behind.
     [[nodiscard]] IdType allocate_dense() {
+        reserve_one_more();
         const std::uint32_t dense_index{static_cast<std::uint32_t>(m_dense_to_slot.size())};
         std::uint32_t slot_index{0u};
 
@@ -156,12 +174,14 @@ public:
         m_data.reserve(capacity);
     }
 
-    /// Constructs a new element in-place and returns its generational handle.
+    /// Constructs a new element in-place and returns its generational handle. If the
+    /// element's construction or any allocation throws, the map is left unchanged.
     template <typename... Args>
     [[nodiscard]] IdType emplace(Args&&... args) {
-        const IdType id{m_table.allocate_dense()};
+        m_table.reserve_one_more();
         m_data.emplace_back(std::forward<Args>(args)...);
-        return id;
+        // Cannot throw: reserve_one_more() already made room.
+        return m_table.allocate_dense();
     }
 
     /// Inserts an element by copy or move and returns its generational handle.

@@ -2,6 +2,7 @@
 
 #include "sim_core/agents/cognitive_tables.hpp"
 #include "sim_core/agents/utility_ai_tables.hpp"
+#include "sim_core/core/column_capacity.hpp"
 #include "sim_core/core/engine_key.hpp"
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/core/slot_map.hpp"
@@ -360,6 +361,7 @@ private:
                                        const NameTokens& names, KnowledgeMap initial_knowledge);
 
     DenseSlotTable<PersonId> m_slots{};
+    ColumnCapacity m_capacity{};
 
     // Identity & spatial SoA columns
     std::vector<PersonId> m_ids{};

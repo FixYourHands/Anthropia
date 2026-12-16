@@ -4,7 +4,9 @@
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/world/world_grid.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -70,6 +72,8 @@ static_assert(sizeof(NameTokens) == 16, "NameTokens must remain exactly 16 bytes
 class NameTable final {
 public:
     static constexpr std::uint32_t EMPTY_TOKEN_ID{0u};
+    /// Rule IDs are 8-bit, so at most 256 rules (built-ins included) can be registered.
+    static constexpr std::size_t MAX_RULES{256u};
     static constexpr std::uint8_t RULE_MONONYM{0u};
     static constexpr std::uint8_t RULE_TWO_PART_PATRILINEAL{1u};
     static constexpr std::uint8_t RULE_TWO_PART_MATRILINEAL{2u};
@@ -86,8 +90,9 @@ public:
     /// Resolves an interned token ID back to a non-owning view ("" for 0 or out-of-range).
     [[nodiscard]] std::string_view resolve(std::uint32_t token_id) const noexcept;
 
-    /// Registers a custom cultural NamingRule and returns its compact ID.
-    [[nodiscard]] std::uint8_t register_rule(const NamingRule& rule);
+    /// Registers a custom cultural NamingRule and returns its compact ID, or nullopt once
+    /// MAX_RULES rules exist (an ID past 255 would wrap and alias an existing rule).
+    [[nodiscard]] std::optional<std::uint8_t> register_rule(const NamingRule& rule);
 
     /// Returns the NamingRule for the given ID (falls back to RULE_MONONYM if out of range).
     [[nodiscard]] NamingRule rule(std::uint8_t rule_id) const noexcept;

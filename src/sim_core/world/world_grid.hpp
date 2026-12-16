@@ -141,7 +141,9 @@ public:
     [[nodiscard]] std::optional<DetourStep> step_toward_with_detour(TileCoord from,
                                                                     TileCoord to) const noexcept;
 
-    /// Returns a walkable 1-tile step away from threat, or nullopt if completely boxed in.
+    /// Returns a walkable 1-tile step away from threat: straight away, else 45 then 90 degrees
+    /// to either side, never one that brings the threat closer (Chebyshev). The order is the
+    /// same relative to every flight direction. Returns nullopt if no such step is open.
     [[nodiscard]] std::optional<TileCoord> step_away(TileCoord from,
                                                        TileCoord threat) const noexcept;
 

@@ -494,28 +494,42 @@ std::optional<DetourStep> WorldGrid::step_toward_with_detour(TileCoord from,
 }
 
 std::optional<TileCoord> WorldGrid::step_away(TileCoord from, TileCoord threat) const noexcept {
-    const TileCoord away{shortest_delta(threat, from)};
-    const std::int32_t sx{away.x > 0 ? 1 : (away.x < 0 ? -1 : 0)};
-    const std::int32_t sy{away.y > 0 ? 1 : (away.y < 0 ? -1 : 0)};
-
-    const std::array<TileCoord, 8> candidates{
-        TileCoord{sx, sy},
-        TileCoord{sx != 0 ? sx : 1, 0},
-        TileCoord{0, sy != 0 ? sy : 1},
-        TileCoord{sx != 0 ? sx : -1, 0},
-        TileCoord{0, sy != 0 ? sy : -1},
-        TileCoord{1, 1},
-        TileCoord{-1, -1},
-        TileCoord{1, -1},
+    // The 8 neighbours in rotational order. Candidates are taken at fixed turns from the flight
+    // direction, so every threat direction gets the same treatment (audit B24: the old fixed
+    // fallback list had {1,-1} but not {-1,1} and could step onto the threat).
+    static constexpr std::array<TileCoord, 8> RING{
+        TileCoord{1, 0},  TileCoord{1, 1},   TileCoord{0, 1},  TileCoord{-1, 1},
+        TileCoord{-1, 0}, TileCoord{-1, -1}, TileCoord{0, -1}, TileCoord{1, -1},
     };
+    // Straight away, then 45 degrees either side, then 90 degrees either side.
+    static constexpr std::array<std::size_t, 5> TURNS{0u, 1u, 7u, 2u, 6u};
 
-    for (const TileCoord step : candidates) {
-        if (step.x == 0 && step.y == 0) {
-            continue;
-        }
+    const TileCoord away{shortest_delta(threat, from)};
+    const TileCoord dir{away.x > 0 ? 1 : (away.x < 0 ? -1 : 0),
+                        away.y > 0 ? 1 : (away.y < 0 ? -1 : 0)};
+    const auto walkable_step{[this, from](TileCoord step) -> std::optional<TileCoord> {
         const auto norm{normalize_coord(TileCoord{from.x + step.x, from.y + step.y})};
-        if (norm.has_value() && is_walkable(*norm)) {
-            return norm;
+        return norm.has_value() && is_walkable(*norm) ? norm : std::nullopt;
+    }};
+
+    if (dir.x == 0 && dir.y == 0) {
+        // Standing on the threat's tile: any open neighbour is away from it.
+        for (const TileCoord step : RING) {
+            if (const auto next{walkable_step(step)}; next.has_value()) {
+                return next;
+            }
+        }
+        return std::nullopt;
+    }
+
+    const auto dir_it{std::find(RING.begin(), RING.end(), dir)};
+    const std::size_t k{static_cast<std::size_t>(dir_it - RING.begin())};
+    const std::int32_t current{chebyshev_distance(from, threat)};
+    for (const std::size_t turn : TURNS) {
+        const auto next{walkable_step(RING[(k + turn) % RING.size()])};
+        // A 90-degree turn off a diagonal flight line can cut toward the threat; skip it.
+        if (next.has_value() && chebyshev_distance(*next, threat) >= current) {
+            return next;
         }
     }
     return std::nullopt;

@@ -92,7 +92,7 @@ bool SimEngine::step_predator(std::size_t dense_idx, const NearestPerson& near) 
         return false;
     }
     if (const auto next{m_world.step_toward(pos, near.pos)}; next.has_value()) {
-        move_wildlife(wid, *next);
+        (void)move_wildlife(wid, *next);
     }
     return true;
 }
@@ -103,7 +103,7 @@ bool SimEngine::step_prey(std::size_t dense_idx, const NearestPerson& near) {
     }
     const TileCoord pos{m_wildlife.positions()[dense_idx]};
     if (const auto next{m_world.step_away(pos, near.pos)}; next.has_value()) {
-        move_wildlife(m_wildlife.ids()[dense_idx], *next);
+        (void)move_wildlife(m_wildlife.ids()[dense_idx], *next);
     }
     return true;
 }
@@ -118,7 +118,7 @@ void SimEngine::wander_wildlife(std::size_t dense_idx) {
         stream_key(m_seed, m_tick, handle_bits(wid), RngPurpose::WildlifeWander)};
     if (const auto next{random_walkable_step(m_wildlife.positions()[dense_idx], key)};
         next.has_value()) {
-        move_wildlife(wid, *next);
+        (void)move_wildlife(wid, *next);
     }
 }
 

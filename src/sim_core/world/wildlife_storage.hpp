@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sim_core/core/column_capacity.hpp"
 #include "sim_core/core/engine_key.hpp"
 #include "sim_core/core/sim_types.hpp"
 #include "sim_core/core/slot_map.hpp"
@@ -77,6 +78,7 @@ public:
 
 private:
     DenseSlotTable<WildlifeId> m_slots{};
+    ColumnCapacity m_capacity{};
     std::vector<WildlifeId> m_ids{};
     std::vector<TileCoord> m_positions{};
     std::vector<WildlifeKind> m_kinds{};

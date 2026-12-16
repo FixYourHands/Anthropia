@@ -3,6 +3,7 @@
 #include "sim_core/world/world_grid.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <random>
@@ -540,5 +541,95 @@ TEST_CASE("B7a / P1-F: incremental chunk summaries equal a recount after 10,000 
             }
         }
         check_summaries_match_recount(grid);
+    }
+}
+
+namespace {
+
+/// Rotates a tile offset by 90 degrees on the grid.
+[[nodiscard]] sim::TileCoord rotate90(sim::TileCoord d) noexcept {
+    return sim::TileCoord{-d.y, d.x};
+}
+
+/// step_away's result as an offset from `from`, or {0,0} when the person is cornered.
+[[nodiscard]] sim::TileCoord flee_offset(const sim::WorldGrid& grid, sim::TileCoord from,
+                                         sim::TileCoord threat_offset) {
+    const auto next{grid.step_away(
+        from, sim::TileCoord{from.x + threat_offset.x, from.y + threat_offset.y})};
+    if (!next.has_value()) {
+        return sim::TileCoord{0, 0};
+    }
+    return sim::TileCoord{next->x - from.x, next->y - from.y};
+}
+
+} // namespace
+
+TEST_CASE("WorldGrid step_away treats every threat direction alike (audit B24)") {
+    constexpr std::array<sim::TileCoord, 8> RING{
+        sim::TileCoord{1, 0},  sim::TileCoord{1, 1},   sim::TileCoord{0, 1},
+        sim::TileCoord{-1, 1}, sim::TileCoord{-1, 0},  sim::TileCoord{-1, -1},
+        sim::TileCoord{0, -1}, sim::TileCoord{1, -1},
+    };
+    const sim::TileCoord from{32, 32};
+    sim::WorldGrid grid{64, 64, false};
+    sim::WorldGrid turned{64, 64, false};
+    const sim::BiomeType open{grid.biome(from)};
+    REQUIRE(grid.is_walkable(from));
+
+    // Rotating the threat and the blocked neighbours by 90 degrees must rotate the escape
+    // step the same way, for every blocking pattern and every nearby threat.
+    for (std::uint32_t mask{0u}; mask < 256u; ++mask) {
+        for (std::size_t k{0u}; k < RING.size(); ++k) {
+            const bool blocked{((mask >> k) & 1u) != 0u};
+            const sim::BiomeType biome{blocked ? sim::BiomeType::Ocean : open};
+            const sim::TileCoord d{RING[k]};
+            const sim::TileCoord r{rotate90(d)};
+            REQUIRE(grid.set_biome(sim::TileCoord{from.x + d.x, from.y + d.y}, biome));
+            REQUIRE(turned.set_biome(sim::TileCoord{from.x + r.x, from.y + r.y}, biome));
+        }
+        for (std::int32_t ty{-3}; ty <= 3; ++ty) {
+            for (std::int32_t tx{-3}; tx <= 3; ++tx) {
+                if (tx == 0 && ty == 0) {
+                    continue; // On the threat's tile there is no flight direction to rotate.
+                }
+                const sim::TileCoord threat{tx, ty};
+                const sim::TileCoord step{flee_offset(grid, from, threat)};
+                const sim::TileCoord turned_step{flee_offset(turned, from, rotate90(threat))};
+                CHECK_MESSAGE(turned_step == rotate90(step),
+                              "mask=" << mask << " threat=(" << tx << "," << ty << ")");
+            }
+        }
+    }
+}
+
+TEST_CASE("WorldGrid step_away never steps closer to the threat, even when cornered") {
+    sim::WorldGrid grid{64, 64, false};
+    const sim::TileCoord from{32, 32};
+    const sim::BiomeType open{grid.biome(from)};
+    for (std::uint32_t mask{0u}; mask < 256u; ++mask) {
+        std::uint32_t bit{0u};
+        for (std::int32_t dy{-1}; dy <= 1; ++dy) {
+            for (std::int32_t dx{-1}; dx <= 1; ++dx) {
+                if (dx == 0 && dy == 0) {
+                    continue;
+                }
+                const bool blocked{((mask >> bit++) & 1u) != 0u};
+                REQUIRE(grid.set_biome(sim::TileCoord{from.x + dx, from.y + dy},
+                                       blocked ? sim::BiomeType::Ocean : open));
+            }
+        }
+        for (std::int32_t ty{-3}; ty <= 3; ++ty) {
+            for (std::int32_t tx{-3}; tx <= 3; ++tx) {
+                if (tx == 0 && ty == 0) {
+                    continue;
+                }
+                const sim::TileCoord threat{from.x + tx, from.y + ty};
+                if (const auto next{grid.step_away(from, threat)}; next.has_value()) {
+                    CHECK_MESSAGE(grid.chebyshev_distance(*next, threat) >=
+                                      grid.chebyshev_distance(from, threat),
+                                  "mask=" << mask << " threat=(" << tx << "," << ty << ")");
+                }
+            }
+        }
     }
 }

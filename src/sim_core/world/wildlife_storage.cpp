@@ -25,9 +25,14 @@ void WildlifeStorage::reserve(std::size_t capacity) {
     m_hunger.reserve(capacity);
     m_aggression.reserve(capacity);
     m_attack_cooldowns.reserve(capacity);
+    m_capacity.note_reserved(capacity);
 }
 
 WildlifeId WildlifeStorage::spawn(const WildlifeSpawnDesc& desc) {
+    // Grow every column first so a failed allocation leaves them the same length (audit B24).
+    if (!m_capacity.has_room_after(m_ids.size())) {
+        reserve(ColumnCapacity::grown(m_ids.size()));
+    }
     const WildlifeId id{m_slots.allocate_dense()};
     m_ids.push_back(id);
     m_positions.push_back(desc.position);

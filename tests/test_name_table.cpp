@@ -75,12 +75,13 @@ TEST_CASE("NameTable offspring inheritance follows Patrilineal, Matrilineal, Pat
         sim::BiologicalSex::Male, sim::NameTable::RULE_TWO_PART_PATRONYMIC, rng)};
     CHECK(names.resolve(patronym_boy.family_name_id) == "Torson");
 
-    const std::uint8_t bilat_rule{names.register_rule(sim::NamingRule{
+    const auto bilat_rule{names.register_rule(sim::NamingRule{
         sim::NameStructure::TwoPart, sim::NameOrder::GivenFirst,
         sim::FamilyNameSource::Bilateral, sim::MiddleNameSource::None})};
+    REQUIRE(bilat_rule.has_value());
     const sim::NameTokens bilat_child{names.inherit_offspring_names(
         father, sim::BiologicalSex::Male, 0.5f, mother, sim::BiologicalSex::Female, 0.5f,
-        sim::BiologicalSex::Male, bilat_rule, rng)};
+        sim::BiologicalSex::Male, *bilat_rule, rng)};
     CHECK(names.resolve(bilat_child.family_name_id) == "Wolf-River");
 }
 
@@ -149,4 +150,20 @@ TEST_CASE("NameTable generates deterministic settlement names and Toponymic surn
     std::string expected{"of "};
     expected.append(names_a.resolve(place_a));
     CHECK(names_a.resolve(child.family_name_id) == expected);
+}
+
+TEST_CASE("NameTable refuses naming rules past the 8-bit id range") {
+    sim::NameTable names{};
+    const sim::NamingRule rule{sim::NameStructure::TwoPart, sim::NameOrder::GivenFirst,
+                               sim::FamilyNameSource::Bilateral, sim::MiddleNameSource::None};
+    while (names.rule_count() < sim::NameTable::MAX_RULES) {
+        const auto id{names.register_rule(rule)};
+        REQUIRE(id.has_value());
+        CHECK(static_cast<std::size_t>(*id) + 1u == names.rule_count());
+    }
+
+    // Rule 257 used to wrap around to id 0 and alias the Mononym rule.
+    CHECK_FALSE(names.register_rule(rule).has_value());
+    CHECK(names.rule_count() == sim::NameTable::MAX_RULES);
+    CHECK(names.rule(sim::NameTable::RULE_MONONYM).structure == sim::NameStructure::Mononym);
 }

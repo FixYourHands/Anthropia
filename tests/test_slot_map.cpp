@@ -5,6 +5,7 @@
 #include "sim_core/core/slot_map.hpp"
 
 #include <cstdint>
+#include <stdexcept>
 #include <vector>
 
 TEST_CASE("SlotHandle validity and default invalid sentinel") {
@@ -110,4 +111,44 @@ TEST_CASE("SlotMap clear invalidates every outstanding handle (audit P1-8)") {
     CHECK(e.index == 1u);
     CHECK(f.index == 2u);
     CHECK(map.size() == 3u);
+}
+
+namespace {
+
+/// Element whose constructor throws on demand, to fail an emplace partway (audit B24).
+struct ThrowOnBuild {
+    explicit ThrowOnBuild(int v) : value{v} {
+        if (v < 0) {
+            throw std::runtime_error{"refused"};
+        }
+    }
+    int value{0};
+};
+
+} // namespace
+
+TEST_CASE("SlotMap emplace that throws leaves the handle table unchanged") {
+    sim::SlotMap<ThrowOnBuild, sim::BandId> map{};
+    const sim::BandId a{map.emplace(1)};
+
+    CHECK_THROWS_AS((void)map.emplace(-1), std::runtime_error);
+    CHECK(map.size() == 1u);
+
+    // A leaked handle would sit at dense index 1, so the next element's handle would not
+    // match the slot holding its value.
+    const sim::BandId b{map.emplace(2)};
+    REQUIRE(map.size() == 2u);
+    CHECK(map.handle_at(0u) == a);
+    REQUIRE(map.handle_at(1u) == b);
+    REQUIRE(map.is_alive(b));
+    CHECK(map.try_get(b)->value == 2);
+}
+
+TEST_CASE("DenseSlotTable allocation never leaves a live slot without a dense entry") {
+    sim::DenseSlotTable<sim::PersonId> table{};
+    for (std::uint32_t i{0u}; i < 100u; ++i) {
+        const sim::PersonId id{table.allocate_dense()};
+        CHECK(table.size() == static_cast<std::size_t>(i) + 1u);
+        CHECK(table.handle_at_dense(i) == id);
+    }
 }

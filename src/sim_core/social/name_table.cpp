@@ -150,7 +150,10 @@ std::string_view NameTable::resolve(std::uint32_t token_id) const noexcept {
     return m_tokens[token_id];
 }
 
-std::uint8_t NameTable::register_rule(const NamingRule& rule) {
+std::optional<std::uint8_t> NameTable::register_rule(const NamingRule& rule) {
+    if (m_rules.size() >= MAX_RULES) {
+        return std::nullopt;
+    }
     const std::uint8_t id{static_cast<std::uint8_t>(m_rules.size())};
     m_rules.push_back(rule);
     return id;

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <type_traits>
 #include <utility>
 
 namespace sim {
@@ -58,6 +59,7 @@ void PersonStorage::reserve(std::size_t capacity) {
     m_detour_ticks.reserve(capacity);
     m_memories.reserve(capacity);
     m_knowledge.reserve(capacity);
+    m_capacity.note_reserved(capacity);
 }
 
 PersonId PersonStorage::push_person(TileCoord pos, CognitiveType type, BiologicalSex sex,
@@ -65,6 +67,13 @@ PersonId PersonStorage::push_person(TileCoord pos, CognitiveType type, Biologica
                                     std::uint8_t initial_flags,
                                     const std::array<float, TRAIT_COUNT>& traits,
                                     const NameTokens& names, KnowledgeMap initial_knowledge) {
+    // Grow every column before writing to any, so a failed allocation throws with the columns
+    // still the same length (audit B24). Every append below then fits without reallocating.
+    static_assert(std::is_nothrow_default_constructible_v<MemoryRingBuffer>);
+    static_assert(std::is_nothrow_move_constructible_v<KnowledgeMap>);
+    if (!m_capacity.has_room_after(m_ids.size())) {
+        reserve(ColumnCapacity::grown(m_ids.size()));
+    }
     const PersonId id{m_slots.allocate_dense()};
     m_ids.push_back(id);
     m_positions.push_back(pos);

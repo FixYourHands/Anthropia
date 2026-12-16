@@ -81,7 +81,7 @@ public:
     bool despawn_person(PersonId id) noexcept;
 
     /// Moves a live person to a new tile coordinate and updates ChunkGrid buckets.
-    bool move_person(PersonId id, TileCoord to);
+    [[nodiscard]] bool move_person(PersonId id, TileCoord to);
 
     /// Spawns a wildlife entity into WildlifeStorage and registers it in WildlifeChunkGrid.
     /// Returns an invalid id if the position is outside the world.
@@ -91,7 +91,7 @@ public:
     bool despawn_wildlife(WildlifeId id) noexcept;
 
     /// Moves a live wildlife entity to a new tile coordinate and updates WildlifeChunkGrid.
-    bool move_wildlife(WildlifeId id, TileCoord to);
+    [[nodiscard]] bool move_wildlife(WildlifeId id, TileCoord to);
 
     /// Deterministically populates walkable tiles with initial prey and predators.
     void populate_wildlife(std::size_t prey_count, std::size_t predator_count);
@@ -270,7 +270,8 @@ private:
                                                       std::size_t dense_idx) const;
 
     // --- sim_engine.cpp ---
-    void prune_dead_entities() noexcept;
+    /// Not noexcept: collecting the dead may grow the scratch vectors (audit B24).
+    void prune_dead_entities();
     /// A parent's status for offspring trait inheritance: 1 for a leader, 0.25 for a Settlement
     /// resident, 0.2 for a Band member, else 0. Sets settlement_name_id from the parent's
     /// Settlement if it is still EMPTY_TOKEN_ID.

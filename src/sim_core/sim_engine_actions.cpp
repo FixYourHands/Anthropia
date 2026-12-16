@@ -204,7 +204,7 @@ void SimEngine::act_flee(std::size_t dense_idx, const NearbyWildlife& nearby) {
         return;
     }
     if (const auto next{m_world.step_away(pos, nearby.predator_pos)}; next.has_value()) {
-        move_person(pid, *next);
+        (void)move_person(pid, *next);
     }
 }
 

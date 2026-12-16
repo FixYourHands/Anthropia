@@ -24,8 +24,10 @@ namespace {
 // B17 re-baselined BASIC: shrinking settlements now release their outer ring.
 // B19 re-baselined both: the soak lattice now moves the 28 people it put on water to the
 // nearest walkable tile (audit P4-I).
-constexpr std::uint64_t GOLDEN_SOAK_BASIC{18221204636496482952ull};
-constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{13209587201915197347ull};
+// B24 re-baselined both: step_away takes the same turns for every flight direction and no
+// longer steps toward the threat when cornered.
+constexpr std::uint64_t GOLDEN_SOAK_BASIC{5648673060361427332ull};
+constexpr std::uint64_t GOLDEN_SOAK_ZERO_KNOWLEDGE{16908077896149496269ull};
 
 constexpr std::uint64_t SOAK_SEED{99u};
 constexpr std::uint64_t SOAK_TICKS{2000u};
@@ -69,11 +71,11 @@ TEST_CASE("state_hash matches across engines and step granularity (BasicInstinct
     }
 
     CHECK(mismatches == 0u);
-    // End counts re-baselined in B19 (soak spawns on walkable tiles only).
-    CHECK(single_steps.people().size() == 506u);
-    CHECK(single_steps.wildlife().size() == 166u);
-    CHECK(single_steps.bands().size() == 64u);
-    CHECK(single_steps.settlements().size() == 29u);
+    // End counts re-baselined in B19 (walkable-only spawns) and B24 (symmetric step_away).
+    CHECK(single_steps.people().size() == 512u);
+    CHECK(single_steps.wildlife().size() == 132u);
+    CHECK(single_steps.bands().size() == 67u);
+    CHECK(single_steps.settlements().size() == 26u);
     check_golden(single_steps.state_hash(), GOLDEN_SOAK_BASIC);
 }
 
@@ -84,11 +86,11 @@ TEST_CASE("state_hash golden for the ZeroKnowledge soak") {
         engine.step(CHECKPOINT_TICKS * 4u);
         sim_test::check_invariants(engine);
     }
-    // End counts re-baselined in B19 (soak spawns on walkable tiles only).
-    CHECK(engine.people().size() == 580u);
-    CHECK(engine.wildlife().size() == 233u);
-    CHECK(engine.bands().size() == 79u);
-    CHECK(engine.settlements().size() == 14u);
+    // End counts re-baselined in B19 (walkable-only spawns) and B24 (symmetric step_away).
+    CHECK(engine.people().size() == 587u);
+    CHECK(engine.wildlife().size() == 244u);
+    CHECK(engine.bands().size() == 76u);
+    CHECK(engine.settlements().size() == 17u);
     check_golden(engine.state_hash(), GOLDEN_SOAK_ZERO_KNOWLEDGE);
 }
 

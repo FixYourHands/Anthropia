@@ -479,7 +479,7 @@ std::optional<TileCoord> SimEngine::random_walkable_step(TileCoord from, std::ui
     return std::nullopt;
 }
 
-void SimEngine::prune_dead_entities() noexcept {
+void SimEngine::prune_dead_entities() {
     prune_dead(m_people, m_scratch_dead_people, [this](PersonId id) { despawn_person(id); });
     prune_dead(m_wildlife, m_scratch_dead_wildlife,
                [this](WildlifeId id) { despawn_wildlife(id); });
